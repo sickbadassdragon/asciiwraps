@@ -1,0 +1,10 @@
+* text=auto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.txt text eol=crlf
+*.png binary
+*.ico binary
+*.ttf binary
+*.mp3 binary
+*.m4a binary
+*.ogg binary

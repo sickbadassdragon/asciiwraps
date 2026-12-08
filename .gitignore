@@ -1,0 +1,59 @@
+# ---- dependencies and build output
+node_modules/
+dist/
+out/
+*.log
+npm-debug.log*
+
+# ---- local-only extras (never part of the public app or this repository)
+personal/
+
+# ---- themes that may not be shared publicly
+# Deepwoken uses artwork, music and sounds from another game, allowed for
+# personal use only. It can sit in themes\ for your own builds, but never in git.
+themes/deepwoken/
+# Arcane's two fonts (Alagard, Romulus) have no licence file; see
+# themes/arcane/README.txt for where to get them.
+themes/arcane/assets/modfonts/*.ttf
+# Work-in-progress or preview folders inside any theme
+themes/*/previews/
+themes/_*/
+themes/*/_*/
+
+# ---- the mods folder is your own: only its README and the empty custom.css
+#      are part of the project
+mods/*
+!mods/README.txt
+!mods/custom.css
+
+# ---- app profiles / userData-style folders (logins, caches, settings)
+userData/
+user-data/
+profile/
+profiles/
+*-profile/
+Cache/
+Code Cache/
+GPUCache/
+DawnCache/
+Local Storage/
+Session Storage/
+IndexedDB/
+Network/
+Cookies
+Cookies-journal
+settings.json
+recolor-cache/
+
+# ---- backups
+*.bak
+*.bak-*
+*.orig
+
+# ---- editors and OS files
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -1,0 +1,50 @@
+{
+  "name": "asciilands-desktop",
+  "productName": "Asciilands Desktop",
+  "version": "1.1.0",
+  "description": "Unofficial desktop window for the Asciilands web game, with themes. Not made by or affiliated with the Asciilands developers.",
+  "main": "src/main.js",
+  "private": true,
+  "author": "Asciilands Desktop contributors",
+  "scripts": {
+    "start": "electron .",
+    "check": "node scripts/check.js",
+    "build": "node scripts/build.js",
+    "build:public": "node scripts/build.js --public",
+    "leak-check": "node scripts/leak-check.js"
+  },
+  "dependencies": {
+    "css-tree": "3.2.1"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.asciilands.desktop",
+    "productName": "Asciilands Desktop",
+    "copyright": "Unofficial; Asciilands belongs to its developers.",
+    "directories": {
+      "output": "dist/builder"
+    },
+    "asar": true,
+    "files": [
+      "package.json",
+      "src/**/*",
+      "mods/README.txt",
+      "!**/*.bak*",
+      "!**/*.map"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    }
+  }
+}
