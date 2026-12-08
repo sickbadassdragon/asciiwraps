@@ -15,8 +15,9 @@ the app is called **Asciilands Desktop**.
 - `mods\custom.css` for your own tweaks, applied as soon as you save
 - Position readout under the minimap
 - Frame rate cap in even steps of your refresh rate
-- Game performance patches (interior view, HUD and timer updates, menu closing, world effects),
-  with no change to anything sent to the server and switchable in the Performance menu
+- Game performance patches (interior view and Dollhouse mask, HUD and timer updates, menu closing,
+  world effects, worn ground, region crossings), with no change to anything sent to the server and
+  switchable in the Performance menu. Crossing into a large town froze for about 1.1 s; now about 0.5 s
 - Larger JS memory nursery on PCs with 8 GB of RAM or more, for fewer garbage-collection pauses
 - Chests, stations and market stalls open instantly while the server responds
 - **Ctrl+Shift+M** opens the app menu anywhere

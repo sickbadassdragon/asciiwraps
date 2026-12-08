@@ -15,7 +15,42 @@ Ground rules for every change:
 - Each part can be switched off. All the performance edits also check `window.__asciilandsPerfOff`
   at run time; when the switch is off they run the game's own code at once, without a reload.
 
-Contents: [Game performance patches](#game-performance-patches) ·
+## In short
+
+Measured on one PC (RTX 3070, 120 Hz with V-Sync, medium preset, GPU light) in a busy town of
+about 6,000-7,000 pieces. Details and method under [Measurements](#measurements).
+
+| | The game as served | With asciiwraps |
+| --- | --- | --- |
+| Walking | 76.7 fps (half the frames 16.6 ms) | 85.5 fps (half the frames 8.4 ms) |
+| Game menu open: main thread busy | 11.7 s of 15 s | 5.2 s of 15 s |
+| Crossing into a large town: longest frame | 1,084 ms | 470 ms |
+| Under a large roofed market, Roof only | 105-112 fps | 115 fps |
+| Garbage-collection scavenges in 20 s | 158 | 23 (larger JS nursery) |
+| Dollhouse mask under a large roof | about 54 ms a frame | 14.2 to about 2 ms a frame in an offline hall about a quarter as heavy; not yet measured in the world |
+
+What would help most if done in the game itself, roughly in order of time saved for the effort:
+
+1. **`ground-wear.js` `sync()`** copies and compares the region's whole worn-ground map every frame
+   while any trail cell fades (about 3 ms a frame while walking; 38 % of the main thread with the
+   menu open). Skipping it when `appliedKey` and `version` are unchanged gives the same result.
+   See [Worn ground while a trail fades](#worn-ground-while-a-trail-fades-browserlandsground-wearjs-ground-wear-diff).
+2. **Crossing into a region** pushes every structure into the engine at `travel_result`, then the
+   map load clears them and the map-ready reapply pushes them all again (about 250 ms of the freeze
+   in a large town). See [Crossing into a region](#crossing-into-a-region-the-first-structure-push-game_web_appjs-travel-push).
+3. **The Dollhouse mask** looks every room piece up in the hidden list with `includes` (about 6,700
+   ids under a large roof), works out `openEdges` from scratch every frame, and redraws the mask even
+   when nothing moved. See [Interior view](#interior-view-browserlandsinteriorsjs-update-every-50-ms-the-dollhouse-mask-every-frame).
+4. **`_AK_GroundWearApply`** costs about 12 ms per call whatever its size, and a whole region on
+   arrival takes 184 ms in one call; a cheaper apply in the engine would shorten every crossing.
+5. **`syncIdentityToWS()`** reads, parses, merges and writes the discovered-regions list in
+   localStorage on every position update, i.e. every frame (about 0.4 ms a frame).
+6. **HUD bridge setters** (`Module.hudOverlay`) rewrite the DOM every frame with unchanged values;
+   90-94 % of the calls change nothing.
+
+The rest is under [Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself).
+
+Contents: [In short](#in-short) · [Game performance patches](#game-performance-patches) ·
 [Open panels instantly](#open-panels-instantly) · [App and Chromium settings](#app-and-chromium-settings) ·
 [Themes and mods](#themes-and-mods) · [Measurements](#measurements) ·
 [Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself)
@@ -192,6 +227,140 @@ Runtime switch: `__asciilandsPerfOff.effects`; when it is set, the game's own co
   0.06 and 0.12 of the glow's alpha, fitted to the blurred glow in an offline render), then the
   original w·2.6 stroke, all without blur; the mark has no blur. Colours, the breathing and the underwater fade are unchanged.
 
+### Worn ground while a trail fades (`browserlands/ground-wear.js`, "ground-wear-diff")
+
+Runtime switch: `__asciilandsPerfOff.groundWearDiff`.
+
+- **What:** while any trail cell fades (75 s after each step, every frame), `sync()` copied the
+  region's worn cells into a new Map (`new Map(zones.get(zone))`), compared it cell by cell with what
+  the engine has (`changes(want, applied)`) and copied it again (`applied = new Map(want)`): about
+  40,000 cells in a busy region, three times a frame. The worn cells change only when a
+  `ground_wear` message arrives (`version` goes up) or the map changes (`appliedKey`), so when
+  `appliedKey|version` is the same as at the last `sync()`, that comparison is skipped: it would
+  give an empty list. The trail cells (`traceWant`) are worked out every time, as before.
+- **Why:** about 3 ms a frame while walking or for 75 s after (in the world), and 5.7 s of a 15 s
+  menu block.
+- **Checked offline:** a scripted session (arrival with 40,000 cells, a 200-step walk, ground_wear
+  messages while the trail fades, a map reload, a crossing, the trail fading out) makes the same 117
+  engine calls, call for call, with the same cells, as the game's code. See
+  [Measurements](#walking-crossings-and-the-menu-offline).
+
+### Discovered regions on every position update (`game_web_app.js` `syncIdentityToWS`, "discovery-cache")
+
+Runtime switch: `__asciilandsPerfOff.discoveryCache`.
+
+- **What:** `syncIdentityToWS()` runs before every position update the engine sends (every frame).
+  Its world-discovery block read the discovered-regions list from `localStorage`, merged it with the
+  server's copy, marked the current region and its neighbours, and wrote it back. That block is
+  skipped while everything it reads is the same as right after it last ran: the world graph (the
+  object, its node list and its length), the state object and its `worldDiscovery`, the discovery
+  object it made (and its `zones`), the storage key, the current region, the neighbour list (the
+  array and its length), and the stored text itself (read from `localStorage` each time and
+  compared as a string). Run again with those the same, the block gives an equal list, redraws
+  nothing and writes the text that is already stored.
+- **Why:** 0.35-0.4 ms a frame in the world.
+- **Checked offline:** the game's own discovery functions (extracted from the client) with the
+  original and the patched `syncIdentityToWS`, through 19 kinds of change (new neighbour list, region
+  change, a server discovery payload, another tab writing the stored list, the list cleared, a state
+  shape pass, a region marked elsewhere, a new state object, profile and session changes, the graph
+  reloaded, a node pushed into the graph, the graph gone and back, a neighbour pushed in place):
+  after each of 76 calls the discovery object, the state, the stored text, map redraws and the
+  minimap revision are identical. 78 storage writes became 24; each one skipped wrote the value
+  already stored (which changes nothing and fires no `storage` event).
+
+### Crossing into a region: the first structure push (`game_web_app.js`, "travel-push")
+
+Runtime switch: `__asciilandsPerfOff.travelPush`.
+
+- **What:** a crossing's `travel_result` carries the new region's state.
+  `applyAuthoritativeStatePayload(msg.state, true)` clears the engine's structures and resource
+  nodes and puts every one in again; then the map load is asked for. The load itself empties the
+  engine's building instances, and when it finishes `akOnLoadReady` runs
+  `reapplyAuthoritativeStateToWasm('map-ready')`, which clears them all again and puts every one in
+  again. So the first set is never seen (it is under the crossing fade, on the old map). With this
+  part:
+  - Before applying that state it works out whether a map load will follow, with the same tests
+    `maybeRequestZoneMapLoad` makes, on the map and region the message names (as
+    `applyZoneStateFromMessage` will set them), without side effects. If none will, nothing changes:
+    the game's path runs as it is.
+  - If one will, the structure and node pushes made while it is applied are kept in a list (the
+    state itself is set exactly as before; only these engine calls wait). After
+    `maybeRequestZoneMapLoad('travel_result')`: if a load was asked for or is waiting (download,
+    biome assets), the list waits; the next clear of the engine's structures or nodes (the map-ready
+    reapply, or any other full state message) drops it, because everything in it is put in again from the
+    state then. If no load was asked for after all (the load call failed), the list is put in at
+    once, in the same task.
+  - If applying it throws, what it got to is put in at once, as the game would have left it.
+  - If the crossing ends without that clear (`browserlands-zone-transfer` with `active: false`: a
+    failed crossing, a disconnect), or 10 s pass, the list is put in from the current state: each
+    id's current row, skipping ids removed since and ids a later state message already pushed
+    itself. Nodes are pushed with the map name the game had when it pushed them (a node's look comes
+    from `ak_biomeAssets.get(currentMapRel)`).
+  - Another crossing before the map is ready drops the old list (applying its state clears the engine).
+- **Visible difference (approved):** between `travel_result` and the map being ready, under the
+  crossing fade, the old map shows no structures or resource nodes instead of the new region's
+  pieces at the old map's positions. `minimapStructureRevision` goes up fewer times (it still goes up
+  when the state is applied and with the reapply).
+- **Why:** 233 ms (structures) and 16 ms (nodes) of the 1.09 s crossing freeze in the world.
+- **Checked offline:** the game's own `handleTravelResult`, `applyAuthoritativeStatePayload`,
+  push/clear/remove functions, `refreshHallTiers`, `maybeRequestZoneMapLoad`,
+  `applyZoneStateFromMessage` and `reapplyAuthoritativeStateToWasm`, original and patched, against a
+  model engine that records every call (structures by id with type, place, owner, appearance and
+  banner; nodes with look; claim chunks; building wear). In 12 scenarios (a new map; the same map in
+  a new region; the map still downloading; two crossings before the map is ready; a disconnect and a
+  10 s wait before the load, with adds, updates and removals in between; a state message that
+  throws part-way; a failed load call; three cases with no load; a failed crossing), and with the load
+  clearing nodes too or not, the final engine state and the game state are the same as the game's.
+  With no load (and for a failed crossing), the calls are identical, call for call; after a throw or
+  a failed load call the pushes are the same, with the same arguments in the same order. Switched
+  off, every scenario makes identical calls.
+- **Native calls on missing pieces:** in the cases where the list is put in later, the hall-banner
+  refresh at the end of applying the state runs before the halls are in. `AK_SetHallBannerDesign` and
+  `AK_SetStructureAppearance` look the piece up and do nothing if it is not there (checked in the
+  wasm), and the push of each hall and banner piece clears its cached banner key and refreshes it, so
+  it ends up dressed. A banner piece that also carried a `boat` field would not; the server never
+  sends one.
+
+### Worn ground on arrival, in slices (`browserlands/ground-wear.js`, "ground-wear-slices")
+
+Runtime switch: `__asciilandsPerfOff.groundWearSlices`.
+
+- **What:** on arrival the whole region's worn ground went to the engine in one
+  `_AK_GroundWearApply` call. A list of more than 2,048 cells now goes in slices of 2,048, starting in
+  the next frame, as many slices a frame as fit in 6 ms (at least one), in the same order. Later
+  lists wait behind them, so the engine gets every cell in the same order as before. Slices wait
+  while the ground is not ready (`ready()`, as the game checks), and are dropped when the region or
+  the terrain generation changes (the next `sync()` then sends the whole region to the fresh ground,
+  as the game does). Lists of up to 2,048 cells go at once as before. Stats:
+  `__asciilandsWearSlices.stats` (slices, cells, ms, maxMs, dropped).
+- **Visible difference (approved):** worn paths appear over the first frames after arrival instead
+  of in the arrival frame.
+- **Why:** 184 ms in one call inside `setZoneTransferActive(false)` on arrival.
+- **Checked offline:** the same scripted session as above, with both ground-wear parts: the same
+  cells in the same order (as one stream), identical trace calls, the same final engine state, no call
+  over 2,048 cells; the map changing while slices wait; the ground not ready while slices wait.
+- **Measured in the world:** the engine has a fixed cost of about 12 ms per call, so the slices
+  took 484 ms in all (25 slices, at most 34 ms each) against 184 ms in one call. See
+  [the measurements](#walking-crossings-and-the-menu-in-the-world); this part trades one long
+  frame for about 25 slower ones and more work in all.
+
+### Minimap rebuild on arrival (`game_web_app.js`, "minimap-defer")
+
+Runtime switch: `__asciilandsPerfOff.minimapDefer`.
+
+- **What:** `refreshZonePanel()` ends with `refreshZoneMinimap(show)`, which on arrival (or after a
+  building change) builds a mark for every building (about 6,000 SVG elements). When that call would
+  rebuild the buildings (shown, past its 200 ms throttle, and the buildings changed or the layers
+  are new), it runs in the next frame instead, once for any number of asks, with `show` worked out
+  as the game's own minimap timer does. A call that hides the map cancels the wait and runs at once.
+  Every other call runs at once.
+- **Visible difference (approved):** the minimap's buildings appear one frame later.
+- **Why:** 142 ms inside the map-ready frame. The work is not smaller; it moves out of the frame
+  that already holds the reapply and the arrival.
+- **Checked offline:** deferred once, joined by later asks in the same frame, cancelled when hidden,
+  `show` read again in the frame, at once inside the throttle, when nothing changed, and when
+  switched off.
+
 ### CSS containment (injected stylesheet, `src/page/contain.js`)
 
 - `contain: strict` on `#hud-root .hud-floating-layer`, `#hud-root .hud-harvest-layer` and
@@ -335,6 +504,61 @@ all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,80
   4.5 ms) and 63 incremental marking steps. "Other" was 6.19-6.34 ms with it on and 6.65-6.74 ms
   with it off.
 
+### Walking, crossings and the menu, offline
+
+Before these parts, in the world (RTX 3070, 120 Hz, 15 s blocks): standing still 119.8 fps (other
+5.88 ms); walking 76.7 fps (p50 16.6 ms, other 7.01 ms); menu open 119.2 fps; one crossing froze the
+page for 1.09 s (travel_result 337 ms, of which structures 233 ms and nodes 16 ms; native load about
+100 ms; map ready 629 ms: reapply 285 ms, worn ground 184 ms, minimap 142 ms).
+
+The game's code against the patched code, in Node with the game's own functions:
+
+| Part | Case | Game | Patched |
+| --- | --- | --- | --- |
+| ground-wear-diff | `sync()` a frame while walking, 40,000 worn cells | 9.53 ms (p95 13.1) | 0.042 ms (p95 0.058) |
+| ground-wear-diff | `sync()` a frame while a trail fades out | 8.61 ms (p95 11.1) | 0.017 ms (p95 0.019) |
+| discovery-cache | `syncIdentityToWS()` a call, 3,000-region graph, 1,500 stored | 3.57 ms | 0.005 ms |
+| travel-push | the `travel_result` task, 6,000 structures and 1,500 nodes, engine calls stubbed | 91.8 ms | 6.3 ms |
+| travel-push | engine pushes in a crossing (300 structures, 120 nodes, deltas) | 902 structures, 343 nodes | 611, 223 |
+| ground-wear-slices | arrival with 40,000 cells at the traced 4.6 µs a cell | one 174 ms block | 9.4 ms at most a frame, over 19 frames |
+
+Node runs slower than the game's page here (the per-frame costs in the world were about 3 ms and
+0.4 ms); the ratios are what carries over. The travel-push row leaves out the engine's own time for
+the pushes it skips (233 ms and 16 ms in the world).
+
+### Walking, crossings and the menu, in the world
+
+The same player, machine, settings (medium, GPU light, Dollhouse), town and crossing
+(explore-p20-m12 to explore-p21-m12, 5,970 structures) as the "before" numbers above, one session
+each. The traced numbers are JavaScript self time from the sampling profiler over 15 s.
+
+| | Before | With these parts |
+| --- | --- | --- |
+| Walking, 15 s untraced | 76.7 fps, p50 16.6 ms, other 7.01 ms | 85.5 fps, p50 8.4 ms |
+| Walking, traced: ground-wear and discovery script time | 3,308 ms (ground-wear `sync` 2,783 ms in all, `syncIdentityToWS` 599 ms) | 60 ms |
+| Walking, same session, 15 s each: the two parts on / off | | 61.2 / 57.0 fps, other 5.8 / 8.5 ms |
+| Menu open, 15 s untraced | 119.2 fps, other 6.18 ms, renderer CPU 2.2 % | 117.2 fps, other 3.97 ms, renderer CPU 1.8 % |
+| Menu open, traced: main thread busy | 11.7 s of 15 s (ground-wear `sync` 5.7 s) | 5.2 s (ground-wear 0.14 s) |
+| Crossing: longest frame | 1,084 ms | 470 ms, then 235 ms |
+| `handleTravelResult` | 337 ms | 57 ms |
+| `akOnLoadReady` | 629 ms | 306 ms (the reapply 287 ms) |
+| `setZoneTransferActive(false)` on arrival | 193 ms (worn ground 184 ms) | 14 ms |
+| Minimap rebuild | 142 ms in the map-ready frame | 140 ms in the next frame |
+| Worn ground on arrival | one call, 184 ms | 25 slices (50,123 cells), 484 ms in all, 34 ms at most, about 19 ms each |
+
+The walking blocks moved between 57 and 85 fps with where the player walked; the on/off pair was
+taken back to back on the same route. The menu block had one 142 ms frame (not traced). The crossing
+pushed the structures once (5,978 structure pushes, all at the map-ready reapply; the list kept at
+`travel_result` was dropped there).
+
+**Worn-ground slices cost more in all.** Each `_AK_GroundWearApply` call has a fixed cost of about
+12 ms, whatever its size, so 25 calls took 484 ms against 184 ms for one. The longest frame from it
+went from 184 ms to 34 ms, but the slices keep about 25 frames near 20-35 ms after arrival. Bigger
+slices would not get under one frame (12 ms fixed plus about 3.5 µs a cell). It is kept: a
+shorter longest frame was the goal, and the extra work falls in the half second after arrival. It
+can be switched off on its own (`__asciilandsPerfOff.groundWearSlices`). The offline test above modelled the engine as costing the same
+per cell in any call, which this measurement shows is not so.
+
 ## Found but not changed (suggestions for the game itself)
 
 These cost time too, but changing them from outside would be guesswork or risky, so they are left
@@ -343,6 +567,16 @@ as they are:
 - **Full structure reapply after small actions:** `build_delete`, the harvest resync and a denied
   build call `reapplyAuthoritativeStateToWasm`, which reapplies every structure; an incremental
   `removeStructureFromWasm(id)` (or re-adding one) would do.
+- **The map-ready reapply in one task** (285 ms on a crossing into a large town): splitting it over
+  frames from outside was tried offline and left out. With state messages arriving between the
+  parts, the engine ends with the same pieces (if each part reads the current rows), but the order
+  of engine calls differs from the game's; holding the messages' engine calls back is not possible,
+  because the game's code uses their return values at once (a capacity error, the wear note, the
+  resource node handle). And `akOnLoadReady` replays the join before the reapply, so the engine
+  would run frames with only part of the buildings while the player is in the world (someone
+  standing on a built floor or dock), and the position it sends could change. Inside the game, the
+  reapply could skip pieces whose row has not changed since the last push, or the native load could
+  keep them.
 - **Full state copies after ordinary actions:** `publishBrowserlandsState` copies the whole state for
   about 26 subscribers (made lazy here, but most callers could pass only what changed).
 - **Synchronous `gl.readPixels` every frame** for the mesh readback, which stalls the CPU until the
