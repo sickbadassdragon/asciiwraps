@@ -30,7 +30,109 @@ game's servers. Discord sign-in works as it does in the browser.
 
 ---
 
-## Install (from a release)
+## Build it yourself
+
+You don't have to trust the prebuilt zip. You can make your own from the source
+code in a few minutes. No programming knowledge is needed.
+
+### 1. Install Node.js
+
+1. Go to <https://nodejs.org/> and download the **LTS** version
+   (the "Windows Installer (.msi)", 64-bit).
+2. Run it. **The default options are fine**: click Next until it is done.
+   (You do not need the extra "tools for native modules".)
+3. If you had a Command Prompt window open, close it. If anything below says
+   Node.js or npm is not found, restart your computer once.
+
+### 2. Get the code
+
+Either:
+
+- **Download ZIP** (easiest): on this project's GitHub page click the green
+  **Code** button > **Download ZIP**. Right-click the downloaded zip >
+  **Extract All...** and pick a folder, for example `C:\AsciilandsDesktop-source`.
+
+or, if you use git:
+
+```
+git clone https://github.com/sickbadassdragon/asciiwraps.git
+```
+
+### 3. Build
+
+Open the folder you extracted and **double-click `build.bat`**.
+
+A black window opens and shows each step:
+
+1. It checks that Node.js is installed.
+2. The first time only, it downloads the build tools and Electron
+   (about 300 MB, **2-5 minutes** depending on your connection).
+   Lines starting with `npm warn` are normal.
+3. It builds the app (about a minute), checks that nothing unexpected is
+   inside, and packs it into a zip.
+
+When it says **Finished**, your zip is in the `dist` folder next to
+`build.bat`:
+
+```
+dist\Asciilands-Desktop-<version>-win-x64.zip
+dist\SHA256SUMS.txt
+```
+
+Install it the same way as a downloaded release (see [Using the app](#using-the-app) below). Later builds are
+quicker, because the tools are already there.
+
+### 4. Checksums (optional)
+
+`dist\SHA256SUMS.txt` holds the SHA256 checksum of your zip. To see a file's
+checksum yourself, open PowerShell in the folder and run:
+
+```
+Get-FileHash .\Asciilands-Desktop-<version>-win-x64.zip -Algorithm SHA256
+```
+
+Each release on GitHub has a `SHA256SUMS.txt` too, so you can check that the
+zip you downloaded is the one that was published. **Your own build will
+usually have a different checksum** from the release, even from the same
+code, because zips and executables record things like file times. That is
+expected. If you built it yourself, simply use your own build.
+
+Official releases are made with `build.bat --public`, which only includes the
+themes that are part of this source code.
+
+### Troubleshooting
+
+- **"Windows protected your PC" (SmartScreen)**: click **More info** >
+  **Run anyway**. Your own build is unsigned too.
+- **"'node' / 'npm' is not recognized..."**: Node.js is not installed, or
+  Windows has not picked it up yet. Close the window, open a new one (or
+  double-click `build.bat` again); if that doesn't help, restart the computer.
+- **Antivirus warning or the exe disappears**: some antivirus programs flag
+  new, unsigned apps they have not seen before (a "false positive"). You can
+  read every line of the source code here. Restore the file and add an
+  exception for the folder, or report the false positive to your antivirus
+  vendor.
+- **The folder path contains spaces** (like `C:\My Games\...`): that's fine,
+  the scripts handle it. If a build fails with odd path errors, try a short
+  path without special characters, for example `C:\AsciilandsDesktop-source`,
+  and keep it outside OneDrive-synced folders.
+- **Download or install errors**: check your internet connection, then run
+  `build.bat` again. To start completely fresh, delete the `node_modules`
+  folder first.
+
+
+> [!TIP]
+> **Rather use the ready-made app?** Download `Asciilands-Desktop-<version>-win-x64.zip`
+> from the [Releases](../../releases) page, right-click it > **Extract All...**, then open
+> the `Asciilands Desktop` folder and double-click **Asciilands Desktop.exe**.
+> Tip: right-click the zip > **Properties** > tick **Unblock** first, so Windows doesn't
+> warn about every file. More detail in [Using the app](#using-the-app).
+
+---
+
+## Using the app
+
+### Install from a release
 
 1. Download `Asciilands-Desktop-<version>-win-x64.zip` from the
    [Releases](../../releases) page.
@@ -86,97 +188,6 @@ update the app without signing in again.
 
 Nothing else is installed: no registry entries, no services, no start-up items.
 
----
-
-## Build it yourself
-
-You don't have to trust the prebuilt zip. You can make your own from the source
-code in a few minutes. No programming knowledge is needed.
-
-### 1. Install Node.js
-
-1. Go to <https://nodejs.org/> and download the **LTS** version
-   (the "Windows Installer (.msi)", 64-bit).
-2. Run it. **The default options are fine**: click Next until it is done.
-   (You do not need the extra "tools for native modules".)
-3. If you had a Command Prompt window open, close it. If anything below says
-   Node.js or npm is not found, restart your computer once.
-
-### 2. Get the code
-
-Either:
-
-- **Download ZIP** (easiest): on this project's GitHub page click the green
-  **Code** button > **Download ZIP**. Right-click the downloaded zip >
-  **Extract All...** and pick a folder, for example `C:\AsciilandsDesktop-source`.
-
-or, if you use git:
-
-```
-git clone https://github.com/sickbadassdragon/asciiwraps.git
-```
-
-### 3. Build
-
-Open the folder you extracted and **double-click `build.bat`**.
-
-A black window opens and shows each step:
-
-1. It checks that Node.js is installed.
-2. The first time only, it downloads the build tools and Electron
-   (about 300 MB, **2-5 minutes** depending on your connection).
-   Lines starting with `npm warn` are normal.
-3. It builds the app (about a minute), checks that nothing unexpected is
-   inside, and packs it into a zip.
-
-When it says **Finished**, your zip is in the `dist` folder next to
-`build.bat`:
-
-```
-dist\Asciilands-Desktop-<version>-win-x64.zip
-dist\SHA256SUMS.txt
-```
-
-Install it the same way as a downloaded release (see above). Later builds are
-quicker, because the tools are already there.
-
-### 4. Checksums (optional)
-
-`dist\SHA256SUMS.txt` holds the SHA256 checksum of your zip. To see a file's
-checksum yourself, open PowerShell in the folder and run:
-
-```
-Get-FileHash .\Asciilands-Desktop-<version>-win-x64.zip -Algorithm SHA256
-```
-
-Each release on GitHub has a `SHA256SUMS.txt` too, so you can check that the
-zip you downloaded is the one that was published. **Your own build will
-usually have a different checksum** from the release, even from the same
-code, because zips and executables record things like file times. That is
-expected. If you built it yourself, simply use your own build.
-
-Official releases are made with `build.bat --public`, which only includes the
-themes that are part of this source code.
-
-### Troubleshooting
-
-- **"Windows protected your PC" (SmartScreen)**: click **More info** >
-  **Run anyway**. Your own build is unsigned too.
-- **"'node' / 'npm' is not recognized..."**: Node.js is not installed, or
-  Windows has not picked it up yet. Close the window, open a new one (or
-  double-click `build.bat` again); if that doesn't help, restart the computer.
-- **Antivirus warning or the exe disappears**: some antivirus programs flag
-  new, unsigned apps they have not seen before (a "false positive"). You can
-  read every line of the source code here. Restore the file and add an
-  exception for the folder, or report the false positive to your antivirus
-  vendor.
-- **The folder path contains spaces** (like `C:\My Games\...`): that's fine,
-  the scripts handle it. If a build fails with odd path errors, try a short
-  path without special characters, for example `C:\AsciilandsDesktop-source`,
-  and keep it outside OneDrive-synced folders.
-- **Download or install errors**: check your internet connection, then run
-  `build.bat` again. To start completely fresh, delete the `node_modules`
-  folder first.
 
 ---
 
