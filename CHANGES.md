@@ -66,9 +66,9 @@ parts at once; the script edits fall back to the game's code at once and are gon
 - **Why:** estimated 0.5-2 ms a frame in towns (class-list churn, text node replacement and a forced
   layout per frame).
 
-### Interior view (`browserlands/interiors.js`, `update()`, every 50 ms)
+### Interior view (`browserlands/interiors.js`: `update()` every 50 ms, the Dollhouse mask every frame)
 
-Four edits, each applied on its own:
+Five edits, each applied on its own:
 
 | Edit | Find (abridged) | Change |
 |---|---|---|
@@ -76,6 +76,7 @@ Four edits, each applied on its own:
 | `interior-cache` | `const all=hiddenMembers(rows,active,...)` to `const nextKey=...` | `hiddenMembers`, `circleSplit`, `sightWedges` and the change key are reused while the row list (same array), the row count, region, mode, room (base and tile ids), position (to 0.5 units, z included) and facing (to 0.5°) are unchanged, and for at most 1 s. |
 | `interior-hide` | `for(const id of hidden)native('AK_InteriorHide',...)` | When the hidden set changes, the ids go to `Module._AK_InteriorHide` directly, in ascending order. Only with at most 8,192 ids (the engine's limit), so exactly the same ids are kept; otherwise the original loop. |
 | `interior-mask` | `image=outG.createImageData(cols,rows)` in `paintBlack` | The ImageData is reused while the grid size is the same (every pixel is written each time). |
+| `interior-shapes` | nine places in the mask code, all or none (below) | The Dollhouse mask: a `Set` for the hidden ids, `openEdges` once per room, direct engine calls, and the room picture and finished mask reused while the room's projected shapes, the grid, the view, the fade and the tone are unchanged. |
 
 - **Why, `interior-view`:** `akSetInteriorView` → `setZoom` → `akApplyViewZoom` → `Resize(null)`
   reallocates the render texture and GPU buffers. Under a roofed market the room is found and lost on
@@ -85,6 +86,48 @@ Four edits, each applied on its own:
   change key sorts every hidden id as strings, 20 times a second, while standing still.
 - **Why, `interior-hide`:** `AK_InteriorHide` keeps a sorted array and inserts with a memmove; in
   ascending order each insert is an append. 0.3-1.8 ms saved per change, plus `ccall`'s overhead.
+- **`interior-shapes`, the Dollhouse mask (`paintBlack()`, `roomShapes()`, every frame).** Under a
+  large roofed market (about 6,700 pieces hidden) the game ran at 13 fps in Dollhouse and 115 fps
+  in Roof only, with `interiors_mask_ms` about 54 ms a frame. A 10 s CPU profile there put
+  `roomShapes` and what it calls at 60 % of all main-thread time: `openEdges()` 19 % (every tile's
+  four edges against every wall and every other tile of the room, each frame), and
+  `hidden.includes(id)` for each room piece, a scan of the 6,700-id list, in `roomShapes` (23 %),
+  `maskFloors` (10 %) and `ghostFloors` (4 %). The edits:
+  - `hidden.includes(...)` in `maskFloors`, `ghostFloors` and the member loop of `roomShapes` asks a
+    `Set` of the same list instead. The `Set` is made again when the list is replaced (another array,
+    or another length).
+  - `openEdges(room)` keeps its result per room object (a `WeakMap`, as `stepFaces` already does),
+    checked each call against the room's base and its tiles and members in order with the values it
+    reads (type, x, y, z, yaw); anything different works them out again. A room resolved again from
+    the same rows (each half-unit step while walking) reuses the last result. The game's function is
+    kept as it is under another name.
+  - `native(...)`: a call whose arguments and result are numbers goes to `Module['_'+name]`
+    directly, which is all `ccall` does with it (it only converts strings and arrays).
+  - `paintBlack()` first collects the room's shapes (`roomShapes`, converted to cells as before)
+    instead of filling them at once. The engine's `AK_ProjectInteriorPoint` returns whole cells, so a
+    few reference points cannot show that the camera has not moved; the shapes themselves are
+    compared, number by number, with the last frame's, together with the grid size and the view
+    rectangle. When they are equal the room picture is the same, and the fill and `getImageData` are
+    skipped. Doors (and posts) take their corners from the engine each frame, so a swinging door
+    still redraws. Without sight lines, when also the fade (`alpha`) and the tone are the same, the
+    last mask is still on the `out` canvas and is drawn again with the same `drawImage` call; the
+    pixel loop and `putImageData` are skipped too. With sight lines only the room picture is reused.
+    Switched off, `paintBlack` runs the game's own lines and the kept picture is dropped.
+  - Offline (the bench below, Electron, a real canvas): median ms per `paint()` under a walled market
+    hall of 280 tiles and 826 pieces in a 7,290-piece town, 6,780 ids hidden, Dollhouse:
+    standing still 14.2 before, 1.8-2.1 after; walking (about 5 units a second, turning) 14.2 before,
+    2.3 after. Standing still, about 1 ms of what is left is the stand-in engine answering the
+    projections that the comparison needs (3,520 projections and 1,392 corner calls a frame);
+    `roomShapes` without drawing went from 12.6 to 1.8 ms, `openEdges` from 3.9 ms to under 0.1,
+    `maskFloors` from 1.7, and `ghostFloors` from 0.9, to under 0.1.
+  - **Pixels:** the four builds (the game's file; with the earlier interior edits; with this one;
+    with this one switched off at run time) drawn in lockstep for 1,640 frames: entering and the
+    fade-in, standing, walking and turning, a door swinging, Sight lines standing and walking and
+    back, the switch off and on again, leaving through a gap in the wall and coming back in (a
+    second fade-in), and a changed view rectangle. Every frame of the whole 1600 x 900 overlay was
+    the same with and without this edit, and the same switched off as the game's own file. Over
+    the sequence the edit skipped 610 of 1,577 `getImageData` reads and 550 of 1,457 mask rebuilds
+    (`putImageData`), with 41 % fewer polygon fills.
 - Bench (the game's `interiors.js` run with stand-ins for the page and engine, synthetic towns,
   median ms per `update()`): see [Measurements](#measurements).
 
@@ -271,7 +314,7 @@ native rendering. Repeated blocks of the same setting differ by about 0.1 ms.
 | --- | --- | --- | --- |
 | Outside the market | 119.9 fps, other 6.19-6.34 ms | 115.6-119.9 fps, other 6.14-6.29 ms | Capped by V-Sync; no measurable difference. One "off" block had 7 frames over 20 ms. |
 | Under the roof, Roof only (interior part on/off) | 115.0-115.7 fps, other 6.18-6.25 ms, p95 8.4 ms | 105.3-112.4 fps, other 6.64-7.01 ms, p95 16.6 ms | 836 pieces hidden |
-| Under the roof, Dollhouse (interior part on/off) | 13.4-13.5 fps, other 72.5-73.2 ms | 13.1-13.3 fps, other 73.8-74.7 ms | 6,692 pieces hidden; see "Found but not changed" |
+| Under the roof, Dollhouse (interior part on/off) | 13.4-13.5 fps, other 72.5-73.2 ms | 13.1-13.3 fps, other 73.8-74.7 ms | 6,692 pieces hidden; measured before `interior-shapes` (see [Interior view](#interior-view-browserlandsinteriorsjs-update-every-50-ms-the-dollhouse-mask-every-frame)), not yet measured in the world with it |
 
 Each part alone outside (interior, HUD, timers, containment): 119.7-119.9 fps, other 6.11-6.17 ms;
 all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,800 setter calls a
@@ -297,18 +340,6 @@ all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,80
 These cost time too, but changing them from outside would be guesswork or risky, so they are left
 as they are:
 
-- **The Dollhouse mask is rebuilt from scratch every frame** (`interiors.js` `paintBlack()` and
-  `roomShapes()`). Under a large roofed market (about 6,700 pieces hidden) the game ran at 13 fps
-  in Dollhouse and 115 fps in Roof only. A 10 s CPU profile there (43 fps at that spot):
-  `roomShapes` and what it calls took 60 % of all main-thread time:
-  - `openEdges()` 19 %: every tile's four edges are compared with every wall and every other tile
-    of the room, each frame, so it grows with the square of the room's size;
-  - `roomShapes` itself 23 %, `maskFloors` 10 % and `ghostFloors` 4 %, mostly `hidden.includes(id)`
-    for each member, a scan of the 6,700-id list per member;
-  - `project()` through `Module.ccall` 4 %.
-
-  A `Set` of the hidden ids, caching `openEdges` per room as `stepFaces` already is, and reusing the
-  mask while the camera and room are unchanged would remove most of it.
 - **Full structure reapply after small actions:** `build_delete`, the harvest resync and a denied
   build call `reapplyAuthoritativeStateToWasm`, which reapplies every structure; an incremental
   `removeStructureFromWasm(id)` (or re-adding one) would do.
