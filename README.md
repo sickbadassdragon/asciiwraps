@@ -19,6 +19,9 @@ asciilands.io, exactly as your browser would, and adds a few comforts around it:
 - **Game performance patches**: small local speed-ups to how the page redraws.
   They never change anything sent to the game's servers, and you can switch
   them off.
+- **Open panels instantly**: chests, crafting stations and market stalls show
+  their window the moment you use them, with a loading line until the server
+  answers. Nothing sent to the game changes, and you can switch it off.
 - **Ctrl+Shift+M** opens the app's menu anywhere, even in the world, where the
   game uses Alt for itself.
 

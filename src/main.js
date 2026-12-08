@@ -9,7 +9,9 @@
    theme's file. The position readout (Mods > Position readout) shows the
    player's own region and position in one line; it reads nothing else and
    sends nothing. The frame-rate limit and the game performance patches
-   (Performance menu) only change how often and how much the page redraws. */
+   (Performance menu) only change how often and how much the page redraws.
+   Open panels instantly (Performance menu) only shows the game's own menu
+   window sooner, with a loading line, while the game waits for the server. */
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -74,6 +76,7 @@ const defaults = {
   themeAudio: true,
   positionReadout: true,
   gamePatches: true,
+  instantPanels: true,
 };
 const valid = {
   frameCap: v => FRAME_CAPS.includes(v),
@@ -374,6 +377,19 @@ async function toggleGamePatches(item) {
   settings.gamePatches = item.checked;
   saveSettings();
   mods.setGamePatches(item.checked);
+  await askReloadForPatches();
+}
+
+// Performance > Open panels instantly. Off applies at once; on needs the
+// game's script patched, so a reload unless it already is.
+async function toggleInstantPanels(item) {
+  settings.instantPanels = item.checked;
+  saveSettings();
+  mods.setInstantPanels(item.checked);
+  if (item.checked && !mods.patchApplied('instant-panels')) await askReloadForPatches();
+}
+
+async function askReloadForPatches() {
   const { response } = await dialog.showMessageBox(mainWindow, {
     type: 'question',
     title: 'Asciilands',
@@ -464,6 +480,12 @@ function buildMenu() {
           click: toggleGamePatches,
         },
         {
+          label: 'Open panels instantly',
+          type: 'checkbox',
+          checked: settings.instantPanels,
+          click: toggleInstantPanels,
+        },
+        {
           label: 'Render at 100% display scale (fewer pixels on high-DPI screens)',
           type: 'checkbox',
           checked: settings.scale100,
@@ -532,6 +554,7 @@ if (!app.requestSingleInstanceLock()) {
       themeAudio: settings.themeAudio,
       positionReadout: settings.positionReadout,
       gamePatches: settings.gamePatches,
+      instantPanels: settings.instantPanels,
       frameCap: /^\d+$/.test(settings.frameCap) ? Number(settings.frameCap) : null,
     });
     mods.setThemeListener(themeChanged);

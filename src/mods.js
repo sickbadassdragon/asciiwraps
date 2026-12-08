@@ -16,8 +16,8 @@
    the place of a theme's at the same relative path. The active theme is laid
    under the player's own custom.css, palette and assets.
 
-   Page scripts (frame-rate limit, game performance patches, and any
-   registered by optional extras) go through one small registry: each is put
+   Page scripts (frame-rate limit, game performance patches, instant panels,
+   and any registered by optional extras) go through one small registry: each is put
    into every new game page and can be switched on and off live. */
 const { app, net } = require('electron');
 const fs = require('fs');
@@ -267,11 +267,15 @@ function setFrameCap(value) {
   return updateInjection('frame-cap');
 }
 
-// ---------------------------------------------------------------- game performance patches
-// Performance > Game performance patches (game-patches.js). Script text is
-// patched through the same request interception that serves theme files;
-// the page half (page/hud-dedup.js) goes in through the registry.
-let patchesOn = true;
+// ---------------------------------------------------------------- game patches
+// Performance > Game performance patches and Performance > Open panels
+// instantly (game-patches.js; each patch there names its switch). Script text
+// is patched through the same request interception that serves theme files;
+// the page halves (page/hud-dedup.js, page/instant-panels.js) go in through
+// the registry.
+const patchGroups = { gamePatches: true, instantPanels: true };
+const groupOn = group => !!patchGroups[group];
+const anyPatchesOn = () => Object.values(patchGroups).some(Boolean);
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once
 const hudDedupCode = readScript(path.join('page', 'hud-dedup.js'));
@@ -280,13 +284,33 @@ addInjection({
   always: true,
   main: () => hudDedupCode,
   stopMain: 'window.__hudDedup && window.__hudDedup.stop(); true',
-  enabled: () => patchesOn && !!hudDedupCode,
+  enabled: () => patchGroups.gamePatches && !!hudDedupCode,
 });
 function setGamePatches(value) {
-  patchesOn = !!value;
+  patchGroups.gamePatches = !!value;
   syncOverrides();
   return updateInjection('game-patches');
 }
+
+// Open panels instantly: page/instant-panels.js shows the game's menu window
+// with a loading line while a chest, station or stall waits for the server.
+// Switched off, it stops at once (the hooks in the game's script then do
+// nothing); switched on, it needs the patched script, so a reload.
+const instantPanelsCode = readScript(path.join('page', 'instant-panels.js'));
+addInjection({
+  id: 'instant-panels',
+  always: true,
+  main: () => instantPanelsCode,
+  stopMain: 'window.__asciilandsPanelOpen && window.__asciilandsPanelOpen.stop(); true',
+  enabled: () => patchGroups.instantPanels && !!instantPanelsCode,
+});
+function setInstantPanels(value) {
+  patchGroups.instantPanels = !!value;
+  syncOverrides();
+  return updateInjection('instant-panels');
+}
+// Whether the game script now running got a patch (false when unknown).
+const patchApplied = id => !!(patchState.scripts[id] && patchState.scripts[id].applied);
 
 function track(contents) {
   pages.set(contents, { sheets: [], queue: Promise.resolve(), audioInjected: false, injected: new Map() });
@@ -548,8 +572,8 @@ function applyAudio(contents) {
 // The page still requests the official URL and gets the local file as the
 // answer, so the game treats it exactly like its own file. Only the files that
 // exist in the assets folders (theme and player) are intercepted, plus, with
-// the game performance patches on, the one script they patch. With none,
-// nothing is attached.
+// game patches on (performance patches or instant panels), the one script
+// they patch. With none, nothing is attached.
 function collectOverrides() {
   overrides = enabled ? themes.assetMap(store, layerDirs(), keepAsset) : new Map();
   audioPack = buildAudioPack();
@@ -562,7 +586,7 @@ async function syncOverrides() {
   if (!contents || contents.isDestroyed()) return;
   const dbg = contents.debugger;
   const patterns = [...overrides.keys()].map(rel => ({ urlPattern: ASSET_ROOT + rel + '*', requestStage: 'Request' }));
-  if (patchesOn) for (const p of gamePatches.scriptPatterns(ASSET_ROOT)) patterns.push({ urlPattern: p, requestStage: 'Response' });
+  for (const p of gamePatches.scriptPatterns(ASSET_ROOT, groupOn)) patterns.push({ urlPattern: p, requestStage: 'Response' });
   const sig = JSON.stringify(patterns);
   try {
     if (!patterns.length) {
@@ -584,15 +608,18 @@ async function syncOverrides() {
 // the answer. Anything unexpected lets the original through untouched.
 async function patchResponse(contents, params) {
   const pass = () => contents.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
-  if (!patchesOn || params.responseStatusCode !== 200) return pass();
-  const patch = gamePatches.forUrl(params.request.url);
-  if (!patch) return pass();
+  if (!anyPatchesOn() || params.responseStatusCode !== 200) return pass();
+  const patches = gamePatches.forUrl(params.request.url, groupOn);
+  if (!patches.length) return pass();
   try {
     const { body, base64Encoded } = await contents.debugger.sendCommand('Fetch.getResponseBody', { requestId: params.requestId });
     const text = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
-    const out = gamePatches.apply(patch, text);
-    patchState.scripts[patch.id] = { found: out.found, applied: out.applied, at: new Date().toISOString() };
-    if (!patchNotes.has(out.note)) { patchNotes.add(out.note); console.log('game patches:', out.note); }
+    const out = gamePatches.applyAll(patches, text);
+    const at = new Date().toISOString();
+    for (const r of out.results) {
+      patchState.scripts[r.id] = { found: r.found, applied: r.applied, at };
+      if (!patchNotes.has(r.note)) { patchNotes.add(r.note); console.log('game patches:', r.note); }
+    }
     if (!out.applied) return pass();
     const headers = (params.responseHeaders || [])
       .filter(h => !/^(content-length|content-encoding|transfer-encoding)$/i.test(h.name));
@@ -633,6 +660,11 @@ function attach(contents) {
     }).catch(pass);
   });
   contents.debugger.on('detach', () => { syncedPatterns = ''; });
+  // A new page loads the game's script again: what was patched is unknown
+  // until it has (patchApplied).
+  contents.on('did-start-navigation', (event, _url, isInPlace, isMainFrame) => {
+    if ((event.isMainFrame ?? isMainFrame) && !(event.isSameDocument ?? isInPlace)) patchState.scripts = {};
+  });
   // Opening developer tools (where they exist) can take the connection over.
   // Take it back when they close.
   contents.on('devtools-closed', () => { syncedPatterns = ''; syncOverrides(); });
@@ -776,7 +808,8 @@ function watchFolders() {
 function init(startEnabled, options = {}) {
   enabled = !!startEnabled;
   themeAudio = options.themeAudio !== false;
-  patchesOn = options.gamePatches !== false;
+  patchGroups.gamePatches = options.gamePatches !== false;
+  patchGroups.instantPanels = options.instantPanels !== false;
   positionReadout = !!options.positionReadout;
   if (options.frameCap !== undefined) setFrameCap(options.frameCap);
   recolorService.setCacheDir(path.join(app.getPath('userData'), 'recolor-cache'));
@@ -809,6 +842,6 @@ const diagnostics = () => ({
 module.exports = {
   init, track, attach, setEnabled, served, modsDir, themesDir, cssFile, ensureModsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout,
-  setFrameCap, setGamePatches, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
+  setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
   diagnostics,
 };
