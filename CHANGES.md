@@ -361,6 +361,82 @@ Runtime switch: `__asciilandsPerfOff.minimapDefer`.
   `show` read again in the frame, at once inside the throttle, when nothing changed, and when
   switched off.
 
+### The forge screen's tick (`browserlands/react-shell.js`, "forge-clock")
+
+Runtime switch: `__asciilandsPerfOff.forgeClock`.
+
+- **What:** the forge screen (smithing) keeps the current 250 ms tick in React state, updated by
+  `setInterval(mt, 100)`. Its Heat and Cool buttons, the buttons of the hardening steps, and the R
+  and F keys are gated on that state (`et`): while it says the tick of the last action has not
+  passed, the buttons are disabled and the keys do nothing. The state can be up to 100 ms old, so
+  for up to 100 ms after every new tick a press was dropped by the page itself, although the
+  game's own check before sending (`ht()`, with a fresh `mt()`) and the server would have taken
+  it. The patch also calls the game's own `mt()` once a frame while that timer runs (the timer
+  stays), so the state is at most a frame old. `mt()` works out the tick and cools the piece to it;
+  the game calls it again on every action anyway.
+- **What changes on the wire:** presses that the served client dropped (its gate read a tick up to
+  100 ms old) now reach the game's own send path, `ht()`, which decides as it always did. The
+  message is the game's own: same contents, same `seen_tick` (taken by `ht()` from `mt()` at the
+  press, as before), same revision; the one-request-in-flight rule and the queue of three are
+  unchanged. Nothing is sent that the player did not press, nothing is sent sooner than the game's
+  own check allows, and the server still decides.
+- **Why:** losing a heat or cool press just after a tick began is easy to do when working fast
+  (one action per tick on iron, steel, blacksteel, star iron and jadesteel).
+- **Measured offline** (the game's own forge component in a harness with a simulated server; see
+  [the forge screen, offline](#the-forge-screen-offline)): heat and cool presses 5-90 ms after a new
+  tick, following an action in the tick before: 23 of 48 sent by the served code, 48 of 48 with the
+  patch, every one accepted. With the switch off the patched script behaves as served (30 of 48).
+- **Checked offline:** a fixed script of 37 inputs (keys, clicks on Heat, Cool and the anvil,
+  strength and direction changes, and two inputs in one tick, of which the game refuses the
+  second), each at the same tick and time into the tick: the served code and the patched code send
+  the same 24 messages, field for field (kind, revision, `seen_tick`, command, the same payload
+  keys), and draw the same screen.
+
+### Heat and cool keys at the forge (`browserlands/react-shell.js`, "forge-keys")
+
+Runtime switch: `__asciilandsPerfOff.forgeKeys`.
+
+- **What:** with the tick above updated once a frame, a key pressed in the first few milliseconds
+  of a tick can still meet the state of the frame before. When that state refuses R (heat) or F
+  (cool), the patch asks the same question with the tick as it is now: the same check the game makes
+  in `ht()` before it sends (`z || n >= ve || !!t && !ue || Ge && n < x.current.next`, with
+  `n = mt()`). The key is refused only when both say so. Buttons need nothing: a disabled button
+  takes no click, and the clock above re-enables it within a frame.
+- **What changes on the wire:** as for the tick above: an R or F press that the served client would
+  have dropped (its gate read an old tick) reaches the game's own `ht()`, which builds and sends the
+  game's own message or refuses it. Message contents, the one-in-flight rule, the queue and
+  `seen_tick` are unchanged; nothing is sent that the player did not press, and the server still
+  decides.
+- **Measured offline:** R or F 0-35 ms after a new tick, following a strike in the tick before (64
+  presses): served code 0 sent, the tick above alone 60, with this part 64; all accepted, every
+  `seen_tick` the tick the key was pressed in.
+
+### The forge portrait (`browserlands/react-shell.js`, "forge-portrait")
+
+Runtime switch: `__asciilandsPerfOff.forgePortrait`.
+
+- **What:** the forge screen shows the piece as an SVG from
+  `BrowserlandsForgedBlades.portraitSVG(piece, heat)`, set with `dangerouslySetInnerHTML`. Every heat
+  change recolours every cell (the glow is mixed into each colour), so while working React threw
+  away and parsed again about 400-1,100 SVG nodes several times a second, and the page restyled them
+  all. The portrait's element gets a `ref`; the helper (appended to the same script) gives that one
+  element its own `innerHTML` setter, which parses the new markup into a `<template>` and brings
+  the live nodes to it: changed attributes and text are set, added or removed nodes are added or
+  removed, and nodes that did not change are left alone. The first markup, and any error, go
+  through the browser's own setter.
+- **Why:** it caused nearly all of the forge screen's style work while working, and all of its
+  frames over 16 ms in the first offline measurement.
+- **Checked offline:** 171 portrait states (78 recorded from the forge screen while working, plus
+  the heat paths of the hardening steps, every finish, seven metals, nine shapes and kinds with
+  different node counts, stressed and marked edges, a full cool-down, and ten states with the switch
+  off): after each, the patched element's nodes equal what the browser's own `innerHTML` builds
+  (`isEqualNode`, and the same `innerHTML` text), and the two look the same pixel for pixel at full
+  size and small (64 px).
+- **Measured offline:** style work while working 50.6 to 34.7 ms a second (-31 %), script +17 ms a
+  second, the main thread about the same in all. Tasks of 16 ms or more: 10 and 10 in two 8 s runs
+  of the served code, 0 and 8 patched; in the first measurement, on a busier machine, 34-42 against
+  6-8.
+
 ### CSS containment (injected stylesheet, `src/page/contain.js`)
 
 - `contain: strict` on `#hud-root .hud-floating-layer`, `#hud-root .hud-harvest-layer` and
@@ -559,6 +635,34 @@ shorter longest frame was the goal, and the extra work falls in the half second 
 can be switched off on its own (`__asciilandsPerfOff.groundWearSlices`). The offline test above modelled the engine as costing the same
 per cell in any call, which this measurement shows is not so.
 
+### The forge screen, offline
+
+The game's own forge component (`react-shell.js`, the served text and the patched text as the app
+patches it) in an Electron harness, with the game's stylesheets, a host that behaves like the
+game's Workshop (one request in flight, a fresh commission every render, a 600 ms re-render) and a
+simulated server (revision check, one action per 250 ms tick for steel, 80 ms round trip). Real
+key and mouse input. Steel sword commission. Not yet measured in the world.
+
+| | Served | Patched |
+| --- | --- | --- |
+| Heat/cool 5-90 ms after a new tick (48 presses, keys and clicks) | 23 sent | 48 sent |
+| Same, switches off | | 30 sent |
+| R/F 0-35 ms after a new tick (64 presses) | 0 sent | 64 sent (60 with forge-clock alone) |
+| Fixed 37-input script: messages | 24 | 24, field for field the same |
+| Server refusals in all of the above | 0 | 0 |
+| Working (an input every 300 ms), main thread | 183-186 ms/s | 188-196 ms/s |
+| Same: style / script | 50.5-50.7 / 35-36 ms/s | 32.7-36.8 / 50-55 ms/s |
+| Same: tasks of 16 ms or more in 8 s | 10, 10 | 0, 8 |
+| Forge open, idle, main thread | 28.3 ms/s | 29.3 ms/s |
+| Portrait states with the same nodes and pixels | | 171 of 171 |
+
+Paired presses on Heat (the second press Δ after the first; the share of second presses the server
+would have taken that the page dropped), served code, from the first measurement: Δ 150 ms 13 %
+(mouse) / 22 % (R), Δ 200 ms 6 % / 24 %, Δ 250 ms 4 % / 3 %, 300 ms and more 0.
+Patched (all three parts, 30 pairs per Δ and input): 0 % at every Δ, mouse and R, 0 refusals.
+Strikes (Space) in bursts every 60-300 ms behave as before (strikes never used the old gate): at
+most one sent per tick, the others held back by the game's own one-action-per-tick check.
+
 ## Found but not changed (suggestions for the game itself)
 
 These cost time too, but changing them from outside would be guesswork or risky, so they are left
@@ -595,3 +699,15 @@ as they are:
 - **The native interior hide list is capped** (`AK_InteriorHide` stops inserting once 8,192 ids are
   listed; it refuses when the count is over 8,191), so in very large towns some pieces may not be hidden in Dollhouse; a larger or growable list,
   or hiding by "not in room" instead of listing every outside piece, would avoid it.
+- **The forge drops a fourth press silently.** While one forge request is in flight, `ht()` queues
+  further actions, at most three (`at.current.length >= 3` returns false); a fourth press does
+  nothing and says nothing. A short note ("waiting for the forge") or a visible queue would tell
+  the player the press was not taken. Left as it is here: changing the queue would change what is
+  sent.
+- **One refused forge action clears the queue.** When the server refuses an action (other than the
+  "no confirmation yet" cases), every queued press is thrown away (`at.current = []`), so up to
+  three presses made after it vanish without a word. That is probably the safe choice, since they
+  were aimed at a state that did not happen, but a line such as "2 queued actions dropped" would
+  explain the missing blows. Left as it is here for the same reason.
+- **The forge gates its buttons on a tick up to 100 ms old** (see "forge-clock" above); gating on a
+  fresh `mt()`, as `ht()` already does, would make the two patches above unnecessary.
