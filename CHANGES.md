@@ -1,0 +1,332 @@
+# What asciiwraps changes on top of the game
+
+asciiwraps (the app is called Asciilands Desktop) loads the official client from
+`https://asciilands.io/play/` in its own window. This page lists everything it changes, where, and
+why. It is written mainly for the game's developer: everything here is offered freely, and any of
+it may be useful in the game itself. File names refer to the client as served at the time of
+writing; function names are the game's own.
+
+Ground rules for every change:
+
+- Nothing that is sent to the game's server is changed, added or removed. No game state is changed.
+- A change to the game's code is a small text edit applied while the script loads. It finds its
+  target by exact text. If the text is not there (the game changed), the edit is skipped as a whole,
+  with one console note, and the game's code runs as served.
+- Each part can be switched off. All the performance edits also check `window.__asciilandsPerfOff`
+  at run time; when the switch is off they run the game's own code at once, without a reload.
+
+Contents: [Game performance patches](#game-performance-patches) ·
+[Open panels instantly](#open-panels-instantly) · [App and Chromium settings](#app-and-chromium-settings) ·
+[Themes and mods](#themes-and-mods) · [Measurements](#measurements) ·
+[Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself)
+
+## Game performance patches
+
+Menu: **Performance > Game performance patches**, on by default. Turning it off stops the page
+parts at once; the script edits fall back to the game's code at once and are gone after a reload.
+
+### Structure comparison (`game_web_app.js`)
+
+- **What:** for each structure in a state message the client compared the old and new copy with
+  `JSON.stringify(previousStructure) !== JSON.stringify(st)`. That one expression is replaced by a
+  structural comparison (`window.__asciilandsSameJson`, appended to the same script). It says
+  "same" only when both objects would give exactly the same JSON (same keys in the same order, same
+  values); anything unusual counts as "different", which is what the game did anyway.
+- **Why:** two full serialisations per structure per message in a large town.
+
+### HUD overlay, part 1: setters called with the same values (`index.js`, `Module.hudOverlay`)
+
+- **What:** the engine calls these every frame. A call is skipped when its arguments equal the last
+  call's and everything the method writes is still on the page exactly as that call left it:
+  `setScale`, `applyChatLayout`, `updateStatusBars`, `updateInventory`, `updateHarvestCooldown`,
+  `updateTopStatus` (the region name it reads from the state counts as one more argument),
+  `updateMenu(..., false)` only while the menu panel is already hidden and empty, and
+  `updateBuilding(..., false)` only while both its parts are already hidden. The methods are wrapped
+  at run time (`src/page/hud-dedup.js`); `stop()` puts the game's own back.
+- **Why:** each call rewrote the same text and styles, which makes the page redo style work and
+  wakes every observer, even when nothing changed.
+
+### HUD overlay, part 2: floating labels and harvest popups (`index.js`)
+
+- **What:** `Module.hudOverlay.buildings.begin/append/finish` and `harvest.begin/append/finish` run
+  every frame. The game's `append` resets each label's `className`, assigns a new `onclick`, and
+  writes position, texts and display again; `begin` hides the layer and `append` shows it again.
+  The replacements write the same values, but only those that differ from what is on the page:
+  the class string is compared as a whole, one shared click handler is kept while a label stays a
+  hall label, and the layer's `display` is decided once, in `finish`. The labels end up exactly as
+  the game's own code leaves them, and `akHallLabel` is still asked each frame. They are installed
+  only when the game's methods hash to the source text they were written against.
+- **Also, `browserlands/ui-game.js` (`tidy()`):** after every `buildings.finish()` the game measures
+  every visible label with `getBoundingClientRect()` to hide those under a HUD panel. The edit:
+  `try { tidy(this.pool || [], this.active | 0); } catch (e) {}` becomes
+  `try { if (!(window.__asciilandsHudTidy && window.__asciilandsHudTidy.skip(this))) tidy(...); } ...`.
+  It is skipped only when no label moved, changed, appeared or went since the last tidy, the window
+  kept its size, and the last tidy was under 500 ms ago (the panel list is refreshed at the same
+  rate).
+- **Why:** estimated 0.5-2 ms a frame in towns (class-list churn, text node replacement and a forced
+  layout per frame).
+
+### Interior view (`browserlands/interiors.js`, `update()`, every 50 ms)
+
+Four edits, each applied on its own:
+
+| Edit | Find (abridged) | Change |
+|---|---|---|
+| `interior-view` | `root.akSetInteriorView?.(!!next&&!!settings.zoom); active=next;` | A change between "in a room" and "not in a room" (and of the Dollhouse zoom) takes effect after 4 agreeing updates spanning 150 ms. The first call, and any while not in the world, are immediate. |
+| `interior-cache` | `const all=hiddenMembers(rows,active,...)` to `const nextKey=...` | `hiddenMembers`, `circleSplit`, `sightWedges` and the change key are reused while the row list (same array), the row count, region, mode, room (base and tile ids), position (to 0.5 units, z included) and facing (to 0.5°) are unchanged, and for at most 1 s. |
+| `interior-hide` | `for(const id of hidden)native('AK_InteriorHide',...)` | When the hidden set changes, the ids go to `Module._AK_InteriorHide` directly, in ascending order. Only with at most 8,192 ids (the engine's limit), so exactly the same ids are kept; otherwise the original loop. |
+| `interior-mask` | `image=outG.createImageData(cols,rows)` in `paintBlack` | The ImageData is reused while the grid size is the same (every pixel is written each time). |
+
+- **Why, `interior-view`:** `akSetInteriorView` → `setZoom` → `akApplyViewZoom` → `Resize(null)`
+  reallocates the render texture and GPU buffers. Under a roofed market the room is found and lost on
+  alternate updates, so this ran up to 20 times a second (estimated 20-150 ms each). It matched a
+  player's report of spikes that went away with Interior view Off.
+- **Why, `interior-cache`:** `hiddenMembers` took 0.5-5.4 ms per call for 1.5k-6k pieces, and the
+  change key sorts every hidden id as strings, 20 times a second, while standing still.
+- **Why, `interior-hide`:** `AK_InteriorHide` keeps a sorted array and inserts with a memmove; in
+  ascending order each insert is an append. 0.3-1.8 ms saved per change, plus `ccall`'s overhead.
+- Bench (the game's `interiors.js` run with stand-ins for the page and engine, synthetic towns,
+  median ms per `update()`): see [Measurements](#measurements).
+
+### Closing the game menu (`game_web_app.js`, `browserlands/game-menu.js`)
+
+- **`close-menus` command:** it ran `closeInventoryModal(); closeBuildModal(); closeStationCraftModal();
+  closeGovernanceModal(); closeTravelModal(); closeMarketModal(); closeSettingsModal();`. Now the
+  inventory, build, station, travel and market closers run only when their `ak_uiState` flag is on
+  or their element is not hidden (otherwise all they do is hide it again). The town and settings
+  closers always run: they also reset other state (remote town, key capture, settings view) and sync
+  the backdrop and pointer policy.
+- **`close()` in `game-menu.js`:** `previousFocus.focus()` / `document.activeElement.blur()` moves
+  into the next `requestAnimationFrame` (and is skipped if the menu has opened again by then). Moving
+  focus right after hiding the menu forces a full style and layout pass in the same task; in the
+  next frame it shares the pass the page does anyway.
+- **Why:** 89 ms per menu close in a player's report.
+
+### Timers that rewrite the same DOM
+
+- **`game-menu.js` `refresh()` (every 150 ms):** the Use button (`use.replaceChildren()` and its
+  `<kbd>`), the Rest button (`rest.replaceChildren()` and its parts) and `#cursor-instruction`
+  (`innerHTML`) were rebuilt every time. They are rebuilt only when what they show changes: the
+  target, its label and hold progress; resting or not and its numbers; the pointer lock state. Titles
+  and everything else are still written as before.
+- **`zone-boundary.js` `draw()` (every frame near a region edge):**
+  `const rect=canvas.getBoundingClientRect();` uses `root.akCanvasRect()` instead, the game's own
+  cached rect (it is reset by a ResizeObserver and on resize).
+- **`game_web_app.js` `publishBrowserlandsState()`:** each state change builds a payload holding a
+  full copy of the state (from `Browserlands.state`) and publishes it to about 26 listeners. None of
+  them reads that copy from the message; each asks `Browserlands.state` for what it needs. The copy
+  is now made the first time something reads that property (a getter, defined in the same key
+  order), and not at all if nothing does.
+- **Not changed:** `combat.js` `render()` calls `labels.replaceChildren()` every 50 ms. Without
+  combat labels that is already a no-op; with them, labels follow moving actors every frame and the
+  loot pops measure them mid-render, so a change check would mean rewriting the function.
+
+### World effects (`browserlands/world-effects.js`)
+
+Runtime switch: `__asciilandsPerfOff.effects`; when it is set, the game's own code runs.
+
+- **Fires: one depth test each ("effects-emitters").** In `frame()`, every glyph of a fire (its
+  12 glow points, flame, smoke and sparks) went through `point()`, which asked the engine for a
+  depth test (`Module._AK_EffectVisible`) before projecting it: about 25 to 30 tests per fire a
+  frame. Torches already make one test per torch, just above the flame. Fires now do the same: their
+  flame, smoke and sparks share one test just above the flame (`base + 8`), and their low glow
+  (at `fire.z + 8` and below) uses the fire's own ground test, which the game already makes and
+  which also sets the depth for characters standing in front.
+  - Every glyph is still projected exactly as before, so positions are unchanged.
+  - **Trade-off:** a fire is hidden or shown as a whole (as torches already are).
+  - Edits: a small helper before `function point(...)` (a glyph of the current fire skips its own
+    test and uses the fire's), one line after the fire's `ground`/`base` lines, and the fire's
+    setting is cleared after the fires loop and around `draw(c,f)`.
+  - **Looked at and left alone:** placing glyphs from a few projections per emitter (anchor plus
+    unit steps). `_AK_ProjectWorldNormX/Y` return the centre of the character cell a point falls
+    in (`(cell + 0.5) / columns`), so differences of a few projections are whole cells and a
+    frame fitted to them would be off by up to a cell, not under half a pixel. Re-setting
+    `ctx.font` only when it changes was also looked at: each torch sets two different sizes in
+    turn, so the font is never set to the text it already holds.
+- **Rune glow without a canvas blur ("rune-glow").** In `placedRunes()`, the soft glow was a
+  stroke with `shadowBlur = w*7` and the mark had `shadowBlur = w*2`. Every blurred stroke is a
+  separate blur pass. The glow is now three wide, faint strokes (widths w·12, w·8 and w·5 at 0.06,
+  0.06 and 0.12 of the glow's alpha, fitted to the blurred glow in an offline render), then the
+  original w·2.6 stroke, all without blur; the mark has no blur. Colours, the breathing and the underwater fade are unchanged.
+
+### CSS containment (injected stylesheet, `src/page/contain.js`)
+
+- `contain: strict` on `#hud-root .hud-floating-layer`, `#hud-root .hud-harvest-layer` and
+  `#player-tags`; `contain: layout style` on `.hud-floating-label`, `.hud-harvest-popup` and
+  `#player-tags .player-tag`. No `will-change`.
+- Only while each layer is checked to be absolutely or fixed positioned and exactly the size of the
+  window (on appearance, on resize and every 4 s), so the clip that `contain: paint` adds is the
+  window's edge and the layer's size never came from its contents.
+- **Why:** these layers change every frame; containment tells the page their changes cannot affect
+  anything outside them.
+
+## Open panels instantly
+
+Menu: **Performance > Open panels instantly**, on by default.
+
+- **What (`game_web_app.js`):** two one-line hooks, after the game's own code:
+  `pendingStationOpen = {id:String(station.id), at:Date.now()};` gets
+  `window.__asciilandsPanelOpen.sent(station)` after it, and
+  `if (kind === 'station_visit') finishStationOpen(msg);` becomes
+  `try { finishStationOpen(msg); } finally { ...settled(msg) }`. Both or neither.
+- `src/page/instant-panels.js` then shows a copy of the game's menu window (its heading, its section
+  list and the page the game will open) with one "Opening the chest..." line until the server
+  answers. It only shows something: every click on it is dropped and keys are left to the game. It
+  goes when the answer is handled, the real window opens, the region changes or after 3 s.
+- **Why:** using a chest, station or stall waits a full round trip before anything appears.
+
+## App and Chromium settings
+
+- **Window:** dedicated GPU (`force_high_performance_gpu`), `ignore-gpu-blocklist`, and no background
+  throttling (`disable-background-timer-throttling`, `disable-renderer-backgrounding`,
+  `disable-backgrounding-occluded-windows`, `backgroundThrottling: false`).
+- **Frame rate limit (Performance > Frame rate limit):** Default (V-Sync) is the default. The
+  numbers offered are the refresh rate of the screen the window is on divided by 1, 2, 3 and 4, so
+  every frame stays on screen for the same number of refreshes; a saved limit that does not divide
+  the rate moves to the nearest one that does. `src/page/frame-cap.js` wraps the game's
+  `AsciickerLoop` (the rAF loop) and passes a frame only when its time has come; V-Sync stays on.
+  Unlimited turns V-Sync off with Chromium switches, needs a restart and is marked as not
+  recommended.
+- **Larger JS memory nursery (Performance menu), V8 `--max-semi-space-size=64`:** a larger young
+  generation, so fewer scavenges. Decided once, on the first start: on with at least 8 GB of memory
+  (7.5 GiB as the system reports it), off below; saved, and never re-checked automatically. Needs a
+  restart. Numbers: see [Measurements](#measurements).
+- **Render at 100% display scale (Performance menu):** `force-device-scale-factor=1`, off by default.
+- **Shortcuts:** Ctrl+Shift+M opens the app menu at the mouse, also in the world where the game
+  keeps Alt. It is caught by a keydown listener in the window's preload (its own isolated world),
+  which keeps only that exact key combination (and its release) from the page and tells the app by
+  a message. Every other key goes to the game directly; earlier, every key event waited for the app's
+  main process (`before-input-event`), which can be busy.
+- **Links:** the game's own pages and the Discord sign-in stay in the app; other links open in the
+  normal browser. The game's permission requests (fullscreen, pointer lock, keyboard lock, clipboard
+  write, notifications) are allowed for the game's own pages only; "leave this page?" prompts are
+  answered by closing the window.
+- **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
+  never changed.
+
+## Themes and mods
+
+Menu: **Mods**. **Mods > Theme > Original** is the unmodified game, and **Mods > Enable mods** turns
+all of this off.
+
+- **Themes and `custom.css`:** a theme's `custom.css`, then the player's own `mods\custom.css`, go in
+  as page stylesheets with the same specificity boost as the recolour, so plain rules compete with
+  the game's on equal terms. Only their `!important` declarations are also added as a user-level
+  sheet, where they win over the game's own `!important` rules. A sheet whose text has not changed
+  is left in place; when one changes, it and those after it are put back in order. They switch live.
+- **Palette recolour:** with a `palette.json`, the game's own stylesheets are read and their greens
+  moved to the palette's hue, and the result is laid over the page. It is rebuilt from whatever CSS
+  the game serves, so it follows game updates. Full builds are cached on disk (keyed by every
+  stylesheet's text, the palette and the recolour code) and built in a worker thread; small
+  `<style>` elements the game adds later are recoloured alone, on top, without a full rebuild.
+- **File overrides:** an image, font or sound that exists in the theme (or the player's `mods\`
+  folder) at the same path as the game's file is answered from disk for that exact URL, through
+  Chromium's request interception (`Fetch.requestPaused` / `Fetch.fulfillRequest`). Only files that
+  exist are intercepted; everything else goes to the server untouched. Encoded answers are kept in
+  memory (up to 64 MB) while the file is unchanged, so a repeated request is not read and encoded
+  again on the main thread.
+- **Theme sounds and music (Mods > Theme sounds and music):** `src/theme-audio.js` sees which sound
+  the game is about to play (through its sound functions) and which region, town or fight the player
+  is in (the game's read-only music state), and plays the theme's file instead. It writes no game
+  setting or storage. While a theme has music, the game's own music files (`media/music/*`, not its
+  stingers) are answered with a second of silence, so its music logic runs as usual and is not
+  heard. The theme's own audio files are read through an app scheme (`asciiwraps-theme://`), streamed
+  in byte ranges from disk, instead of being handed to the page as one base64 block per request on
+  the app's main thread (a music track is several MB and the media player asks for it more than
+  once). If that scheme ever fails, the page falls back to the interception.
+- **Live reload:** the themes and mods folders are watched. An event counts only when it names a
+  file that can change the look or sound, and then only when some such file's size or time really
+  changed, so reading a file or saving it unchanged does nothing.
+- **Position readout (Mods > Position readout):** one line under the minimap with the player's own
+  region and position, read a few times a second from `readCameraPoseSafe()` while the region panel
+  is shown. Read-only; nobody else's position is read.
+
+## Measurements
+
+Busy town, RTX 3070, the game's own frame report before these changes: native render 1.3-4.6 ms a
+frame, "other" (game scripts, compositor, waits) 11.9-21.6 ms a frame.
+
+### Interior view, offline (the game's own `interiors.js` `update()` in a harness, 6,024-piece town)
+
+Median ms per `update()` call (every 50 ms), the game's code against the patched code:
+
+| Case | Game | Patched |
+| --- | --- | --- |
+| Standing still inside, Dollhouse | 2.21 | 0.50 |
+| Standing still inside, Roof only | 5.65 | 0.52 |
+| Standing still inside, Sight lines | 6.47 | 0.46 |
+| Standing still inside, Circle | 5.65 | 0.52 |
+| Standing still under the market roof, Dollhouse | 3.01 | 0.003 |
+| Walking inside, Dollhouse | 2.41 | 0.57 |
+| Zoom flickering at a doorway (100 s) | 199 view flips, 600,700 hide calls | 0 flips, 900 hide calls |
+
+The 1,512- and 3,016-piece towns scale the same way. The hidden pieces are the same in every case.
+
+### In the world (RTX 3070, 120 Hz with V-Sync, standing still next to a roofed market)
+
+30 s blocks; "other" is the game's own frame report (`other_ms`), the main-thread time outside
+native rendering. Repeated blocks of the same setting differ by about 0.1 ms.
+
+| Where | All changes on | All off | Notes |
+| --- | --- | --- | --- |
+| Outside the market | 119.9 fps, other 6.19-6.34 ms | 115.6-119.9 fps, other 6.14-6.29 ms | Capped by V-Sync; no measurable difference. One "off" block had 7 frames over 20 ms. |
+| Under the roof, Roof only (interior part on/off) | 115.0-115.7 fps, other 6.18-6.25 ms, p95 8.4 ms | 105.3-112.4 fps, other 6.64-7.01 ms, p95 16.6 ms | 836 pieces hidden |
+| Under the roof, Dollhouse (interior part on/off) | 13.4-13.5 fps, other 72.5-73.2 ms | 13.1-13.3 fps, other 73.8-74.7 ms | 6,692 pieces hidden; see "Found but not changed" |
+
+Each part alone outside (interior, HUD, timers, containment): 119.7-119.9 fps, other 6.11-6.17 ms;
+all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,800 setter calls a
+30 s block (90-94 %).
+
+- **Themes:** Original 6.18 ms other; Deepwoken with its audio 6.17-6.24 ms, without 6.17 ms.
+  Renderer CPU 4.4 % (Original) against 5.9-6.1 % (Deepwoken), the same with and without its
+  audio.
+- **World effects:** five alternating 30 s blocks with the effects parts on and off: other
+  6.64-6.71 ms against 6.69 ms. There was no fire in view (torches only, which already made one
+  depth test each) and no rune, so this spot does not exercise them. Offline (the game's
+  `world-effects.js` with stand-in engine calls): five fires, 16 torches, a wheel and a still made
+  134 depth tests a frame, 26 with the change, with every glyph in the same place; 120 walls of runes
+  (160 marks) took 29.4 ms a frame with the blurred glow and 14.4 ms without, waiting for the GPU
+  (1.0 against 1.2 ms of script time).
+- **Larger JS nursery:** with it on, a 20 s memory trace had 23 scavenges (17.6 ms in all) and no
+  full collection; with it off, 158 scavenges (59.1 ms), 2 full collections (8.1 ms, the longest
+  4.5 ms) and 63 incremental marking steps. "Other" was 6.19-6.34 ms with it on and 6.65-6.74 ms
+  with it off.
+
+## Found but not changed (suggestions for the game itself)
+
+These cost time too, but changing them from outside would be guesswork or risky, so they are left
+as they are:
+
+- **The Dollhouse mask is rebuilt from scratch every frame** (`interiors.js` `paintBlack()` and
+  `roomShapes()`). Under a large roofed market (about 6,700 pieces hidden) the game ran at 13 fps
+  in Dollhouse and 115 fps in Roof only. A 10 s CPU profile there (43 fps at that spot):
+  `roomShapes` and what it calls took 60 % of all main-thread time:
+  - `openEdges()` 19 %: every tile's four edges are compared with every wall and every other tile
+    of the room, each frame, so it grows with the square of the room's size;
+  - `roomShapes` itself 23 %, `maskFloors` 10 % and `ghostFloors` 4 %, mostly `hidden.includes(id)`
+    for each member, a scan of the 6,700-id list per member;
+  - `project()` through `Module.ccall` 4 %.
+
+  A `Set` of the hidden ids, caching `openEdges` per room as `stepFaces` already is, and reusing the
+  mask while the camera and room are unchanged would remove most of it.
+- **Full structure reapply after small actions:** `build_delete`, the harvest resync and a denied
+  build call `reapplyAuthoritativeStateToWasm`, which reapplies every structure; an incremental
+  `removeStructureFromWasm(id)` (or re-adding one) would do.
+- **Full state copies after ordinary actions:** `publishBrowserlandsState` copies the whole state for
+  about 26 subscribers (made lazy here, but most callers could pass only what changed).
+- **Synchronous `gl.readPixels` every frame** for the mesh readback, which stalls the CPU until the
+  GPU has finished; an async readback (PBO + fence) or reading every few frames would avoid it.
+- **HUD bridge calls rewrite the DOM every frame** without change checks (`Module.hudOverlay`
+  setters, floating labels, harvest popups); a check in each setter, or in the engine before calling,
+  would do what part 1 and 2 above do.
+- **Character sprite sheets are authored synchronously** on the main thread, with a CRC32 in
+  JavaScript; a worker, a cache, or a native/streamed CRC would keep frames free.
+- **The Dollhouse zoom resizes the render target** (`Resize(null)`) on each enter and leave; keeping
+  the allocation and changing only the view, or debouncing as above, would avoid the reallocation.
+- **`close-menus` runs every closer**, each of which syncs the backdrop and refreshes its panel;
+  checking the open flags first (as above) and syncing once would do.
+- **Many small timers** (50-150 ms `setInterval`s and per-module rAF loops) each do a little DOM work;
+  one scheduler with change checks would cut wake-ups.
+- **The native interior hide list is capped** (`AK_InteriorHide` stops inserting once 8,192 ids are
+  listed; it refuses when the count is over 8,191), so in very large towns some pieces may not be hidden in Dollhouse; a larger or growable list,
+  or hiding by "not in room" instead of listing every outside piece, would avoid it.

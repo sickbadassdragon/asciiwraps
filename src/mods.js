@@ -19,10 +19,11 @@
    Page scripts (frame-rate limit, game performance patches, instant panels,
    and any registered by optional extras) go through one small registry: each is put
    into every new game page and can be switched on and off live. */
-const { app, net } = require('electron');
+const { app, net, protocol, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { Readable } = require('stream');
 const recolor = require('./recolor.js');
 const recolorService = require('./recolor-service.js');
 const themes = require('./themes.js');
@@ -279,11 +280,21 @@ const anyPatchesOn = () => Object.values(patchGroups).some(Boolean);
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once
 const hudDedupCode = readScript(path.join('page', 'hud-dedup.js'));
+const containCode = readScript(path.join('page', 'contain.js'));
+// The patched scripts check window.__asciilandsPerfOff: switched off, they
+// run the game's own code at once, without waiting for a reload.
+const CONTAIN_CSS = `
+html.asciilands-contain-hud #hud-root .hud-floating-layer, html.asciilands-contain-hud #hud-root .hud-harvest-layer { contain: strict; }
+html.asciilands-contain-hud #hud-root .hud-floating-label, html.asciilands-contain-hud #hud-root .hud-harvest-popup { contain: layout style; }
+html.asciilands-contain-tags #player-tags { contain: strict; }
+html.asciilands-contain-tags #player-tags .player-tag { contain: layout style; }
+`;
 addInjection({
   id: 'game-patches',
   always: true,
-  main: () => hudDedupCode,
-  stopMain: 'window.__hudDedup && window.__hudDedup.stop(); true',
+  main: () => 'try { delete window.__asciilandsPerfOff; } catch {}\n;' + hudDedupCode + '\n;' + containCode,
+  css: CONTAIN_CSS,
+  stopMain: 'window.__asciilandsPerfOff = { all: true }; window.__hudDedup && window.__hudDedup.stop(); window.__asciilandsContain && window.__asciilandsContain.stop(); true',
   enabled: () => patchGroups.gamePatches && !!hudDedupCode,
 });
 function setGamePatches(value) {
@@ -541,7 +552,72 @@ function buildAudioPack() {
     }
     rev[folder] = stamp.digest('hex').slice(0, 12);
   }
-  return { rev, theme: activeTheme, sounds: config.sounds, music: config.music, files };
+  return { rev, theme: activeTheme, sounds: config.sounds, music: config.music, files, base: themeAudioBase };
+}
+
+// ---------------------------------------------------------------- theme audio files
+// A theme's own sounds and music (theme/sounds/*, theme/music/*) are only
+// ever asked for by theme-audio.js. Answering them through the request
+// interception means reading the whole file and handing it over as one
+// base64 block, on the app's main thread, for every request: a music track
+// is several megabytes, and the media player asks for it more than once.
+// Instead they come from a scheme of the app's own, read from disk in
+// streamed chunks and byte ranges. Only files the theme lists are answered,
+// for the game page's origin only. theme-audio.js falls back to the
+// interception (theme/... under the game's address) if this ever fails.
+const THEME_SCHEME = 'asciiwraps-theme';
+let themeAudioBase = '';            // '' until the scheme is ready: theme-audio.js uses relative paths
+function registerSchemes() {
+  protocol.registerSchemesAsPrivileged([{
+    scheme: THEME_SCHEME,
+    // corsEnabled + an Access-Control-Allow-Origin answer, so Web Audio may
+    // read it; bypassCSP because the game's page limits where fetch() may go.
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: true },
+  }]);
+}
+const audioStats = { requests: 0, ranges: 0, bytes: 0, refused: 0 };
+function serveThemeAudio() {
+  try {
+    session.defaultSession.protocol.handle(THEME_SCHEME, request => {
+      const refuse = status => { audioStats.refused++; return new Response(null, { status, headers: { 'Access-Control-Allow-Origin': '*' } }); };
+      let u;
+      try { u = new URL(request.url); } catch { return refuse(400); }
+      let rel;
+      try { rel = decodeURIComponent(u.hostname + u.pathname); } catch { return refuse(400); }
+      if (!enabled || !/^theme\/(sounds|music)\//.test(rel) || !SAFE_PATH.test(rel) || rel.split('/').includes('..')) return refuse(404);
+      const origin = request.headers.get('origin');
+      if (origin && !isGamePage(origin + '/play')) return refuse(403);
+      const file = overrides.get(rel);
+      if (!file || file === SILENT) return refuse(404);
+      let size;
+      try { size = fs.statSync(file).size; } catch { return refuse(404); }
+      audioStats.requests++;
+      const headers = {
+        'Content-Type': TYPES[path.extname(rel).toLowerCase()] || 'application/octet-stream',
+        'Access-Control-Allow-Origin': '*',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+      };
+      let start = 0, end = size - 1, status = 200;
+      const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
+      if (range && (range[1] || range[2])) {
+        if (range[1]) { start = Number(range[1]); if (range[2]) end = Math.min(size - 1, Number(range[2])); }
+        else start = Math.max(0, size - Number(range[2]));
+        if (start > end || start >= size) return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+        status = 206;
+        headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+        audioStats.ranges++;
+      }
+      headers['Content-Length'] = String(end - start + 1);
+      audioStats.bytes += end - start + 1;
+      if (request.method === 'HEAD' || size === 0) return new Response(null, { status, headers });
+      return new Response(Readable.toWeb(fs.createReadStream(file, { start, end, highWaterMark: 256 * 1024 })), { status, headers });
+    });
+    themeAudioBase = THEME_SCHEME + '://theme/';
+  } catch (err) {
+    themeAudioBase = '';
+    console.error('mods: theme audio files go through the request interception:', err.message);
+  }
 }
 
 const themeAudioCode = readScript('theme-audio.js');
@@ -635,6 +711,33 @@ async function patchResponse(contents, params) {
   }
 }
 
+// The base64 text of a file the interception answers with, kept while the
+// file is unchanged (size and time), so a file asked for again is not read
+// and encoded again on the main thread. At most 64 MB of text in all.
+const encoded = new Map();          // file -> { size, mtimeMs, text }
+let encodedBytes = 0;
+const ENCODED_MAX = 64 * 1024 * 1024;
+async function encodedBody(file) {
+  if (file === SILENT) return silentClip.toString('base64');
+  const stat = await fs.promises.stat(file);
+  const hit = encoded.get(file);
+  if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) {
+    encoded.delete(file); encoded.set(file, hit);   // most recently used last
+    return hit.text;
+  }
+  const text = (await readFile(file)).toString('base64');
+  if (hit) { encoded.delete(file); encodedBytes -= hit.text.length; }
+  if (text.length <= ENCODED_MAX / 4) {
+    encoded.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, text });
+    encodedBytes += text.length;
+    for (const [key, old] of encoded) {
+      if (encodedBytes <= ENCODED_MAX) break;
+      encoded.delete(key); encodedBytes -= old.text.length;
+    }
+  }
+  return text;
+}
+
 function attach(contents) {
   gameContents = contents;
   contents.debugger.on('message', (_event, method, params) => {
@@ -646,7 +749,7 @@ function attach(contents) {
     const hit = enabled ? overrideFile(params.request.url) : null;
     const pass = () => contents.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
     if (!hit) return pass();
-    (hit.file === SILENT ? Promise.resolve(silentClip) : readFile(hit.file)).then(body => {
+    encodedBody(hit.file).then(body => {
       served.set(hit.rel, (served.get(hit.rel) || 0) + 1);
       return contents.debugger.sendCommand('Fetch.fulfillRequest', {
         requestId: params.requestId,
@@ -655,7 +758,7 @@ function attach(contents) {
           { name: 'Content-Type', value: TYPES[path.extname(hit.rel).toLowerCase()] },
           { name: 'Cache-Control', value: 'no-store' },
         ],
-        body: body.toString('base64'),
+        body,
       });
     }).catch(pass);
   });
@@ -837,9 +940,11 @@ const onAsset = fn => { if (typeof fn === 'function') assetListeners.push(fn); }
 const diagnostics = () => ({
   recolor: { ...recolorState, inline: recolorState.inline.size, extra: recolorState.extra.size, context: !!recolorState.context, service: recolorService.stats },
   css: cssState, refresh: refreshState, audio: audioState, patches: patchState, served: Object.fromEntries(served),
+  audioFiles: { ...audioStats, base: themeAudioBase }, encodedCache: { files: encoded.size, bytes: encodedBytes },
 });
 
 module.exports = {
+  registerSchemes, serveThemeAudio,
   init, track, attach, setEnabled, served, modsDir, themesDir, cssFile, ensureModsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout,
   setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,

@@ -14,8 +14,10 @@ the app is called **Asciilands Desktop**.
 - Themes for the menus and HUD (fonts, colours, images, sounds, music) that switch live
 - `mods\custom.css` for your own tweaks, applied as soon as you save
 - Position readout under the minimap
-- Frame rate cap
-- Game performance patches, with no change to anything sent to the server
+- Frame rate cap in even steps of your refresh rate
+- Game performance patches (interior view, HUD and timer updates, menu closing, world effects),
+  with no change to anything sent to the server and switchable in the Performance menu
+- Larger JS memory nursery on PCs with 8 GB of RAM or more, for fewer garbage-collection pauses
 - Chests, stations and market stalls open instantly while the server responds
 - **Ctrl+Shift+M** opens the app menu anywhere
 
@@ -85,3 +87,7 @@ with their licences in the theme's `licences\` folder.
 
 [Unlicense](LICENSE) (public domain). It covers this repository's code only. Asciilands, its assets and
 the game client belong to the Asciilands developers.
+
+---
+
+Every change asciiwraps makes on top of the game, with measurements: [CHANGES.md](CHANGES.md).

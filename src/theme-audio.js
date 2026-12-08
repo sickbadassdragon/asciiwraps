@@ -403,7 +403,12 @@
   const TICK_MS = 1000;
   const LOG = '[theme audio]';
 
-  let pack = null;                // { rev, sounds, music, files: { sounds, music } }
+  let pack = null;                // { rev, sounds, music, files: { sounds, music }, base }
+  // Where the theme's files are read: the app's own scheme (pack.base), or,
+  // if that ever fails, theme/... under the game's address, which the app
+  // answers the same way.
+  let baseFailed = false;
+  const fileUrl = rel => (pack && pack.base && !baseFailed ? pack.base : 'theme/') + rel;
   let on = false;
   let timer = null;
   const logged = new Set();
@@ -442,7 +447,14 @@
       const rev = pack && pack.rev;
       buffers.set(file, (async () => {
         if (!pack || !pack.files.sounds.includes(file)) throw new Error('not found in the theme\'s assets\\theme\\sounds folder');
-        const response = await fetch('theme/sounds/' + file, { cache: 'no-store' });
+        let response;
+        try { response = await fetch(fileUrl('sounds/' + file), { cache: 'no-store' }); }
+        catch (err) {
+          if (!pack || !pack.base || baseFailed) throw err;
+          baseFailed = true;
+          note('file-scheme-failed', { file, error: String(err && err.message || err) });
+          response = await fetch('theme/sounds/' + file, { cache: 'no-store' });
+        }
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const bytes = await response.arrayBuffer();
         return await decodeContext().decodeAudioData(bytes);
@@ -940,7 +952,11 @@
       return startTrack(reason);
     }
     const ctx = musicContext();
-    const audio = new Audio('theme/music/' + file);
+    const audio = new Audio();
+    const viaBase = !!(pack && pack.base && !baseFailed);
+    // Read by Web Audio, so asked for with CORS; the app's scheme allows it.
+    if (viaBase) audio.crossOrigin = 'anonymous';
+    audio.src = fileUrl('music/' + file);
     audio.preload = 'auto';
     // A single track for a fight or the menu loops without a gap.
     audio.loop = music.backToBack && music.files.length === 1;
@@ -956,6 +972,16 @@
     audio.onended = () => { if (music.current === track) trackEnded(track); };
     audio.onerror = () => {
       if (music.current !== track) return;
+      if (viaBase && !baseFailed) {
+        // The app's scheme failed: the same track again, the other way.
+        baseFailed = true;
+        note('file-scheme-failed', { file, error: audio.error ? 'code ' + audio.error.code : 'error' });
+        music.current = null;
+        try { node.disconnect(); gain.disconnect(); } catch {}
+        music.last = null;
+        startTrack('after-error');
+        return;
+      }
       bad.add('music/' + file);
       warnOnce(`music/${file} could not be played (${audio.error ? 'code ' + audio.error.code : 'error'}); skipped`);
       music.current = null;

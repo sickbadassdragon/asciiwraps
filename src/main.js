@@ -12,8 +12,9 @@
    (Performance menu) only change how often and how much the page redraws.
    Open panels instantly (Performance menu) only shows the game's own menu
    window sooner, with a loading line, while the game waits for the server. */
-const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('electron');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -68,18 +69,19 @@ function loadExtras() {
 
 // ---------------------------------------------------------------- settings
 const settingsPath = path.join(app.getPath('userData'), 'settings.json');
-const FRAME_CAPS = ['default', '60', '120', '144', '240', 'unlimited'];
 const defaults = {
-  frameCap: 'default',        // see FRAME_CAPS
+  frameCap: 'default',        // 'default', 'unlimited' or a number of frames a second, as text
   scale100: false,
   mods: true,
   themeAudio: true,
   positionReadout: true,
   gamePatches: true,
   instantPanels: true,
+  jsNursery: null,            // larger young-generation heap; decided once on the first start (see below)
 };
 const valid = {
-  frameCap: v => FRAME_CAPS.includes(v),
+  frameCap: v => v === 'default' || v === 'unlimited' || (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) && Number(v) > 0),
+  jsNursery: v => typeof v === 'boolean',
 };
 // Settings this build does not know (another build's) are kept as they are,
 // so running one build never wipes another's choices. The old "Uncap frame
@@ -169,6 +171,26 @@ if (settings.frameCap === 'unlimited') {
 }
 if (settings.scale100) flags.appendSwitch('force-device-scale-factor', '1');
 
+// Performance > Larger JS memory nursery. V8 collects short-lived objects in
+// a small "young generation"; the game makes many each frame, so it fills and
+// is swept often. A larger one (64 MB semi-spaces) means fewer of those
+// pauses; at the title it cut young-generation sweeps by about 35-45% with no
+// measured heap growth (at worst about 100-190 MB more). Decided once, on the
+// first start: on with at least 8 GB of memory (7.5 GiB as reported, since an
+// 8 GB machine reports a little less), off below. Saved, and never checked
+// again by itself; the menu item changes it.
+const NURSERY_MIN_BYTES = 7.5 * 1024 ** 3;
+if (settings.jsNursery === null) {
+  settings.jsNursery = os.totalmem() >= NURSERY_MIN_BYTES;
+  console.log(`settings: first start, ${(os.totalmem() / 1024 ** 3).toFixed(1)} GiB of memory: larger JS memory nursery ${settings.jsNursery ? 'on' : 'off'}`);
+}
+if (settings.jsNursery) flags.appendSwitch('js-flags', '--max-semi-space-size=64');
+
+// Theme sounds and music are read from disk through this scheme, streamed
+// and in byte ranges, instead of being handed to the page as one encoded
+// block on the app's main thread (see mods.serveThemeAudio).
+mods.registerSchemes();
+
 // ---------------------------------------------------------------- link rules
 function parse(url) { try { return new URL(url); } catch { return null; } }
 
@@ -244,10 +266,24 @@ function createMainWindow() {
       sandbox: true,
       backgroundThrottling: false,
       devTools: allowDevTools,
+      // Only the app's own Ctrl+Shift shortcuts (see watchShortcuts).
+      preload: path.join(__dirname, 'shortcut-keys.js'),
+      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(',')],
     },
   });
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
+  // On a screen with another refresh rate, a number limit moves to the
+  // nearest one that divides it.
+  let lastHz = 0;
+  mainWindow.on('moved', () => {
+    const hz = refreshRate();
+    if (hz === lastHz) return;
+    lastHz = hz;
+    const fitted = fitFrameCap(settings.frameCap, hz);
+    if (fitted !== settings.frameCap) { settings.frameCap = fitted; saveSettings(); mods.setFrameCap(fitted); }
+    Menu.setApplicationMenu(buildMenu());
+  });
 
   mainWindow.webContents.on('did-fail-load', async (_e, code, description, url, isMainFrame) => {
     if (!isMainFrame || code === -3 || !mainWindow) return; // -3: navigation replaced by another
@@ -268,26 +304,30 @@ function createMainWindow() {
   mainWindow.loadURL(GAME_URL);
 }
 
-// The app's own shortcuts, read before the page sees the key. In the world the
-// game takes Alt (free cursor) and cancels other keys, so the menu bar and
-// ordinary menu accelerators cannot be reached there. Only these exact
-// Ctrl+Shift combinations are kept from the page; every other key goes
-// through untouched. Nothing is sent to the game.
+// The app's own shortcuts. In the world the game takes Alt (free cursor) and
+// cancels other keys, so the menu bar and ordinary menu accelerators cannot
+// be reached there. Only these exact Ctrl+Shift combinations are kept from
+// the page; every other key goes through untouched. Nothing is sent to the
+// game.
+// shortcut-keys.js (the window's preload, in its own isolated world) sees
+// each key press first, in the page, and keeps only these; the app is told
+// which one by a message. Every other key goes straight to the game without
+// passing through the app's main thread.
 const SHORTCUTS = {
   m: () => popupMenu(),       // Ctrl+Shift+M: the whole app menu at the mouse
 };
-// Chromium itself then holds back the key releases that follow a kept press,
-// until the next key press, so there is nothing more to filter here.
+const shortcutKeys = () => [...new Set([...Object.keys(SHORTCUTS), ...extras.shortcuts.keys()])].filter(k => /^[a-z0-9]$/.test(k));
+function runShortcut(key) {
+  const fn = Object.hasOwn(SHORTCUTS, key) ? SHORTCUTS[key] : extras.shortcuts.get(key);
+  if (!fn) return;
+  try { fn(); } catch (err) { console.error('shortcut failed:', err && err.message || err); }
+}
 function watchShortcuts(contents) {
-  contents.on('before-input-event', (event, input) => {
-    const key = String(input.key || '').toLowerCase();
-    if (input.type !== 'keyDown' || !input.control || !input.shift || input.alt || input.meta) return;
-    const fn = Object.hasOwn(SHORTCUTS, key) ? SHORTCUTS[key] : extras.shortcuts.get(key);
-    if (!fn) return;
-    event.preventDefault();
-    if (!input.isAutoRepeat) {
-      try { fn(); } catch (err) { console.error('shortcut failed:', err && err.message || err); }
-    }
+  const id = contents.id;
+  ipcMain.removeAllListeners('asciiwraps-shortcut');
+  ipcMain.on('asciiwraps-shortcut', (event, key) => {
+    if (event.sender.id !== id || !mainWindow || mainWindow.webContents.id !== id) return;
+    runShortcut(String(key || '').toLowerCase());
   });
 }
 
@@ -367,11 +407,37 @@ async function setFrameCap(value) {
   if ((before === 'unlimited') !== (value === 'unlimited')) await askRestart();
 }
 
-const FRAME_CAP_LABELS = {
-  default: 'Default (follow the screen, V-Sync on)',
-  60: '60 fps', 120: '120 fps', 144: '144 fps', 240: '240 fps',
-  unlimited: 'Unlimited (V-Sync off: can stutter badly, not recommended)',
-};
+// The limits offered are the screen's refresh rate divided by 1 to 4, so every
+// frame shown lasts the same number of screen refreshes (a limit that does
+// not divide it shows frames for uneven times, which looks like stutter).
+// The rate is that of the screen the window is on, else the main screen.
+function refreshRate() {
+  try {
+    const display = mainWindow && !mainWindow.isDestroyed()
+      ? screen.getDisplayMatching(mainWindow.getBounds()) : screen.getPrimaryDisplay();
+    const hz = Number(display && display.displayFrequency);
+    return Number.isFinite(hz) && hz >= 20 && hz <= 1000 ? hz : 60;
+  } catch { return 60; }
+}
+const capText = n => String(Math.round(n * 100) / 100);
+const frameCapChoices = (hz = refreshRate()) => [1, 2, 3, 4].map(k => capText(hz / k));
+// A saved number that is not one of the choices becomes the nearest one.
+function fitFrameCap(value, hz = refreshRate()) {
+  if (!/^\d/.test(value)) return value;
+  const n = Number(value);
+  return frameCapChoices(hz).reduce((best, c) => (Math.abs(Number(c) - n) < Math.abs(Number(best) - n) ? c : best));
+}
+function frameCapMenu() {
+  const hz = refreshRate();
+  const choices = frameCapChoices(hz);
+  const current = fitFrameCap(settings.frameCap, hz);
+  const item = (value, label) => ({ label, type: 'radio', checked: current === value, click: () => setFrameCap(value) });
+  return [
+    item('default', 'Default (follow the screen, V-Sync on)'),
+    ...choices.map((value, i) => item(value, `${value} fps${i ? ` (every ${i + 1}${['', 'nd', 'rd', 'th'][i]} screen refresh)` : ' (the screen\'s rate)'}`)),
+    item('unlimited', 'Unlimited (V-Sync off: can stutter badly, not recommended)'),
+  ];
+}
 
 async function toggleGamePatches(item) {
   settings.gamePatches = item.checked;
@@ -467,17 +533,18 @@ function buildMenu() {
     {
       label: 'Performance',
       submenu: withExtras('Performance', [
-        {
-          label: 'Frame rate limit',
-          submenu: FRAME_CAPS.map(value => ({
-            label: FRAME_CAP_LABELS[value], type: 'radio', checked: settings.frameCap === value, click: () => setFrameCap(value),
-          })),
-        },
+        { label: 'Frame rate limit', submenu: frameCapMenu() },
         {
           label: 'Game performance patches',
           type: 'checkbox',
           checked: settings.gamePatches,
           click: toggleGamePatches,
+        },
+        {
+          label: 'Larger JS memory nursery (fewer GC pauses, uses a little more memory)',
+          type: 'checkbox',
+          checked: !!settings.jsNursery,
+          click: item => toggleSetting('jsNursery', item),
         },
         {
           label: 'Open panels instantly',
@@ -549,7 +616,12 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus();
   });
   app.whenReady().then(() => {
+    // Logged once, to see whether something (a screen reader, an
+    // accessibility tool) has switched it on; it is never changed here.
+    console.log('accessibility support:', app.isAccessibilitySupportEnabled() ? 'on' : 'off');
+    settings.frameCap = fitFrameCap(settings.frameCap);
     saveSettings();                 // writes out a migrated or new settings file
+    mods.serveThemeAudio();
     mods.init(settings.mods, {
       themeAudio: settings.themeAudio,
       positionReadout: settings.positionReadout,

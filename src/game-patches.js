@@ -18,10 +18,58 @@
       counts as "different", which is what the game did anyway.
    2. page/hud-dedup.js: Module.hudOverlay display setters called again with
       exactly the arguments of their last call, while what they show is still
-      as they left it, are skipped. Pure display setters only; see that file.
+      as they left it, are skipped, and the floating labels write only what
+      differs. Pure display code only; see that file.
+   3. browserlands/interiors.js, the interior view's update() (every 50 ms):
+      "interior-view"   Dollhouse zoom and the room cutaway switch on or off
+                        only after 4 agreeing updates (150 ms); the first is
+                        at once. Under a roofed market the room was found and
+                        lost on alternate updates, and each switch resized the
+                        whole render target.
+      "interior-cache"  which pieces to hide (and the sight-line wedges, the
+                        circle split and the change key) are worked out again
+                        only when the town's pieces, the room, the view mode or
+                        the position (in half units) or facing (in half
+                        degrees) change, or after a second.
+      "interior-hide"   when the hidden set changes, the ids go to the engine
+                        in ascending order, one direct call each. The engine
+                        keeps them sorted, so this appends instead of moving
+                        the list for every id. Only up to its 8192 limit, so
+                        the same ids are kept.
+      "interior-mask"   the dark mask reuses its pixel buffer while its size
+                        stays the same (every pixel is written each time).
+   4. browserlands/ui-game.js "hud-tidy": the label tidy after each frame's
+      labels asks page/hud-dedup.js first, which says to skip it when no label
+      moved or changed since the last one, less than 500 ms ago.
+   5. game_web_app.js "menu-close": closing the game menu ran seven window
+      closers. One whose window is already closed and hidden (and whose
+      refresh would only hide it again) is skipped. The town and settings
+      closers always run: they also reset other things.
+   6. browserlands/game-menu.js:
+      "menu-focus"      after the menu closes, giving the focus back (which
+                        makes the page work out its layout at once) waits for
+                        the next frame, when the page does that anyway.
+      "menu-refresh"    the refresh every 150 ms rebuilt the Use and Rest
+                        buttons and the cursor hint; they are rebuilt only
+                        when what they show changes.
+   7. game_web_app.js "lazy-state": each state change is published to about
+      26 listeners with a full copy of the game's state, which none of them
+      reads from the message (they ask for what they need). The copy is made
+      the first time something reads it, from the same state.
+   8. browserlands/zone-boundary.js "zone-rect": the region-edge guide asked
+      the canvas for its position every frame; it uses the game's own cached
+      copy (akCanvasRect), as the rest of the game does.
+   10. browserlands/world-effects.js "effects-emitters": every glyph of a
+      fire asked the engine for its own depth test. A fire's flame, smoke and
+      sparks now share one test above the flame (as torches already do), and its
+      low glow shares the fire's own ground test. Projections are unchanged.
+   11. browserlands/world-effects.js "rune-glow": the glow around carved runes
+      used a canvas shadow blur; it is drawn as wide faint strokes instead.
+   Every part also checks window.__asciilandsPerfOff (set by the app when the
+   switch goes off) and then does exactly what the game's own code does.
 
    Open panels instantly (group instantPanels, on by default):
-   3. game_web_app.js, using a chest, crafting station or market stall. The
+   9. game_web_app.js, using a chest, crafting station or market stall. The
       game asks the server first (station_visit) and opens the window only on
       its answer. Two one-line hooks tell page/instant-panels.js when that
       question has been sent and when its answer has been handled, after the
@@ -65,6 +113,247 @@ const SAME_JSON = `
 const PANEL_HOOK = name => `if (window.__asciilandsPanelOpen) try { window.__asciilandsPanelOpen.${name}; } catch (panelHookErr) {}`;
 
 const GAME_WEB_APP = /\/play\/game_web_app\.js(\?|$)/;
+const script = name => new RegExp('/play/browserlands/' + name.replace(/[.-]/g, '\\$&') + '(\\?|$)');
+
+// True when the app has switched a part off at run time (the switch in the
+// Performance menu, or a measurement). Then the game's own code runs.
+const OFF = part => `(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.${part}))`;
+const lines = (...l) => l.join('\n');
+
+// ---------------------------------------------------------------- interiors.js update()
+// The game's own lines, kept word for word as the fallback in each patch.
+const IV_FIND = lines(
+  "    if(!!next!==!!active)console.debug('[debug] interior '+(next?'enter':'leave')+' mode='+mode+' zone='+snap?.currentZoneId);",
+  '    root.akSetInteriorView?.(!!next&&!!settings.zoom);',
+  '    active=next;',
+);
+const IV_REPLACE = lines(
+  `    if(${OFF('interior')}){`,
+  IV_FIND,
+  '    }else{',
+  // The zoom and the room take effect after 4 agreeing updates spanning 150 ms;
+  // the very first, and any while not in the world, at once.
+  '    const s=update.__asciilandsView||(update.__asciilandsView={zoom:undefined,has:false,cand:\'\',n:0,at:0});',
+  '    const zoom=!!next&&!!settings.zoom,has=!!next,t=performance.now();',
+  '    if(s.zoom===undefined||!ready||!p||(zoom===s.zoom&&has===s.has)){s.zoom=zoom;s.has=has;s.cand=\'\';s.n=0;}',
+  '    else{const c=zoom+\':\'+has;if(c!==s.cand){s.cand=c;s.n=1;s.at=t;}else s.n++;if(s.n>=4&&t-s.at>=150){s.zoom=zoom;s.has=has;s.cand=\'\';s.n=0;}}',
+  '    const shown=s.has?(next||active):null;',
+  "    if(!!shown!==!!active)console.debug('[debug] interior '+(shown?'enter':'leave')+' mode='+mode+' zone='+snap?.currentZoneId);",
+  '    root.akSetInteriorView?.(s.zoom);',
+  '    active=shown;',
+  '    }',
+);
+
+const IC_FIND = lines(
+  '    const all=hiddenMembers(rows,active,ready?p:null,{mode,previous:new Set(hidden.concat(circle))});',
+  '    ({always:hidden,circle}=settings.circle?circleSplit(active,all):{always:all,circle:[]});',
+  '    wedges=settings.sight?sightWedges(rows,active,p):[];',
+  "    const nextKey=mode+':'+(snap?.currentZoneId||'')+':'+hidden.slice().sort().join(',')+'|'+circle.slice().sort().join(',')+':'+JSON.stringify(active?.tiles.map(tile=>[tile.x,tile.y,top(tile),tile.yaw])||[]);",
+);
+const IC_REPLACE = lines(
+  '    let nextKey;{',
+  '    const c=update.__asciilandsHidden||(update.__asciilandsHidden={rows:null,key:null,at:0});',
+  '    const q=ready&&p?p:null,t=performance.now();',
+  // Same town (the row list is only replaced when a piece changes), same room,
+  // mode and region, and the position within half a unit, facing within half a degree.
+  `    const key=${OFF('interior')}?null:[mode,rows.length,snap?.currentZoneId||'',active?active.base+'/'+active.tiles.map(r=>r.id).join(','):'-',`,
+  "      q?Math.round(q.x*2)+','+Math.round(q.y*2)+','+Math.round(q.z*2)+','+Math.round((Number(q.yaw)||0)*2):'-'].join('|');",
+  '    if(key!==null&&c.rows===rows&&c.key===key&&t-c.at<1000){hidden=c.hidden;circle=c.circle;wedges=c.wedges;nextKey=c.nextKey;}',
+  '    else{',
+  IC_FIND.replace('    const nextKey=', '    nextKey='),
+  '    if(key!==null){c.rows=rows;c.key=key;c.at=t;c.hidden=hidden;c.circle=circle;c.wedges=wedges;c.nextKey=nextKey;}else{c.rows=null;c.key=null;}',
+  '    }}',
+);
+
+const IH_FIND = "      for(const id of hidden)native('AK_InteriorHide','void',['number'],[Number(String(id).replace(/^st-/,''))]);";
+const IH_REPLACE = lines(
+  `      {const f=!${OFF('interior')}&&hidden.length<=8192&&typeof Module==='object'&&typeof Module._AK_InteriorHide==='function'?Module._AK_InteriorHide:null;`,
+  "      if(f){const ids=new Int32Array(hidden.length);for(let i=0;i<hidden.length;i++)ids[i]=Number(String(hidden[i]).replace(/^st-/,''));ids.sort();for(let i=0;i<ids.length;i++)f(ids[i]);}",
+  '      else',
+  IH_FIND,
+  '      }',
+);
+
+const IM_FIND = "    const [out,outG]=cellCanvas('out',cols,rows),image=outG.createImageData(cols,rows),px=image.data;";
+const IM_REPLACE = `    const [out,outG]=cellCanvas('out',cols,rows),image=(!${OFF('interior')}&&paintBlack.__asciilandsImage&&paintBlack.__asciilandsImage.width===cols&&paintBlack.__asciilandsImage.height===rows)?paintBlack.__asciilandsImage:(paintBlack.__asciilandsImage=outG.createImageData(cols,rows)),px=image.data;`;
+
+// ---------------------------------------------------------------- game_web_app.js
+// Close menus: a closer is skipped only when its window's flag is off and its
+// element is already hidden, so all it would do is hide it again (and sync the
+// backdrop, which the always-run closers at the end do).
+const MC_FIND = lines(
+  '              closeInventoryModal(); closeBuildModal(); closeStationCraftModal();',
+  '              closeGovernanceModal(); closeTravelModal(); closeMarketModal(); closeSettingsModal();',
+);
+const hiddenEl = id => `(function(n){return !n||n.hidden;})(document.getElementById('${id}'))`;
+const MC_REPLACE = lines(
+  `              if (${OFF('menuClose')}) { closeInventoryModal(); closeBuildModal(); closeStationCraftModal(); }`,
+  '              else {',
+  `                if (ak_uiState.inventoryOpen || !${hiddenEl('inventory-panel')} || !${hiddenEl('inventory-modal')}) closeInventoryModal();`,
+  `                if (ak_uiState.buildOpen || !${hiddenEl('build-modal')}) closeBuildModal();`,
+  `                if (ak_uiState.stationCraftOpen || ak_uiState.stationCraftType !== '' || !${hiddenEl('station-craft-modal')}) closeStationCraftModal();`,
+  '              }',
+  `              closeGovernanceModal();`,
+  `              if (${OFF('menuClose')} || ak_uiState.travelOpen || !${hiddenEl('travel-modal')}) closeTravelModal();`,
+  `              if (${OFF('menuClose')} || ak_uiState.marketOpen) closeMarketModal();`,
+  '              closeSettingsModal();',
+);
+
+// The published state copy, made when first read. Defined in the same order
+// as the game's object literal, so its keys list the same.
+const LS_FIND = lines(
+  '        var payload = {',
+  "          reason: String(reason || 'state'),",
+  '          snapshot: window.Browserlands.state.snapshot()',
+  '        };',
+);
+const LS_REPLACE = lines(
+  `        var payload;`,
+  `        if (${OFF('lazyState')}) payload = {`,
+  "          reason: String(reason || 'state'),",
+  '          snapshot: window.Browserlands.state.snapshot()',
+  '        };',
+  '        else {',
+  "          payload = { reason: String(reason || 'state') };",
+  '          (function (api, target) {',
+  '            var value, made = false;',
+  "            Object.defineProperty(target, 'snapshot', { enumerable: true, configurable: true,",
+  '              get: function () { if (!made) { made = true; value = api.snapshot(); } return value; },',
+  '              set: function (next) { made = true; value = next; } });',
+  '          })(window.Browserlands.state, payload);',
+  '        }',
+);
+
+// ---------------------------------------------------------------- game-menu.js
+const MF_FIND = lines(
+  '      if (previousFocus && previousFocus !== document.body && previousFocus.isConnected && !menu.contains(previousFocus)) previousFocus.focus();',
+  '      else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();',
+);
+const MF_REPLACE = lines(
+  `      if (${OFF('menuClose')}) {`,
+  MF_FIND,
+  '      } else {',
+  // In the next frame, unless the menu has opened again by then.
+  '        const back = previousFocus;',
+  '        requestAnimationFrame(() => {',
+  '          if (!menu.hidden) return;',
+  '          if (back && back !== document.body && back.isConnected && !menu.contains(back)) back.focus();',
+  '          else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();',
+  '        });',
+  '      }',
+);
+
+// The Use button: rebuilt when its target, label or hold progress changes.
+const MU_FIND = lines(
+  "      use.hidden=!target||target.kind==='offer';use.replaceChildren();",
+  "      if(target){const key=document.createElement('kbd');key.textContent='F';",
+  '        // Work held on F (target.progress above 0) shows as a ring round the key cap.',
+  "        use.append(target.progress>0?window.BrowserlandsHoldRing.wrap(key,target.progress):key,document.createTextNode(' '+target.label));}",
+);
+const MU_REPLACE = lines(
+  "      use.hidden=!target||target.kind==='offer';",
+  `      const useSig=target?(target.progress>0?'r'+target.progress:'k')+'|'+target.label:'',useKeep=!${OFF('timers')}&&use.__asciilandsSig===useSig&&use.childNodes.length===(target?2:0);`,
+  '      if(!useKeep){use.__asciilandsSig=useSig;use.replaceChildren();',
+  "      if(target){const key=document.createElement('kbd');key.textContent='F';",
+  '        // Work held on F (target.progress above 0) shows as a ring round the key cap.',
+  "        use.append(target.progress>0?window.BrowserlandsHoldRing.wrap(key,target.progress):key,document.createTextNode(' '+target.label));}}",
+);
+// The Rest button: rebuilt when resting starts or stops or its numbers change.
+const MR_FIND = lines(
+  '      rest.replaceChildren();',
+  "      const restKey = document.createElement('kbd'); restKey.textContent = 'Z';",
+  '      if (resting) {',
+  "        const pips = document.createElement('span'); pips.className = 'rest-cozy';",
+  "        pips.textContent = '●'.repeat(resting.cozy) + '○'.repeat(Math.max(0, resting.max - resting.cozy));",
+  "        rest.append(restKey, document.createTextNode(' Stand up, Cozy '), pips, document.createTextNode(' +' + resting.health_per_sec + ' HP/s'));",
+);
+const MR_REPLACE = lines(
+  `      const restSig = resting ? [resting.cozy, resting.max, resting.health_per_sec].join('|') : '-', restKeep = !${OFF('timers')} && rest.__asciilandsSig === restSig && rest.childNodes.length === (resting ? 4 : 2);`,
+  '      if (!restKeep) { rest.__asciilandsSig = restSig; rest.replaceChildren(); }',
+  "      const restKey = document.createElement('kbd'); restKey.textContent = 'Z';",
+  '      if (resting) {',
+  "        const pips = document.createElement('span'); pips.className = 'rest-cozy';",
+  "        pips.textContent = '●'.repeat(resting.cozy) + '○'.repeat(Math.max(0, resting.max - resting.cozy));",
+  "        if (!restKeep) rest.append(restKey, document.createTextNode(' Stand up, Cozy '), pips, document.createTextNode(' +' + resting.health_per_sec + ' HP/s'));",
+);
+const MS_FIND = "        rest.append(restKey, document.createTextNode(' Sit and rest'));";
+const MS_REPLACE = "        if (!restKeep) rest.append(restKey, document.createTextNode(' Sit and rest'));";
+// The cursor hint: written when the pointer lock changes.
+const MN_FIND = "      if (note) note.innerHTML = document.pointerLockElement ? '<span><kbd>Tab / Esc</kbd> release cursor</span><span><kbd>Alt</kbd> hold cursor</span>' : '<span>Click world to look</span><span><kbd>Alt</kbd> cursor</span>';";
+const MN_REPLACE = lines(
+  `      const noteLock = !!document.pointerLockElement, noteKeep = !!note && !${OFF('timers')} && note.__asciilandsLock === noteLock && note.childNodes.length === 2;`,
+  '      if (note && !noteKeep) note.__asciilandsLock = noteLock;',
+  '      if (note && !noteKeep) note.innerHTML = document.pointerLockElement ? \'<span><kbd>Tab / Esc</kbd> release cursor</span><span><kbd>Alt</kbd> hold cursor</span>\' : \'<span>Click world to look</span><span><kbd>Alt</kbd> cursor</span>\';',
+);
+
+// ---- browserlands/world-effects.js "effects-emitters": one depth test per fire
+// instead of one per glyph, as torches already do. Each glyph of a fire called
+// point(), which asked the engine for a depth test (_AK_EffectVisible) and then
+// projected it. The fire's flame, smoke and sparks now share one test just above
+// the flame, and its low glow shares the game's own ground test (which also sets
+// its depth for characters in front). Every glyph is still projected exactly as
+// before. The engine's projection returns the centre of a character cell, so a
+// frame fitted to a few projections could not place glyphs within half a pixel
+// of the game's own; projections are not touched. (Re-setting ctx.font was looked
+// at too: each emitter sets two different sizes in turn, so it is never set to
+// the text it already holds.)
+const FX_POINT_FIND = lines(
+  ' function point(x,y,z,seen){',
+  '  if(!seen&&!Module._AK_EffectVisible?.(x,y,z))return null;',
+);
+const FX_POINT_REPLACE = lines(
+  ' const __fx={on:false,vis:false,lowVis:false,lowZ:0,stats:{fires:0}};',
+  ' globalThis.__asciilandsFx=__fx;',
+  ' function __fxBegin(vis,lowVis,lowZ){',
+  `  __fx.on=!${OFF('effects')};if(!__fx.on)return;`,
+  '  __fx.vis=vis;__fx.lowVis=lowVis;__fx.lowZ=lowZ;__fx.stats.fires++;',
+  ' }',
+  ' function point(x,y,z,seen){',
+  '  if(__fx.on&&!seen){if(!(z<=__fx.lowZ?__fx.lowVis:__fx.vis))return null;seen=true;}',
+  '  if(!seen&&!Module._AK_EffectVisible?.(x,y,z))return null;',
+);
+const FX_FIRE_FIND = lines(
+  '   const ground=point(fire.x,fire.y,fire.z),depth=ground?ground[1]:-1e9;',
+  "   const base=fire.z+(meteor?64:lava?8:fire.structure_type==='stove'?58:big?128:24),intensity=meteor?.38:lava?.9:busy?1:.65;",
+);
+const FX_FIRE_REPLACE = lines(
+  '   __fx.on=false;',
+  FX_FIRE_FIND,
+  '   __fxBegin(!!Module._AK_EffectVisible?.(fire.x,fire.y,base+8),!!ground,fire.z+8);',
+);
+const FX_CALLS_FIND = lines(
+  '  }ctx.globalAlpha=1;',
+  '  torchFlames(x,y,now,reducedMotion,hidden);',
+);
+const FX_CALLS_REPLACE = lines(
+  '  }__fx.on=false;ctx.globalAlpha=1;',
+  '  torchFlames(x,y,now,reducedMotion,hidden);',
+);
+const FX_DRAW_FIND = "draw(c,f){ctx=c;canvas=f;frame(f.now,f.reducedMotion);}";
+const FX_DRAW_REPLACE = 'draw(c,f){ctx=c;canvas=f;__fx.on=false;try{frame(f.now,f.reducedMotion);}finally{__fx.on=false;}}';
+
+// ---- browserlands/world-effects.js "rune-glow": the soft glow around a carved
+// rune was a stroke with a canvas shadow blur of 7 line widths, and the mark
+// itself had a blur of 2. A canvas blur is a separate filter pass for every
+// stroke drawn. The glow is drawn instead as three wide, faint strokes under
+// the original glow stroke, with no blur; colours, the breathing and the
+// underwater fade are unchanged.
+// The three wide strokes, widest first: width in line widths and share of the glow's
+// alpha. Fitted to the blurred original in an offline render (mean difference 0.5 of
+// 255 per channel, against 1.4 with no glow at all).
+const RG_GLOW = [[12, 0.06], [8, 0.06], [5, 0.12]];
+const RG_FIND = lines(
+  "      ctx.globalAlpha=memo.alpha*breathe*.8*depth;stroke(paths,'rgba('+tint+',.6)',w*2.6,w*7);   // the soft glow",
+  "      ctx.globalAlpha=memo.alpha*breathe*depth;stroke(paths,'rgba('+tint+',.85)',w,w*2);       // the mark",
+);
+const RG_REPLACE = lines(
+  `      if(${OFF('effects')}){`,
+  RG_FIND,
+  '      }else{const glow=memo.alpha*breathe*.8*depth;',
+  ...RG_GLOW.map(([width, share]) => "      ctx.globalAlpha=glow*" + share + ";stroke(paths,'rgba('+tint+',.9)',w*" + width + ",0);"),
+  "      ctx.globalAlpha=glow;stroke(paths,'rgba('+tint+',.6)',w*2.6,0);",
+  "      ctx.globalAlpha=memo.alpha*breathe*depth;stroke(paths,'rgba('+tint+',.85)',w,0);}",
+);
 
 const PATCHES = [
   {
@@ -99,6 +388,58 @@ const PATCHES = [
       },
     ],
   },
+  { id: 'interior-view', group: 'gamePatches', file: 'browserlands/interiors.js', match: script('interiors.js'), edits: [{ find: IV_FIND, replace: IV_REPLACE }] },
+  { id: 'interior-cache', group: 'gamePatches', file: 'browserlands/interiors.js', match: script('interiors.js'), edits: [{ find: IC_FIND, replace: IC_REPLACE }] },
+  { id: 'interior-hide', group: 'gamePatches', file: 'browserlands/interiors.js', match: script('interiors.js'), edits: [{ find: IH_FIND, replace: IH_REPLACE }] },
+  { id: 'interior-mask', group: 'gamePatches', file: 'browserlands/interiors.js', match: script('interiors.js'), edits: [{ find: IM_FIND, replace: IM_REPLACE }] },
+  {
+    id: 'hud-tidy',
+    group: 'gamePatches',
+    file: 'browserlands/ui-game.js',
+    match: script('ui-game.js'),
+    edits: [{
+      find: 'try { tidy(this.pool || [], this.active | 0); } catch (e) {}',
+      replace: 'try { if (!(window.__asciilandsHudTidy && window.__asciilandsHudTidy.skip(this))) tidy(this.pool || [], this.active | 0); } catch (e) {}',
+    }],
+  },
+  { id: 'menu-close', group: 'gamePatches', file: 'game_web_app.js', match: GAME_WEB_APP, edits: [{ find: MC_FIND, replace: MC_REPLACE }] },
+  { id: 'lazy-state', group: 'gamePatches', file: 'game_web_app.js', match: GAME_WEB_APP, edits: [{ find: LS_FIND, replace: LS_REPLACE }] },
+  { id: 'menu-focus', group: 'gamePatches', file: 'browserlands/game-menu.js', match: script('game-menu.js'), edits: [{ find: MF_FIND, replace: MF_REPLACE }] },
+  {
+    id: 'menu-refresh',
+    group: 'gamePatches',
+    file: 'browserlands/game-menu.js',
+    match: script('game-menu.js'),
+    edits: [
+      { find: MU_FIND, replace: MU_REPLACE },
+      { find: MR_FIND, replace: MR_REPLACE },
+      { find: MS_FIND, replace: MS_REPLACE },
+      { find: MN_FIND, replace: MN_REPLACE },
+    ],
+  },
+  {
+    id: 'zone-rect',
+    group: 'gamePatches',
+    file: 'browserlands/zone-boundary.js',
+    match: script('zone-boundary.js'),
+    edits: [{
+      find: 'const rect=canvas.getBoundingClientRect();',
+      replace: `const rect=(!${OFF('timers')}&&typeof root.akCanvasRect==='function'&&root.akCanvasRect())||canvas.getBoundingClientRect();`,
+    }],
+  },
+  {
+    id: 'effects-emitters',
+    group: 'gamePatches',
+    file: 'browserlands/world-effects.js',
+    match: script('world-effects.js'),
+    edits: [
+      { find: FX_POINT_FIND, replace: FX_POINT_REPLACE },
+      { find: FX_FIRE_FIND, replace: FX_FIRE_REPLACE },
+      { find: FX_CALLS_FIND, replace: FX_CALLS_REPLACE },
+      { find: FX_DRAW_FIND, replace: FX_DRAW_REPLACE },
+    ],
+  },
+  { id: 'rune-glow', group: 'gamePatches', file: 'browserlands/world-effects.js', match: script('world-effects.js'), edits: [{ find: RG_FIND, replace: RG_REPLACE }] },
 ];
 
 const count = (text, find) => {
