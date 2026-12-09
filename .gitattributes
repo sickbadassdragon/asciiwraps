@@ -8,3 +8,5 @@
 *.mp3 binary
 *.m4a binary
 *.ogg binary
+# Signed bundled mods: bytes must stay exactly as signed, so no line-ending conversion.
+builtin-mods/** -text
