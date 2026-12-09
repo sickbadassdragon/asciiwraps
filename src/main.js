@@ -784,7 +784,7 @@ async function installScriptMod(source, parent = mainWindow) {
     type: 'question',
     title: 'Asciilands',
     message: `${plan.name} is installed. Turn it on now?`,
-    detail: result.replaced ? 'It replaced the copy installed before, which is now off until you approve this one.' : '',
+    detail: result.replaced ? 'It replaced the copy installed before.' : '',
     buttons: ['Turn on...', 'Not now'],
     defaultId: 0,
     cancelId: 1,

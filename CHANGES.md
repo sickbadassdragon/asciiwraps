@@ -8,19 +8,24 @@ writing; function names are the game's own.
 
 Ground rules for every change:
 
-- No message to the game's server is made up, altered or automated: everything sent is something
-  the player did, in the game's own format, through the game's own code, and the server still
-  decides. The few places where a player's input reaches the server differently from the served
-  client are named in their sections: forge presses the client wrongly held back now go through
-  (`forge-clock`, `forge-keys`), and clicks on an instant panel's placeholder wait for the real
-  panel. The frame-rate limit never goes below 20 frames a second, because the game's loop also
-  sends the player's position.
-- No game state is changed.
+- No message to the game's server is made up, altered or automated by the app: everything sent is
+  something the player did, in the game's own format, through the game's own code, and the server
+  still decides. The few places where a player's input reaches the server differently from the
+  served client are named in their sections: forge presses the client wrongly held back now go
+  through (`forge-clock`, `forge-keys`), and clicks on an instant panel's placeholder wait for the
+  real panel. The frame-rate limit never goes below 20 frames a second, because the game's loop
+  also sends the player's position. Script mods, which the player installs and turns on, are given
+  no way to call the game's code or reach its servers; what they could still do through the page
+  they share with the game is under [Script mods](#script-mods).
+- No game state is changed. The one game setting the app writes is the player's own video settings
+  in the game's localStorage, and only when the player presses Apply in
+  [Recommended settings](#recommended-settings).
 - A change to the game's code is a small text edit applied while the script loads. It finds its
   target by exact text. If the text is not there (the game changed), the edit is skipped as a whole,
   with one console note, and the game's code runs as served.
 - Each part can be switched off (the GPU and background-throttling settings in
-  [App and Chromium settings](#app-and-chromium-settings) only by a command-line switch). All the performance edits also check `window.__asciilandsPerfOff`
+  [App and Chromium settings](#app-and-chromium-settings) only by a command-line switch). Script
+  mods are off until the player installs one and turns it on. All the performance edits also check `window.__asciilandsPerfOff`
   at run time; when the switch is off they run the game's own code at once, without a reload.
 
 ## In short
@@ -60,7 +65,8 @@ The rest is under [Found but not changed](#found-but-not-changed-suggestions-for
 
 Contents: [In short](#in-short) · [Game performance patches](#game-performance-patches) ·
 [Open panels instantly](#open-panels-instantly) · [App and Chromium settings](#app-and-chromium-settings) ·
-[Themes and mods](#themes-and-mods) · [Measurements](#measurements) ·
+[Themes and mods](#themes-and-mods) · [Launcher and data location](#launcher-and-data-location) ·
+[Recommended settings](#recommended-settings) · [Script mods](#script-mods) · [Measurements](#measurements) ·
 [Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself)
 
 ## Game performance patches
@@ -499,6 +505,8 @@ Menu: **Performance > Open panels instantly**, on by default.
   answered by closing the window.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.
+- **Uninstall (launcher):** deletes the app's data folder and the program (the single exe, or only
+  the files the zip shipped), after the player confirms. It changes nothing in the game.
 
 ## Themes and mods
 
@@ -536,6 +544,141 @@ all of this off.
 - **Position readout (Mods > Position readout):** one line under the minimap with the player's own
   region and position, read a few times a second from `readCameraPoseSafe()` while the region panel
   is shown. Read-only; nobody else's position is read.
+
+## Launcher and data location
+
+- **Launcher:** the exe opens a small local page first (`src/launcher/`), with **Play**,
+  **Configure themes and mods**, **Recommended settings** and **Uninstall**. It is sandboxed, has
+  its own in-memory session (`asciiwraps-launcher`), sees none of the game's cookies or storage, and
+  cannot navigate or open windows. Play opens the game window as before; the game page is not
+  changed by the launcher. The Configure screen is also reachable from the game (**Mods > Configure
+  themes and mods...**).
+- **Data location:** everything the app writes is in Electron's profile folder
+  (`%APPDATA%\Asciilands Desktop`): installed themes, the player's `mods\` folder, sound packs,
+  script mods (`scriptmods\`, `scriptmods.json`) and `settings.json`. The themes that come with the
+  app are read-only in `resources\themes\`. Versions up to 1.2 kept `themes\`, `mods\` and
+  `sounds\` beside the exe; on the first start of a newer release build they are copied into the
+  profile once (`src/migrate.js`), never replacing a file already there and never deleting
+  anything, and `migration.json` records what was copied. The game's own cookies and localStorage
+  are in the same profile as before.
+
+## Recommended settings
+
+Launcher: **Recommended settings**. It proposes the game's own video settings for this PC, shows
+them next to the current values with a reason for each, and writes them only when the player
+presses **Apply**. Why: the High and Ultra presets also raise glyph density, which multiplies the
+cells the engine draws on the CPU, and Half resolution is off by default even where it pays off
+(see [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md), 1 and 2).
+
+- **What it reads about the PC:** processor cores, memory, the active GPU (from Chromium's GPU
+  info: Intel and Qualcomm count as integrated, NVIDIA as discrete, AMD as integrated only for
+  APU names without "RX" and no other discrete GPU; anything else as unknown, treated as discrete)
+  and the screen's height in physical pixels.
+- **The rules:**
+  - Preset **Low** with an integrated GPU and either 4 cores or fewer or under 8 GB of memory;
+    **High** only with a discrete GPU, 8 cores or more and 16 GB or more; **Medium** otherwise.
+  - Glyph density always **Standard** (1). High is written the way the game itself saves "High
+    with glyph density changed by hand", so lights, shadows and water stay at High.
+  - Resolution **Half** when the screen is taller than 1600 physical pixels or the GPU is
+    integrated, unless the cell is already the smallest (6 px, about `ceil(height / 124)`), where
+    the game's `render-resolution.js` makes Half the same as Full.
+- **Keys written** (localStorage on `https://asciilands.io`; values in the game's own formats, from
+  `browserlands/scene-effects.js` `QUALITY`, `render-resolution.js` and `game-menu.js`). The writer
+  refuses any other key.
+
+  | Key | Low / Medium | High |
+  | --- | --- | --- |
+  | `browserlands.quality` | `low` / `medium` | `custom` |
+  | `browserlands.qualityBase` | `low` / `medium` | `high` |
+  | `browserlands.qualityCustom` | `{}` | `{"density":"1"}` |
+  | `browserlands.graphicsDetail` | `1` | `1` |
+  | `browserlands.waterReflections` | `0` / `1` | `1` |
+  | `browserlands.terrainSmoothLight` | `0` / `0` | `1` |
+  | `browserlands.canvasScale` | `half` or `full` | `half` or `full` |
+
+- **When:** opening the screen reads these seven keys. **Apply** writes only the keys whose value
+  differs, reads them back, and if one did not keep its new value puts all of them back as they
+  were. **Undo** writes back exactly what Apply found (a key that was not set is removed again);
+  it is offered until the app quits. Nothing is read or written at start or on Play.
+- **How:** a hidden window on the game's session loads `https://asciilands.io/robots.txt` (the
+  same origin, so the same localStorage, but not the game page, so none of the app's page scripts
+  run there), calls `localStorage.getItem` / `setItem` / `removeItem`, and is closed. Each read,
+  Apply or Undo is one request for `robots.txt`. The game reads these keys when it loads, so the
+  app offers to reload it.
+
+## Script mods
+
+Configure: **Script mods**. Nothing runs until the player installs an `.asciimod` file and turns it
+on. Format and API for mod authors: [docs/script-mod-format.md](docs/script-mod-format.md).
+
+- **Where a mod runs:** in its own isolated world on the game page (Electron's
+  `executeJavaScriptInIsolatedWorld`), never in the game's own world. Its JavaScript globals are
+  its own: it cannot see `ak_wsState`, `Module` or any other variable or function of the game.
+- **What it gets** (one object, `asciiwraps`):
+  - **A read-only state feed:** whether the player is in the world, their own region id, their
+    position in it in whole metres, and the theme in use. It comes from the position readout's
+    reader (`readCameraPoseSafe()`, `ak_wsState.currentZoneId`, at most 4 times a second and only
+    while the region panel is shown), which writes it to a `data-position-readout` attribute on
+    `<html>`; the mod reads that attribute. Nobody else's position, and nothing else of the game's
+    state: no inventory, chat, messages or map data.
+  - **A panel:** an element with a closed shadow root, for its own display over the game.
+  - **A worker** (optional), with the same restrictions.
+  - **Network**, for Verified mods only, through the broker below.
+- **Taken away in its world and its worker:** `fetch`, `XMLHttpRequest`, `WebSocket`,
+  `EventSource`, `navigator.sendBeacon`, `Worker`, `SharedWorker`, `RTCPeerConnection`,
+  `WebTransport`, `window.open`, service worker registration and `Cache.add`; a frame's
+  `contentWindow` is `null`. Each throws.
+- **The broker** (`src/mod-broker.js`, in the app's main process) is the only way a mod reaches the
+  network. A request is refused unless:
+  - it comes from the game window's own page (its main frame, on the game's URL);
+  - the mod is installed, on, approved in its current form, and signed with a signature that
+    verifies (unsigned mods: every request refused);
+  - it is `https:` (`net.fetch`) or `wss:` (`net.socket`), and its origin is exactly one its signed
+    manifest lists;
+  - the host is not `asciilands.io`, `asciilands.com` or any subdomain of them, not a local name,
+    not a private, loopback, link-local, shared or reserved IP address, and every address it
+    resolves to is public too.
+
+  Requests go out through their own in-memory session with no cookies, no cache and no referrer;
+  `Cookie`, `Origin`, `Referer` and the headers the network stack owns are dropped, and
+  `Set-Cookie` is removed from answers. Redirects are followed by hand, only to listed origins, at
+  most 5. Limits: 10 MB answers, 1 MB request bodies, 30 s, 8 requests at a time; 4 sockets per
+  mod, 1 MB a message, all closed when the page reloads. Left open: a host that changes its DNS
+  answer between the check and the connection could still reach a private address; checking the
+  session's own resolver as well narrows that.
+- **The backstop:** while any script mod runs on the game page, every request the game window
+  makes to a host other than the game's own (`asciilands.io` / `.com` and subdomains), Cloudflare's
+  page insights (`static.cloudflareinsights.com`, `cloudflareinsights.com`) and Discord (only a
+  top-level GET, for signing in) is cancelled. The list was made by logging every host the title
+  screen and Discord's sign-in page asked for; `*.discordsays.com` from the game's CSP is left out
+  on purpose, since an Activity proxy can forward anywhere. With no script mod on, such requests
+  are only logged, so a new host in the game never breaks it for players without mods. Also while
+  a mod runs, a link the page opens in the browser is shown to the player first.
+- **Signing and approval:** a mod is **Verified** when its `signature.txt` is an Ed25519 signature,
+  over its manifest and its scripts, by the maintainer's key (the public half is in
+  `src/mod-signing-key.js`; the private half is never in the repository or a build, and the leak
+  check fails on any private key). It is checked on install and at every start; a file whose
+  signature does not match is refused. **Unsigned** mods (no signature) run only after the player
+  turns on **Allow unsigned mods** and then approves the mod itself, with a warning; they never
+  get network access. Turning any mod on shows what it can do and asks. The approval is tied to the
+  hash of the exact files, so any change to a mod means asking again.
+- **The developer's rule** (no AFK resource automation, no glitches that harm the economy): the
+  API gives a mod nothing to act with. It has no input, no game functions, no game messages and no
+  route to the game's servers, and it sees nothing the player can't see on screen, apart from
+  their own position as numbers. What it can do is show things, and, if Verified, talk to its own
+  listed server (a shared map, a timer, notes). The maintainer signs only mods that keep to the
+  rule.
+- **The limit:** an isolated world has its own globals but shares the page's DOM with the game.
+  A mod can read and change what the page shows, dispatch synthetic clicks and key events
+  (`isTrusted` is `false` on them), and put a `<script>` element or an inline event handler into
+  the page, which then runs in the game's own world with the game's own functions, from where
+  anything the page can do is possible. The prelude does not stop that, and neither does the
+  backstop: it stops data leaving to new hosts, not a mod acting in the game itself. So the rule
+  rests on who signs and what the player approves: Verified mods are signed only when they keep
+  to it, and unsigned mods are off by default, take two separate steps to turn on, and say that
+  the mod "could click or type in the game for you". If the game wants a firm line against
+  synthetic input, checking `event.isTrusted` in its input handlers would stop that part (not an
+  injected script).
 
 ## Measurements
 

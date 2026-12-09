@@ -117,8 +117,7 @@ function fingerprint(soundsDir) {
   return out.join('\n');
 }
 
-// The sounds folder's README, written when the app makes the folder, and
-// shipped in the release (scripts/build.js).
+// The sounds folder's README, written when the app makes the folder.
 const README = `ASCIILANDS DESKTOP: SOUNDS FOLDER
 ================================
 
@@ -127,7 +126,7 @@ Alt > Mods > Sound pack; "None" turns it off. A pack replaces the game's
 (and the theme's) sounds for the ids it lists; when it has music.json, its
 music replaces the theme's too.
 
-To install a pack, use Alt > Mods > Install theme or sound pack..., or drop
+To install a pack, use Add files... in Configure themes and mods, or drop
 an .asciisound file onto the game window. You can also unzip one here
 yourself: the folder needs pack.json and sounds.json (or music.json) at its
 top.

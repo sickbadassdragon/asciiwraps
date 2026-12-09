@@ -197,12 +197,13 @@ https://github.com/sickbadassdragon/asciiwraps
 
 Installing themes and sound packs
 ---------------------------------
-Alt > Mods > Install theme or sound pack... opens a .theme, .asciisound or
-.zip file. You can also drop one (or a theme or pack folder) onto the game
-window. The app shows the name, author, version, size and where it will go,
-and asks first; an installed one with the same id can be replaced. Only
-pictures, fonts, sounds, stylesheets and text files are installed; anything
-else is left out and listed. Then it offers to switch to it.
+Alt > Mods > Install theme, sound pack or script mod... (or Add files... in
+Configure themes and mods) opens a .theme, .asciisound or .zip file. You can
+also drop one (or a theme or pack folder) onto the game window. The app
+shows the name, author, version, size and where it will go, and asks first;
+an installed one with the same id can be replaced. Only pictures, fonts,
+sounds, stylesheets and text files are installed; anything else is left out
+and listed. Then it offers to switch to it.
 
 Themes go to the themes folder, packs to the sounds folder, both beside
 this one in %APPDATA%\Asciilands Desktop.

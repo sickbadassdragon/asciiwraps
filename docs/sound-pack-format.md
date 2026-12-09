@@ -4,7 +4,7 @@ A sound pack replaces game sounds (and, if you like, the music) without
 changing how the game looks. It works with any theme, or with none: choose
 it in **Mods > Sound pack**. **None** turns it off.
 
-An installed pack is one folder inside `sounds\`, beside the app. The
+An installed pack is one folder inside `%APPDATA%\Asciilands Desktop\sounds\`. The
 folder's name is the pack's **id**: letters, digits, `.`, `_` and `-`,
 starting with a letter or digit (and not `none` or `original`).
 
@@ -27,7 +27,8 @@ A pack needs `sounds.json` or `music.json` (or both).
 A pack is shared as one `<id>.asciisound` file: a zip of the folder's
 contents, with `pack.json` at the top. The sound editor
 (**Mods > Open sound editor**) makes one. To install it, use
-**Mods > Install theme or sound pack...** or drop it onto the game window.
+**Mods > Install theme, sound pack or script mod...**, **Add files...** in
+Configure themes and mods, or drop it onto the game window.
 
 ## pack.json
 

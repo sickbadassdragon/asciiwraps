@@ -1,6 +1,8 @@
 # Theme format
 
-A theme is one folder inside `themes\`. The folder's name is the theme's **id**:
+A theme is one folder inside `themes\` (installed themes are in
+`%APPDATA%\Asciilands Desktop\themes\`, the ones that come with the app in its
+`resources\themes\`). The folder's name is the theme's **id**:
 letters, digits, `.`, `_` and `-`, starting with a letter or digit (and not
 `original`, which means "no theme"). Folders whose names start with `_` or `.`
 are ignored, so you can keep work in progress there.
@@ -58,8 +60,9 @@ A theme is shared as one `<id>.theme` file: a zip of the theme folder's
 contents, with `theme.json` at the top. The theme creator
 (**Mods > Open theme creator**) makes one; any zip tool can too.
 
-To install one, use **Mods > Install theme or sound pack...** or drop the
-file onto the game window. A plain `.zip` works as well, with `theme.json`
+To install one, use **Mods > Install theme, sound pack or script mod...**,
+**Add files...** in Configure themes and mods, or drop the file onto the game
+window. A plain `.zip` works as well, with `theme.json`
 at its top or inside its one top-level folder, and so does a dropped theme
 folder. Before anything is written the app shows the theme's name, author,
 version, size and the folder it goes to (`themes\<id>\`); if that theme is
@@ -84,9 +87,6 @@ Installing is careful:
 - The checks the app makes when it uses a theme run once more, and what
   they find (for example a stylesheet rule that loads an outside file) is
   shown after installing.
-
-In the single-file app, whose own folder is temporary, themes install into
-`mods\themes\<id>\` instead (see the mods folder's README).
 
 ## How a theme is applied
 
