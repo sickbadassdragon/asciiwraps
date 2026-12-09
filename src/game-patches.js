@@ -79,13 +79,54 @@ function applyAll(patches, text) {
 // game work in the app at all, rather than making it faster.
 //   google-signin (browserlands/account-entry.js): Google refuses to sign in
 //   inside an embedded browser ("This browser or app may not be secure"). The
-//   game already has a sign-in for frames (itch.io): it opens its own
-//   signin.html in another tab, shows a code, and waits for that tab to finish.
-//   For Google, the app takes that path; main.js opens that page in the
-//   player's normal browser. Nothing else about signing in changes.
+//   game already has a sign-in for frames (itch.io), which Google sign-in now
+//   takes. Instead of opening the frame sign-in's code tab, the game starts
+//   the Google sign-in itself with the ticket's handoff (what that tab would
+//   work out from the code) and opens the address it gets; main.js opens it in
+//   the player's normal browser, and the game collects the sign-in as it does
+//   for that tab. If the app sees that this can't work (see google-signin.js),
+//   or the start fails, the game falls back to the code tab, with a new
+//   ticket. Nothing else about signing in changes.
+const lines = (...l) => l.join('\n');
 const GS_FIND = 'if(window.BROWSERLANDS_RUNTIME?.activity)framed=false;';
+const GS_DIRECT_FIND = '          const ticket = await prepared\n';
+const GS_DIRECT_REPLACE = GS_DIRECT_FIND + lines(
+  "          if(provider==='google'&&window.__asciiwrapsGoogleDirect!==false){",
+  "            const status=document.getElementById('discord-signin-status');",
+  '            const codeFlow=async()=>{',
+  '              window.__asciiwrapsGoogleFallback=null;',
+  '              const fresh=await (portalPreparation||preparePortal());portalPreparation=preparePortal();',
+  "              const url=new URL('browserlands/signin.html',location.href);",
+  '              url.hash=new URLSearchParams({nonce:fresh.nonce,proof:fresh.proof,api:auth.apiUrl(),join:String(join),provider});',
+  "              window.open(url.href,'_blank','noopener');",
+  '              collectFromTab(fresh.handoff,provider);',
+  "              status.textContent='Your code: '+fresh.code+'. Enter it in the new tab.';",
+  '            };',
+  '            try{',
+  "              const response=await fetch(auth.apiUrl()+'/v1/auth/google/start',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({return_to:location.origin+'/play/browserlands/signin',join:null,handoff:ticket.handoff})});",
+  '              const payload=await response.json();',
+  "              if(!response.ok||!payload.ok||typeof payload.url!=='string')throw new Error('start');",
+  "              window.__asciiwrapsGoogleFallback=()=>{window.__asciiwrapsGoogleDirect=false;codeFlow().catch(()=>{status.textContent='Could not connect to Google. Try again.';});};",
+  '              collectFromTab(ticket.handoff,provider);',
+  "              status.textContent='Finish signing in with Google in your browser. The game continues by itself.';",
+  "              window.open(payload.url,'_blank','noopener');",
+  '              return;',
+  '            }catch{}',
+  '            await codeFlow();',
+  '            return;',
+  '          }',
+  '',
+);
 const BUILTIN_PATCHES = [
-  { id: 'google-signin', file: 'browserlands/account-entry.js', edits: [{ find: GS_FIND, replace: GS_FIND + "if(provider==='google')framed=true;" }] },
+  {
+    id: 'google-signin',
+    file: 'browserlands/account-entry.js',
+    // In file order.
+    edits: [
+      { find: GS_FIND, replace: GS_FIND + "if(provider==='google')framed=true;" },
+      { find: GS_DIRECT_FIND, replace: GS_DIRECT_REPLACE },
+    ],
+  },
 ];
 
 module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, BUILTIN_PATCHES };

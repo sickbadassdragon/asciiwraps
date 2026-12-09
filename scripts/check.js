@@ -81,7 +81,10 @@ try {
   console.log(`recommended settings tests: ${recommended.passed} passed, ${recommended.failed} failed`);
   const uninstall = require('./uninstall-tests.js').run();
   console.log(`uninstaller tests: ${uninstall.passed} passed, ${uninstall.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed ? 1 : 0);
+  const google = require('./google-signin-tests.js').run();
+  for (const s of google.skipped) console.log('google sign-in tests: skipped ' + s);
+  console.log(`google sign-in tests: ${google.passed} passed, ${google.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || google.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);
