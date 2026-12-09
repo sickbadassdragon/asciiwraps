@@ -1,10 +1,12 @@
 # Experimental: planned client-side changes
 
 This branch (`Experimental`) is for performance changes that asciiwraps can make itself, on top of
-what is already in [CHANGES.md](CHANGES.md). **All nine fixes below are now built as Experimental
-mods** (bundled in `builtin-mods/`, type "Game Optimization", marked Experimental). They are **off
-by default**: switch each one on in Configure themes and mods (Performance > Game optimizations...),
-then reload the game from there. **None of them is measured in the world yet.** Each entry below
+what is already in [CHANGES.md](CHANGES.md). **Every entry below is built as an Experimental mod**
+(bundled in `builtin-mods/`, type "Game Optimization", marked Experimental), and like every bundled
+mod it is **on by default**: switch one off in Configure themes and mods (Performance > Game
+optimizations...), then reload the game from there. **None of them is measured in the world yet.**
+Two of them draw fewer pixels, so they are not listed as fixes: see
+[Settings mods that draw fewer pixels](#settings-mods-that-draw-fewer-pixels-not-fixes) at the end. Each entry below
 says which mod it is and exactly what was built, and what was left out. Once a change is measured,
 its entry is rewritten in the same format as CHANGES.md (what, why, edits, measured) and moved there.
 
@@ -19,8 +21,9 @@ The same ground rules as CHANGES.md apply:
   next reload.
 - An optimization must not change how many pixels or samples are drawn: no lower resolution,
   glyph density or level of detail. Players pick many pixels because it looks nice; an
-  optimization takes frame time away in ways that are not seen. Fixes 1 and 2 break this rule and
-  are marked so below; they stay, off, until the user decides. Fixes 3 to 9 draw the same pixels.
+  optimization takes frame time away in ways that are not seen. Fixes 3 to 9 draw the same pixels.
+  The two mods that don't (formerly fixes 1 and 2) are kept and on by default, as the user decided,
+  but they are settings, not fixes, and are listed apart at the end.
 
 Matching uses short, stable anchors (setting keys, function names) wherever possible, so that
 small game updates don't break the edits.
@@ -36,71 +39,6 @@ the game's own JavaScript loops, and are upper bounds.
 ---
 
 ## Big fixes
-
-### 1. Presets that don't raise Glyph density
-- **Conflicts with the pixel rule (pending the user's decision):** it keeps glyph density at 1 for
-  High and Ultra, so the world is drawn with fewer, larger cells than the player's preset asks for.
-- **Built as:** `preset-density` ("Presets keep glyph density"). One edit to the Quality preset's
-  change handler in `scene-effects.js`: a preset never *raises* Glyph density; when its density is
-  above the current one, the density select is left alone. Everything else the preset sets still
-  applies, a preset that keeps or lowers density does what the game does, and a Fine or Finest
-  density picked by hand is never changed. **Left out:** the grid readout under Glyph density, and a
-  separate menu toggle (the mod itself is the switch).
-- **Problem:** the High and Ultra presets (`browserlands/scene-effects.js`, `QUALITY`) also set Glyph
-  density to 1.5 and 2. The engine draws every cell on the CPU, and the number of cells grows with
-  density (`Resize` and `akSnapCell` in `play.html`). With glyph snap on, which is the default:
-
-  | Screen | Medium (1) | High (1.5) | Ultra (2) |
-  | --- | --- | --- | --- |
-  | 1080p | 192×108 | 320×180 (2.78×) | 320×180 (2.78×, same as High) |
-  | 1440p | 213×120 | 320×180 (2.25×) | 426×240 (4.0×) |
-  | 4K | 213×120 | 320×180 (2.25×) | 384×216 (3.25×) |
-
-  Players choosing "High" for nicer lighting and water also triple the engine's per-cell work,
-  without knowing it. Low and Medium both use density 1, so dropping from Medium to Low saves almost
-  no CPU.
-- **Proposed fix:**
-  - A Performance menu toggle, "Presets keep standard glyph density", **on by default**. With it on,
-    the presets keep everything else (lights, shadows, water detail, effect frame rate) but leave
-    density at 1. Glyph density stays a setting of its own, so it can still be raised by hand.
-  - Under the Glyph density setting, show the real grid ("320×180 cells, 2.8× Medium").
-- **Why it helps:**
-  - Everything that runs once per sample or per cell scales with the grid: clearing the sample
-    buffer, terrain rasterising, water fitting, the light map, the sample upload and the mesh
-    readback copy.
-  - The readback copy loop alone took 0.40 / 0.85 / 1.08 ms a frame in Node at density 1 / 1.5 / 2.
-  - Native render time at Medium on the RTX 3070 PC is 1.3–4.6 ms (CHANGES.md), so High/Ultra
-    likely cost 2–3× that. Weak CPUs feel this most.
-- **Size:** small (one edit to `QUALITY` behind a runtime switch, plus one label).
-- **Evidence:**
-  - Presets and grid sizes: verified in live code.
-  - CPU scaling: estimate.
-  - Readback loop: measured (Node).
-
-### 2. Half resolution chosen automatically where it pays off
-- **Conflicts with the pixel rule (pending the user's decision):** it chooses Half resolution for
-  players who never picked one, so the world is drawn with about a quarter to a third of the
-  pixels.
-- **Built as:** `auto-half-resolution` ("Half resolution where it pays off"). In
-  `render-resolution.js` `ratio()`: while no `browserlands.canvasScale` key exists, the game's own Half
-  step is used when the buffer is taller than 1600 px or the game's own WebGL context (`ak_ctx`, no
-  second context) reports an integrated GPU (`UNMASKED_RENDERER_WEBGL`: Intel HD/UHD/Iris, Radeon(TM)
-  Graphics, Radeon Vega Graphics, Adreno; Intel Arc A/B, Radeon RX/Pro/R9/VII and NVIDIA are ruled
-out; an unknown name counts as not integrated). The 6 px case
-  is the game's own check. The key is never written, the rule is worked out again each load and
-  resize, and the `scale` value the game's /fpsreport reads stays the stored one. In `game-menu.js`
-  the Resolution box shows Half while it applies, so picking Full stores the player's choice in one step.
-- **Problem:** the world is drawn into a scene texture at full drawing-buffer size, then composited
-  at full size again. On 4K/high-DPI screens and integrated GPUs, that fill rate is the limit. The
-  game has a fix (Resolution: Half, `browserlands.canvasScale`), but it is off by default. The
-  developer's own comment gives 40 fps at Full and 55–72 fps at Half in Firefox at 4K.
-- **Proposed fix:** if the player has never picked a Resolution, use Half when the drawing buffer is
-  taller than 1600 px, or when the GPU is an integrated one. Skip this when the cell is already
-  6 px (the smallest font), because Half does nothing there. A player's own choice always wins.
-- **Why it helps:** about 64–75% fewer pixels in both full-screen passes. It doesn't change the cell
-  grid, so it saves GPU time only, not CPU time.
-- **Size:** small (`browserlands/render-resolution.js`).
-- **Evidence:** verified in live code; the gain is the developer's own figure.
 
 ### 3. Effect overlay: don't redraw and upload when there is nothing new
 - **Built as:** `effect-overlay` ("Effect overlay redraws only when needed"), all three parts. The
@@ -257,3 +195,76 @@ out; an unknown name counts as not integrated). The 6 px case
   rule.
 - **Character texture slots that only grow.** The slots are only a few KB; fix 4 deals with the real
   cost, the uploads.
+
+---
+
+## Settings mods that draw fewer pixels (not fixes)
+
+These two change how much is drawn rather than how fast the same picture is drawn, so under the
+pixel rule they are not optimizations. They are kept as bundled mods and are on by default like the
+others; a player who wants every pixel turns them off in Configure.
+
+### Presets keep glyph density (`preset-density`, formerly fix 1)
+- **Draws fewer pixels:** it keeps glyph density at 1 for
+  High and Ultra, so the world is drawn with fewer, larger cells than the player's preset asks for.
+- **Built as:** `preset-density` ("Presets keep glyph density"). One edit to the Quality preset's
+  change handler in `scene-effects.js`: a preset never *raises* Glyph density; when its density is
+  above the current one, the density select is left alone. Everything else the preset sets still
+  applies, a preset that keeps or lowers density does what the game does, and a Fine or Finest
+  density picked by hand is never changed. **Left out:** the grid readout under Glyph density, and a
+  separate menu toggle (the mod itself is the switch).
+- **Problem:** the High and Ultra presets (`browserlands/scene-effects.js`, `QUALITY`) also set Glyph
+  density to 1.5 and 2. The engine draws every cell on the CPU, and the number of cells grows with
+  density (`Resize` and `akSnapCell` in `play.html`). With glyph snap on, which is the default:
+
+  | Screen | Medium (1) | High (1.5) | Ultra (2) |
+  | --- | --- | --- | --- |
+  | 1080p | 192×108 | 320×180 (2.78×) | 320×180 (2.78×, same as High) |
+  | 1440p | 213×120 | 320×180 (2.25×) | 426×240 (4.0×) |
+  | 4K | 213×120 | 320×180 (2.25×) | 384×216 (3.25×) |
+
+  Players choosing "High" for nicer lighting and water also triple the engine's per-cell work,
+  without knowing it. Low and Medium both use density 1, so dropping from Medium to Low saves almost
+  no CPU.
+- **Proposed fix:**
+  - A Performance menu toggle, "Presets keep standard glyph density", **on by default**. With it on,
+    the presets keep everything else (lights, shadows, water detail, effect frame rate) but leave
+    density at 1. Glyph density stays a setting of its own, so it can still be raised by hand.
+  - Under the Glyph density setting, show the real grid ("320×180 cells, 2.8× Medium").
+- **Why it helps:**
+  - Everything that runs once per sample or per cell scales with the grid: clearing the sample
+    buffer, terrain rasterising, water fitting, the light map, the sample upload and the mesh
+    readback copy.
+  - The readback copy loop alone took 0.40 / 0.85 / 1.08 ms a frame in Node at density 1 / 1.5 / 2.
+  - Native render time at Medium on the RTX 3070 PC is 1.3–4.6 ms (CHANGES.md), so High/Ultra
+    likely cost 2–3× that. Weak CPUs feel this most.
+- **Size:** small (one edit to `QUALITY` behind a runtime switch, plus one label).
+- **Evidence:**
+  - Presets and grid sizes: verified in live code.
+  - CPU scaling: estimate.
+  - Readback loop: measured (Node).
+
+### Half resolution where it pays off (`auto-half-resolution`, formerly fix 2)
+- **Draws fewer pixels:** it chooses Half resolution for
+  players who never picked one, so the world is drawn with about a quarter to a third of the
+  pixels.
+- **Built as:** `auto-half-resolution` ("Half resolution where it pays off"). In
+  `render-resolution.js` `ratio()`: while no `browserlands.canvasScale` key exists, the game's own Half
+  step is used when the buffer is taller than 1600 px or the game's own WebGL context (`ak_ctx`, no
+  second context) reports an integrated GPU (`UNMASKED_RENDERER_WEBGL`: Intel HD/UHD/Iris, Radeon(TM)
+  Graphics, Radeon Vega Graphics, Adreno; Intel Arc A/B, Radeon RX/Pro/R9/VII and NVIDIA are ruled
+out; an unknown name counts as not integrated). The 6 px case
+  is the game's own check. The key is never written, the rule is worked out again each load and
+  resize, and the `scale` value the game's /fpsreport reads stays the stored one. In `game-menu.js`
+  the Resolution box shows Half while it applies, so picking Full stores the player's choice in one step.
+- **Problem:** the world is drawn into a scene texture at full drawing-buffer size, then composited
+  at full size again. On 4K/high-DPI screens and integrated GPUs, that fill rate is the limit. The
+  game has a fix (Resolution: Half, `browserlands.canvasScale`), but it is off by default. The
+  developer's own comment gives 40 fps at Full and 55–72 fps at Half in Firefox at 4K.
+- **Proposed fix:** if the player has never picked a Resolution, use Half when the drawing buffer is
+  taller than 1600 px, or when the GPU is an integrated one. Skip this when the cell is already
+  6 px (the smallest font), because Half does nothing there. A player's own choice always wins.
+- **Why it helps:** about 64–75% fewer pixels in both full-screen passes. It doesn't change the cell
+  grid, so it saves GPU time only, not CPU time.
+- **Size:** small (`browserlands/render-resolution.js`).
+- **Evidence:** verified in live code; the gain is the developer's own figure.

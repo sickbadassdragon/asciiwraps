@@ -7,7 +7,7 @@
   "type": "Game Optimization",
   "description": "Creatures are placed in the engine with a direct call, and the engine's body colliders are rebuilt only when a creature or player actually moved, came or went.",
   "details": "browserlands/combat.js's per-frame wildlife task placed each creature with a Module.ccall (a new argument-type list and argument list each time); the mod calls Module._AK_CombatActor directly with the same arguments. It also cleared the engine's body colliders and added every creature's and other player's body again every frame. In the engine (index.wasm) those colliders are a plain list: clearing sets its count to 0 and adding appends one; nothing else in the engine writes it, and your movement only reads it. The mod works out the same bodies, in the same order, and rebuilds the list only when that sequence of numbers differs from the one it last built (a creature or player moved, came or went), so the engine holds exactly what a rebuild would give. Evidence (CHANGESEXPERIMENTAL.md): verified in the live code and the engine; the cost is an estimate that grows with creatures and players nearby. Not yet measured in the world. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once (the colliders are rebuilt every frame again); the patch itself goes at the next reload.",
-  "defaultEnabled": false,
+  "defaultEnabled": true,
   "experimental": true,
   "offKey": "combatCalls",
   "patches": "patches.json"

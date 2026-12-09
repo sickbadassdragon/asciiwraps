@@ -11,7 +11,7 @@ The game optimizations below are bundled mods: each is a folder in the mods fold
 player deleted is not put back), on by default and switchable one by one in Configure
 (**Performance > Game optimizations...** opens it). Each change names the mod that carries it as
 "(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console notes as applied.
-The Experimental mods, off by default, are in [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
+The Experimental mods, on by default like every bundled mod, are in [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
 
 Ground rules for every change:
 
@@ -41,8 +41,9 @@ Ground rules for every change:
 - An optimization must not change how many pixels or samples are drawn: no lower resolution, glyph
   density or level of detail. Players pick many pixels because it looks nice; an optimization
   takes frame time away in ways that are not seen. Entries that do or recommend fewer pixels say
-  so: [Recommended settings](#recommended-settings), **Render at 100% display scale** in
-  [App and Chromium settings](#app-and-chromium-settings), and fixes 1 and 2 in
+  so and are not listed as fixes: [Recommended settings](#recommended-settings), **Render at 100%
+  display scale** in [App and Chromium settings](#app-and-chromium-settings), and the two settings
+  mods `preset-density` and `auto-half-resolution` (kept, on by default) at the end of
   [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
 
 ## In short
@@ -517,8 +518,8 @@ instantly** switch that was off turns it off when it is first put in the mods fo
   (7.5 GiB as the system reports it), off below; saved, and never re-checked automatically. Needs a
   restart. Numbers: see [Measurements](#measurements).
 - **Render at 100% display scale (Performance menu):** `force-device-scale-factor=1`, off by default.
-  **Conflicts with the pixel rule:** on a high-DPI screen it draws fewer pixels. It stays as a
-  choice the player makes (off by default, never turned on by the app) until that is decided.
+  **Draws fewer pixels, so not an optimization:** on a high-DPI screen it renders at 100% scale. It
+  stays as a choice the player makes (off by default, never turned on by the app).
 - **Shortcuts:** Ctrl+Shift+M opens the app menu at the mouse, also in the world where the game
   keeps Alt. It is caught by a keydown listener in the window's preload (its own isolated world),
   which keeps only that exact key combination (and its release) from the page and tells the app by
@@ -615,11 +616,10 @@ them next to the current values with a reason for each, and writes them only whe
 presses **Apply**. Only the settings table scrolls; **Apply** and **Cancel** (and **Undo**, **Try
 again** or **Reload the game** when they apply) stay at the bottom right. Why: the High and Ultra
 presets also raise glyph density, which multiplies the cells the engine draws on the CPU, and Half
-resolution is off by default even where it pays off (see
-[CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md), 1 and 2).
+resolution is off by default even where it pays off (see the settings mods at the end of
+[CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md)).
 
-**Conflicts with the pixel rule (pending the user's decision):** this is a settings helper, not an
-optimization: nothing changes until the player presses Apply. But it recommends fewer pixels:
+**Draws fewer pixels, so not an optimization:** this is a settings helper: nothing changes until the player presses Apply. But it recommends fewer pixels:
 glyph density Standard on High, and Half resolution on tall screens and integrated GPUs. The same
 goes for [docs/browser-settings.md](docs/browser-settings.md), which recommends Standard glyph
 density.

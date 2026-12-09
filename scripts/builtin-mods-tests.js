@@ -157,12 +157,12 @@ function run() {
   });
 
   const experimental = mods.filter(m => m.info.manifest.experimental);
-  test('experimental mods: the nine planned fixes, off by default, each with its own off key and notes', () => {
+  test('experimental mods: the nine planned changes, on by default, each with its own off key and notes', () => {
     const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'gc-savings',
       'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
     assert(JSON.stringify(experimental.map(m => m.id)) === JSON.stringify(want), 'experimental: ' + experimental.map(m => m.id).join(','));
     for (const { id, info: { manifest: mf, patches: list } } of experimental) {
-      assert(mf.defaultEnabled === false, `${id}: on by default`);
+      assert(mf.defaultEnabled === true, `${id}: not on by default`);
       assert(mf.offKeys.length > 0, `${id}: no offKey`);
       assert((list || []).length > 0, `${id}: no patches`);
       assert(/Not yet measured in the world\./.test(mf.details), `${id}: details must say it is not yet measured in the world`);
