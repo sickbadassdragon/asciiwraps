@@ -94,7 +94,7 @@ function renameRetrySync(from, to) {
 }
 
 // Writes a mod (format.readFolder's info, read from fromDir) to toDir: only
-// manifest.json, the files it names and signature.txt. Into a temporary
+// manifest.json, the files it names, its data folder and signature.txt. Into a temporary
 // folder first; an existing toDir is replaced only once the copy is whole.
 function writeMod(info, fromDir, toDir) {
   const parent = path.dirname(toDir);
@@ -107,6 +107,11 @@ function writeMod(info, fromDir, toDir) {
   try {
     fs.writeFileSync(path.join(temp, format.MANIFEST), fs.readFileSync(path.join(fromDir, format.MANIFEST)), { flag: 'wx' });
     for (const [name, data] of Object.entries(info.scripts)) fs.writeFileSync(path.join(temp, name), data, { flag: 'wx' });
+    if (info.data && info.manifest.data) {
+      // The data folder (format 2 "data"): every file in it, as read and signed.
+      fs.mkdirSync(path.join(temp, info.manifest.data));
+      for (const [name, data] of Object.entries(info.data)) fs.writeFileSync(path.join(temp, info.manifest.data, name), data, { flag: 'wx' });
+    }
     if (info.signature) fs.writeFileSync(path.join(temp, format.SIGNATURE), info.signature + '\n', { flag: 'wx' });
     if (fs.existsSync(toDir)) { renameRetrySync(toDir, backup); backedUp = true; }
     renameRetrySync(temp, toDir);

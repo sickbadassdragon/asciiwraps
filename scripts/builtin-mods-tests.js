@@ -103,10 +103,12 @@ function run() {
     assert(byId.size === patches.length, 'a patch id is used by two mods');
   });
 
-  test('bundled manifests: format 2, Game Optimization, on by default unless experimental', () => {
+  // far-terrain adds to what the telescope shows: an Interface mod, not an optimization.
+  const NOT_OPTIMIZATIONS = { 'far-terrain': 'Interface' };
+  test('bundled manifests: format 2, Game Optimization (far-terrain: Interface), on by default unless experimental', () => {
     for (const { id, info: { manifest: mf } } of mods) {
       assert(mf.format === 2, `${id}: format ${mf.format}`);
-      assert(mf.type === 'Game Optimization', `${id}: type ${mf.type}`);
+      assert(mf.type === (NOT_OPTIMIZATIONS[id] || 'Game Optimization'), `${id}: type ${mf.type}`);
       if (!mf.experimental) assert(mf.defaultEnabled === true, `${id}: not on by default`);
       assert(mf.description && mf.details, `${id}: description and details`);
     }
@@ -157,15 +159,16 @@ function run() {
   });
 
   const experimental = mods.filter(m => m.info.manifest.experimental);
-  test('experimental mods: the nine planned fixes and lake-mesh-memo, on by default, each with its own off key and notes', () => {
-    const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'gc-savings',
+  test('experimental mods: the nine planned fixes, lake-mesh-memo and far-terrain, on by default, each with its own off key and notes', () => {
+    const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'far-terrain', 'gc-savings',
       'lake-mesh-memo', 'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
     assert(JSON.stringify(experimental.map(m => m.id)) === JSON.stringify(want), 'experimental: ' + experimental.map(m => m.id).join(','));
     for (const { id, info: { manifest: mf, patches: list } } of experimental) {
       assert(mf.defaultEnabled === true, `${id}: not on by default`);
       assert(mf.offKeys.length > 0, `${id}: no offKey`);
       assert((list || []).length > 0, `${id}: no patches`);
-      assert(/Not yet measured in the world\./.test(mf.details), `${id}: details must say it is not yet measured in the world`);
+      // far-terrain was tried in the world (its CHANGESEXPERIMENTAL entry has the numbers).
+      if (id !== 'far-terrain') assert(/Not yet measured in the world\./.test(mf.details), `${id}: details must say it is not yet measured in the world`);
       assert(/Nothing that is sent to the game's server changes\./.test(mf.details), `${id}: details must say nothing sent to the server changes`);
       assert(/Evidence/.test(mf.details), `${id}: details must give the evidence level`);
     }

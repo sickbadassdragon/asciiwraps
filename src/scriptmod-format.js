@@ -14,7 +14,8 @@
                        details?: longer text, defaultEnabled?: bool,
                        experimental?: bool, offKey?: "lazyState" or ["a", "b"],
                        patches?: "patches.json", page?: "page.js",
-                       pageOff?: "<short stop code>", css?: "style.css"
+                       pageOff?: "<short stop code>", css?: "style.css",
+                       data?: "tiles" (a folder of data files; see below)
                      and "main" becomes optional (a mod names at least one of
                      main, patches, page and css).
      the files       only the files the manifest names (main, worker,
@@ -27,7 +28,15 @@
        no whitespace) + "\n"
      + for each file the manifest names, sorted by name: "<name>\t<sha256 hex>\n"
    so a signature covers every file and the whole manifest, its network list
-   included. The hash of that message (messageHash) is what the player
+   included. A format 2 mod's data folder ("data": "<folder>") adds one line
+   per file in it, named "<folder>/<file>", sorted with the others.
+
+   Data folders: files the mod's page script reads (pre-made tables, terrain
+   tiles), never run as code. Only a mod installed as a folder can have one
+   (an .asciimod zip has no folders: such a manifest is refused there), only
+   a Verified mod that changes the game's code may name one, and the app
+   serves its files to the game's page only while that mod's game code runs
+   (scriptmods.dataFile). The hash of that message (messageHash) is what the player
    approves; a mod that changes in any way must be approved again.
 
    Trust rule: patches, page and css change the game's own code or page
@@ -52,16 +61,23 @@ const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 // What the "__asciilandsPerfOff" part a mod checks may be called: a plain
 // property name (camelCase, as the game patches use).
 const OFF_KEY = /^[a-z][A-Za-z0-9]{0,40}$/;
+// A data folder's name, and the names of the files in it (no folders below it).
+const DATA_DIR = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const DATA_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.[A-Za-z0-9]{1,8})?$/;
+const isDataDir = name => typeof name === 'string' && DATA_DIR.test(name) && !DEVICE.test(name);
+const isDataFile = name => typeof name === 'string' && DATA_FILE.test(name) && !DEVICE.test(name.split('.')[0]);
 const TYPES = ['Game Optimization', 'Interface', 'Utility', 'Other'];
 const LIMITS = {
   manifest: 64 * 1024, script: 2 * 1024 * 1024, total: 4 * 1024 * 1024, signature: 1024, network: 16, entries: 7,
   details: 4000, pageOff: 4000,
+  // A data folder: how many files, each one's and all of them together's size.
+  dataFiles: 1024, dataFile: 4 * 1024 * 1024, dataTotal: 64 * 1024 * 1024,
   patches: 64, edits: 64, find: 64 * 1024, replace: 512 * 1024,
 };
 const FIELDS_V1 = ['format', 'id', 'name', 'version', 'author', 'description', 'main', 'worker', 'network', 'license', 'homepage'];
 const FIELDS = {
   1: new Set(FIELDS_V1),
-  2: new Set([...FIELDS_V1, 'type', 'details', 'defaultEnabled', 'experimental', 'offKey', 'patches', 'page', 'pageOff', 'css']),
+  2: new Set([...FIELDS_V1, 'type', 'details', 'defaultEnabled', 'experimental', 'offKey', 'patches', 'page', 'pageOff', 'css', 'data']),
 };
 // The files a manifest can name, and the extension each must have.
 const FILE_KINDS = { main: '.js', worker: '.js', patches: '.json', page: '.js', css: '.css' };
@@ -177,6 +193,7 @@ function validateManifest(manifest) {
     page: null,
     pageOff: '',
     css: null,
+    data: null,
     network: [],
     changesGameCode: false,
   };
@@ -209,6 +226,11 @@ function validateManifest(manifest) {
       out.pageOff = manifest.pageOff;
     }
     out.changesGameCode = !!(out.patches || out.page || out.css);
+    if (manifest.data !== undefined) {
+      if (!isDataDir(manifest.data)) refuse('manifest.json: "data" must name a folder of the mod: 1 to 32 lower-case letters, digits, "_" or "-".');
+      if (!out.changesGameCode) refuse('manifest.json: "data" needs a "page" or "patches" (only the game\'s page reads it).');
+      out.data = manifest.data;
+    }
     if (out.main === null && !out.changesGameCode) refuse('manifest.json must name at least one of "main", "patches", "page" and "css".');
   }
   if (out.main !== null && !isScriptName(out.main)) refuse('manifest.json: "main" must name a .js file at the top of the mod (letters, digits, "_" or "-").');
@@ -303,14 +325,17 @@ function parsePatchesFile(name, bytes) {
 // What a mod is, from its parts. raw: the parsed manifest as written;
 // scripts: { name: Buffer }, every file it names; signature: text or null.
 // patches: the checked patches.json, or null.
-function describe(raw, scripts, signature, keys) {
+function describe(raw, scripts, signature, keys, data = null) {
   const manifest = validateManifest(raw);
-  const message = signedMessage(raw, scripts);
+  if (manifest.data && !data) refuse(`The manifest names a data folder ("${manifest.data}"), which only a mod installed as a folder can have.`);
+  const signedFiles = { ...scripts };
+  if (manifest.data) for (const [name, bytes] of Object.entries(data)) signedFiles[manifest.data + '/' + name] = bytes;
+  const message = signedMessage(raw, signedFiles);
   const signed = signature !== null && signature !== undefined;
   const verified = signed && verifySignature(message, signature, keys);
   const patches = manifest.patches ? parsePatchesFile(manifest.patches, scripts[manifest.patches]) : null;
   return {
-    manifest, scripts, files: scripts, patches, signature: signed ? String(signature).trim() : null,
+    manifest, scripts, files: scripts, data: manifest.data ? data : null, patches, signature: signed ? String(signature).trim() : null,
     signed, verified, message, hash: messageHash(message),
   };
 }
@@ -395,17 +420,36 @@ function readFolder(dir, keys, { withoutSignature = false } = {}) {
     if (total > LIMITS.total) refuse(`Its files are larger than ${LIMITS.total / 1048576} MB.`);
     checkScriptText(name, scripts[name]);
   }
+  let data = null;
+  if (manifest.data) {
+    const sub = path.join(dir, manifest.data);
+    let entries;
+    try {
+      if (!fs.lstatSync(sub).isDirectory()) throw new Error();
+      entries = fs.readdirSync(sub, { withFileTypes: true });
+    } catch { refuse(`The manifest names the data folder "${manifest.data}", which is missing.`); }
+    if (entries.length > LIMITS.dataFiles) refuse(`The data folder holds more than ${LIMITS.dataFiles} files.`);
+    data = {};
+    let dataTotal = 0;
+    for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (!e.isFile()) refuse(`${manifest.data}/${short(e.name)} is not a plain file (a data folder holds only files).`);
+      if (!isDataFile(e.name)) refuse(`${manifest.data}/${short(e.name)}: data file names are letters, digits, "_" or "-", with one extension.`);
+      data[e.name] = readLimited(path.join(manifest.data, e.name), LIMITS.dataFile);
+      dataTotal += data[e.name].length;
+      if (dataTotal > LIMITS.dataTotal) refuse(`Its data folder is larger than ${LIMITS.dataTotal / 1048576} MB.`);
+    }
+  }
   let signature = null;
   if (!withoutSignature) {
     try { signature = readLimited(SIGNATURE, LIMITS.signature).toString('utf8'); }
     catch (err) { if (err instanceof ModError) throw err; signature = null; }
   }
-  return describe(raw, scripts, signature, keys);
+  return describe(raw, scripts, signature, keys, data);
 }
 
 module.exports = {
   FORMAT, FORMATS, MAGIC, MAGIC_V2, MANIFEST, SIGNATURE, LIMITS, TYPES, OFF_KEY, ModError, GAME_CODE_REFUSAL,
   canonicalJson, signedMessage, messageHash, verifySignature, sign, publicKeys,
   validateManifest, validatePatches, gameCodeProblem, fileNames, scriptNames, isModId, isScriptName, isFileName,
-  readPackage, readFolder, describe, sha256,
+  readPackage, readFolder, describe, sha256, isDataDir, isDataFile,
 };

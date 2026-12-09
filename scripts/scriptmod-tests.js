@@ -359,6 +359,33 @@ async function formatTwo(key, other, keys) {
     fs.appendFileSync(path.join(dir, 'page.js'), '// edited\n');
     assert(!format.readFolder(dir, keys).verified, 'still verified after editing page.js');
   });
+  await test('v2 data folder: signed file by file in a folder, refused in a zip and without game code', async () => {
+    const DATA = { ...V2, data: 'tiles' };
+    const tiles = { 'a.bin': Buffer.from([1, 2, 3]), 'index.json': Buffer.from('{}') };
+    const dir = path.join(scratch, 'installed-data');
+    fs.mkdirSync(path.join(dir, 'tiles'), { recursive: true });
+    for (const [name, data] of Object.entries(tiles)) fs.writeFileSync(path.join(dir, 'tiles', name), data);
+    // The signed message names each data file as "tiles/<name>".
+    const message = format.signedMessage(DATA, { ...V2_FILES, 'tiles/a.bin': tiles['a.bin'], 'tiles/index.json': tiles['index.json'] });
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(DATA));
+    for (const [name, data] of Object.entries(V2_FILES)) fs.writeFileSync(path.join(dir, name), data);
+    fs.writeFileSync(path.join(dir, 'signature.txt'), format.sign(message, key.privateKey));
+    const info = format.readFolder(dir, keys);
+    assert(info.verified, 'not verified');
+    assert(info.data && info.data['a.bin'].equals(tiles['a.bin']) && Object.keys(info.data).length === 2, 'data not read');
+    fs.writeFileSync(path.join(dir, 'tiles', 'a.bin'), Buffer.from([9]));
+    assert(!format.readFolder(dir, keys).verified, 'still verified after changing a data file');
+    fs.writeFileSync(path.join(dir, 'tiles', 'a.bin'), tiles['a.bin']);
+    fs.writeFileSync(path.join(dir, 'tiles', 'b.bin'), Buffer.from([4]));
+    assert(!format.readFolder(dir, keys).verified, 'still verified with a data file added');
+    fs.unlinkSync(path.join(dir, 'tiles', 'b.bin'));
+    fs.mkdirSync(path.join(dir, 'tiles', 'sub'));
+    await refused(() => format.readFolder(dir, keys), /only files/);
+    await refused(() => pkg(DATA, V2_FILES, key.privateKey), /installed as a folder/);
+    const { patches, page, pageOff, css, ...bare } = DATA;
+    await refused(() => pkg(bare, {}, key.privateKey), /"data" needs/);
+    await refused(() => pkg({ ...DATA, data: '../x' }, V2_FILES, key.privateKey), /"data"/);
+  });
   await test('trust rule: an unsigned or untrusted mod with patches, page or css is refused', async () => {
     const msg = /Only Verified mods may change the game's code/;
     assert(msg.test(format.gameCodeProblem(await pkg(V2, V2_FILES, null))), 'unsigned');

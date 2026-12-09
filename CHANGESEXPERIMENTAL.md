@@ -207,6 +207,35 @@ the game's own JavaScript loops, and are upper bounds.
 - **Evidence:** cause and cost split measured (CPU profile in the game, decompiled engine); reuse
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
+### 11. Telescope: far terrain (an addition, not a fix)
+- **Built as:** `far-terrain` ("Telescope: far terrain"; type Interface, not an optimization: it adds
+  to what is drawn). In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
+  drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
+  called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
+  around the player's (the 6 next door at 16 m, the 12 after them at 32 m, the 18 after those at
+  64 m) into the same samples as a mesh face, with the pass's own depth rule; the engine then fits
+  glyphs, haze and light to them like any other, and nearer land and buildings stay in front. The
+  camera is read from the pass itself: a tree's instance matrix (turned only about z, one scale)
+  gives the camera's rows, and the camera position is the pose moved back 116 m along the view
+  (measured; re-checked once per telescope session against the pass's GPU terrain points). The land
+  comes from the baked tiles in `builtin-mods/far-terrain/tiles/` (see TILES.md), read in a Web
+  Worker through a new signed **data folder** (format 2 `"data"`; served at
+  `asciiwraps-theme://mod/<id>/<folder>/<file>`, only to the game page, only while the mod's game code
+  runs, from the bytes checked against the signature). One mesh per region (about 163,000 triangles
+  for 36 regions, 0.1 to 0.2 s in the worker), kept for the last three regions. **Left out:**
+  buildings, trees, lakes and rivers of the far regions; with the camera still, the far land appears
+  once the camera moves (the engine reuses its still frame); nothing without the GPU mesh pass.
+- **Problem:** with the telescope up, the world stops at the edge of the player's region and the
+  rest is sky.
+- **Measured in the world** (9 Dec 2026, region 19,-12, 1024×640 window, telescope up, camera
+  turning, the mod switched on and off every 30 frames, 260 frames each): GPU mesh pass 3.9 ms a
+  frame on against 3.6 ms off (readback 3.6 against 3.4 ms), frame interval the same (16.7 ms
+  median); the page script's own work: median 0 ms, 95th percentile 0.1 ms a pass. The first
+  telescope frame takes about 17 ms (shader compile, upload, calibration). Telescope down: one DOM
+  property check a pass.
+- **Evidence:** measured (above); projection checked against the engine's own GPU terrain points
+  (86% within 1 m of `GetTerrainHeightAt`).
+
 ## Checked and dropped
 
 - **Turning water reflections off automatically when no water is nearby.** The game's engine

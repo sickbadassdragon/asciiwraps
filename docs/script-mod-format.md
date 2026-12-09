@@ -102,6 +102,7 @@ Any other field is refused (in format 1, so are the format 2 fields).
 | `page` | no | A `.js` file name: a script run in the game's own page (its main world) at every load while the mod is on. |
 | `pageOff` | no | Needs `page`. Text, at most 4000 characters: a short script run in the game's page when the mod is turned off while the game runs (to stop what `page` started). |
 | `css` | no | A `.css` file name: a stylesheet put into the game's page while the mod is on. |
+| `data` | no | Needs `patches` or `page`. The name of a folder of data files (1 to 32 lower-case letters, digits, `_` or `-`): see [Data folders](#data-folders). Only for a mod installed as a folder, never in an `.asciimod` file. |
 
 A format 2 mod names at least one of `main`, `patches`, `page` and `css`; `worker` needs `main`.
 File names follow the same rule as `main`, with their own extension (lower case).
@@ -283,6 +284,23 @@ While any script mod is running, the app also:
   page insights and Discord's sign-in, so an `<img src>` or similar can't send data elsewhere;
 - shows the player any link the page opens in the browser before it opens.
 
+### Data folders
+
+A format 2 mod that changes the game's code may name a folder of data files its page script reads:
+pre-made tables, terrain tiles and the like, never run as code (`"data": "tiles"`, for the folder
+`tiles/` beside `manifest.json`).
+
+- Only mods installed as a folder (the mods that come with the app) can have one; an `.asciimod`
+  file has no folders, and a manifest naming one is refused there.
+- Files only, no folders below it. Names: a letter or digit, then letters, digits, `_` or `-` (at
+  most 64), with one extension. At most 1024 files, each at most 4 MB, 64 MB together.
+- Every file is covered by the signature (below), and only a Verified mod may change the game's
+  code, so only a Verified mod has a data folder that is used.
+- The game's page reads a file at `asciiwraps-theme://mod/<id>/<folder>/<file>` (`fetch`, from the
+  page or a worker it starts). The app serves it only while that mod's game code runs (on,
+  approved, Verified), only to the game's page, and from the bytes it read and checked at start:
+  a file changed on disk later is not served until the app reads the mods again.
+
 ## Limits
 
 An isolated world has its own JavaScript globals but shares the page's DOM with the game. A mod
@@ -314,6 +332,8 @@ asciimod-v1                                   (asciimod-v2 for a format 2 manife
   as `JSON.stringify` writes them. So the whole manifest is covered, the `network` list included.
 - One line per file the manifest names (`main`, `worker`, `patches`, `page`, `css`, whichever it
   has), sorted by file name. So in format 2 every file is covered, `patches.json` included.
+- With a data folder (`"data": "tiles"`), also one line per file in it, named `tiles/<file>`,
+  sorted with the others. A file added to, changed in or taken from the folder breaks the signature.
 
 `signature.txt` is the 64-byte signature in base64 (88 characters, ending in `==`); surrounding
 whitespace is ignored.

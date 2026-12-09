@@ -1,0 +1,12 @@
+[
+  {
+    "id": "far-terrain-pass",
+    "file": "browserlands/gpu-renderer.js",
+    "edits": [
+      {
+        "find": "        gl.drawArraysInstanced(gl.TRIANGLES, 0, b.mesh.count, b.count);\n      }\n      gl.bindVertexArray(null);",
+        "replace": "        gl.drawArraysInstanced(gl.TRIANGLES, 0, b.mesh.count, b.count);\n      }\n      // asciiwraps far-terrain: the far land, drawn into these samples while the telescope is up.\n      if (!refl && window.__asciiwrapsFarTerrain && !(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.farTerrain))) { try { window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL); } catch (e) { window.__asciiwrapsFarTerrain.error = String(e && e.message || e); } }\n      gl.bindVertexArray(null);"
+      }
+    ]
+  }
+]

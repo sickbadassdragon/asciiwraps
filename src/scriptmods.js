@@ -288,6 +288,15 @@ function activePatches() {
   }
   return out;
 }
+// For mods.js (the asciiwraps-theme://mod/<id>/<folder>/<file> address): a
+// file of a mod's data folder (format 2 "data"), as it was read and signed,
+// or null. Only while that mod's game code runs (on, approved, Verified).
+function dataFile(id, folder, name) {
+  if (!gameCodeRuns(id)) return null;
+  const { info } = installed.get(id);
+  if (!info.data || info.manifest.data !== folder || !Object.prototype.hasOwnProperty.call(info.data, name)) return null;
+  return info.data[name];
+}
 // For mods.js: the offKeys every new game document starts with switched off
 // (window.__asciilandsPerfOff[key] = true): those of mods that are installed
 // (or bundled) but not running, unless a running mod uses the same key. A
@@ -433,7 +442,7 @@ function init(options) {
   modsApi = options.mods;
   getGameContents = options.getGameContents || getGameContents;
   ensureState();
-  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys });
+  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys, dataFile });
   scan();
   require('./mod-broker.js').register({
     scriptmods: module.exports, getGameContents, isGamePage: modsApi.isGamePage,
@@ -790,5 +799,5 @@ module.exports = {
   prepare, seedBuiltins, init, list, inspect, install, remove, setEnabled, getAllowUnsigned, setAllowUnsigned, onChange,
   confirmInstall, approvalDialog,
   preloadArgument, runnable, anyRunning, themeChanged, installablePath, trustedKeys, ModError, EXTENSION,
-  activePatches, perfOffKeys, modsDir: modsRoot,
+  activePatches, perfOffKeys, dataFile, modsDir: modsRoot,
 };

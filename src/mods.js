@@ -376,7 +376,7 @@ function setFrameCap(value) {
 // optimizations... opens it).
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once
-// scriptmods.js: { activePatches(), perfOffKeys() } (setGameMods).
+// scriptmods.js: { activePatches(), perfOffKeys(), dataFile() } (setGameMods).
 let gameMods = { activePatches: () => [], perfOffKeys: () => [] };
 // Every patch in force: the mods', in mod id order.
 // The app's own always-on patches (game-patches.js BUILTIN_PATCHES), then the mods'.
@@ -776,6 +776,7 @@ function serveThemeAudio() {
       try { u = new URL(request.url); } catch { return refuse(400); }
       let rel;
       try { rel = decodeURIComponent(u.hostname + u.pathname); } catch { return refuse(400); }
+      if (rel.startsWith('mod/')) return serveModData(request, rel, refuse);
       if (!enabled || !/^(theme|pack)\/(sounds|music)\//.test(rel) || !SAFE_PATH.test(rel) || rel.split('/').includes('..')) return refuse(404);
       const origin = request.headers.get('origin');
       if (origin && !isGamePage(origin + '/play')) return refuse(403);
@@ -812,6 +813,30 @@ function serveThemeAudio() {
     themeAudioBase = '';
     console.error('mods: theme audio files go through the request interception:', err.message);
   }
+}
+
+// A mod's data file (format 2 "data", see docs/script-mod-format.md):
+// asciiwraps-theme://mod/<id>/<folder>/<file>, for the game page only, and
+// only while that mod's game code runs. The bytes are the ones the app read
+// and checked against the mod's signature at start (scriptmods.dataFile), so
+// a file changed on disk afterwards is never served. GET and HEAD only.
+const modDataStats = { requests: 0, bytes: 0, refused: 0 };
+function serveModData(request, rel, refuse) {
+  const parts = rel.split('/');
+  if (parts.length !== 4 || (request.method !== 'GET' && request.method !== 'HEAD')) { modDataStats.refused++; return refuse(404); }
+  const origin = request.headers.get('origin');
+  if (origin && !isGamePage(origin + '/play')) { modDataStats.refused++; return refuse(403); }
+  let bytes = null;
+  try { bytes = gameMods.dataFile ? gameMods.dataFile(parts[1], parts[2], parts[3]) : null; } catch { bytes = null; }
+  if (!bytes) { modDataStats.refused++; return refuse(404); }
+  modDataStats.requests++; modDataStats.bytes += bytes.length;
+  const headers = {
+    'Content-Type': path.extname(parts[3]).toLowerCase() === '.json' ? 'application/json' : 'application/octet-stream',
+    'Content-Length': String(bytes.length),
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store',
+  };
+  return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers });
 }
 
 const themeAudioCode = readScript('theme-audio.js');
