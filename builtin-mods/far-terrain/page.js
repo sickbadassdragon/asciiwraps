@@ -9,7 +9,29 @@
    through the app: asciiwraps-theme://mod/...), into the same samples a
    building's faces go into, with the same depth rule. The engine then does
    the rest as for any building: glyphs, haze, light and whatever stands in
-   front. Terrain only: no buildings, trees or creatures.
+   front. The land and fake vegetation; no buildings, lakes or creatures.
+
+   Vegetation (1.2.0; FTT2 tiles carry a biome id and a foliage density per
+   16 m point, index.json the biome table: TILES.md):
+   - Canopy, at every distance: in the same mesh, each point is raised by its
+     biome's canopy height times its foliage density, times a stable bump
+     (0.45 to 1 by world point, so it is no lifted plate), and its colour
+     goes toward the biome's canopy colour by the density. Density 0 (rivers,
+     clearings, rock, sand, snow, water) stays on the ground. Normals include
+     the canopy, so the bumps are lit. No extra triangles or draw calls.
+   - Trees, near the map only: within TREE_OUT (1.2 km) of the game's own
+     map square (about 1 to 2.2 km from the region's centre), low trees of
+     12 triangles (conifer, broadleaf, palm, bamboo by biome), one candidate
+     per 16 m point inside each region's hexagon, kept with the point's
+     density, at a stable jittered spot on the true ground. They thin out
+     from TREE_IN (0.9 km) to TREE_OUT while the canopy rises over the same
+     stretch, and where trees stand the canopy is down (only a third of its
+     colour stays, as shade on the forest floor), so the two never double up.
+     Built by the worker as one job (all the regions near the map, ~30 to
+     50 ms), sorted by bearing sector; drawn instanced (no mesh buffer: the
+     shapes are constants in the vertex shader, picked by gl_VertexID), only
+     the sectors whose stretch of the ring is in view from the eye, one call
+     per run of sectors (one to three).
 
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
@@ -73,7 +95,8 @@
    GPU terrain to GetTerrainHeightAt to 0.6 m); calibrate() checks it again
    once per telescope session when the pass has GPU terrain records.
 
-   window.__asciiwrapsFarTerrain: { draw, stop, stats, error }.
+   window.__asciiwrapsFarTerrain: { draw, stop, stats, error, setOptions, drawTrees }
+   (setOptions({ canopy, trees }) and drawTrees are for testing).
    Off (offKey farTerrain): the patched pass does not call draw at all. */
 (() => {
   'use strict';
@@ -88,9 +111,13 @@
   // Idle-time upload budget (ms) per idle callback, and the fresh-frame rate while land arrives.
   const UPLOAD_MS = 4, REDRAW_MS = 250, VIEW_MS = 250;
   const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
-    skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0 };
+    skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
+    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0 };
+  // opts: canopy (the far canopy layer) and trees (3D trees near the map), both on; setOptions()
+  // changes them (the layout is built again). drawTrees: only whether built trees are drawn.
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
-    idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
+    idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0,
+    opts: { canopy: true, trees: true } };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
@@ -99,15 +126,34 @@
     const LODS = [[1500, 1], [3500, 2], [7500, 4], [15000, 8], [Infinity, 16]];
     const WATER_RGB = [64, 116, 150];
     const TILE_CACHE = 160;
-    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false;
+    // Vegetation. Trees (3D) stand within TREE_OUT metres of the game's own map square (thinning out
+    // from TREE_IN); the canopy layer takes over over the same stretch, so the two never double up.
+    const TREE_IN = 900, TREE_OUT = 1200, MAX_TREES = 120000, TREE_BYTES = 20;
+    const TREE_TYPE = { conifer: 0, broadleaf: 1, palm: 2, bamboo: 3 };
+    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false, biomes = [], canopyOn = true, treesOn = true;
     const tiles = new Map();   // id -> tile or null (missing), least recently used first
     const parseId = id => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(id); return m ? { q: (m[1] === 'm' ? -1 : 1) * +m[2], r: (m[3] === 'm' ? -1 : 1) * +m[4] } : null; };
     const centreOf = (id, q, r) => { const e = index && index.regions[id]; return e && Number.isFinite(e.cx) ? [e.cx, e.cy] : [1472 * (q + r / 2), -1472 * Math.sqrt(3) / 2 * r]; };
     const inHex = (x, y, r) => Math.abs(x) <= r && Math.abs(0.5 * x + 0.8660254 * y) <= r && Math.abs(-0.5 * x + 0.8660254 * y) <= r;
     const angDist = (a, b) => { let d = Math.abs(a - b) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d; };
+    const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    // Distance (m) from the game's own map square (the current region's), 0 inside it.
+    const boxDist = (x, y) => Math.hypot(Math.max(Math.abs(x) - SQ, 0), Math.max(Math.abs(y) - SQ, 0));
+    // A stable pseudo-random number in [0, 1) for integers a, b, c.
+    const hash = (a, b, c) => {
+      let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
+      h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
+    // The biome table of index.json (vegetation.biomes), in the units used here.
+    function biomeTable(ix) {
+      const list = ix && ix.vegetation && Array.isArray(ix.vegetation.biomes) ? ix.vegetation.biomes : [];
+      return list.map(b => ({ h: (+b.canopyM || 0) * 16, rgb: Array.isArray(b.canopy) ? b.canopy : [0, 0, 0], trees: +b.trees || 0,
+        type: TREE_TYPE[b.tree] ?? -1, treeM: +b.treeM || 0, name: b.name }));
+    }
     async function bytesOf(res) {
       const raw = new Uint8Array(await res.arrayBuffer());
-      if (raw[0] === 0x46 && raw[1] === 0x54 && raw[2] === 0x54 && raw[3] === 0x31) return raw.buffer;   // "FTT1": stored raw
+      if (raw[0] === 0x46 && raw[1] === 0x54 && raw[2] === 0x54 && (raw[3] === 0x31 || raw[3] === 0x32)) return raw.buffer;   // "FTT1", "FTT2": stored raw
       return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
     }
     async function tile(id) {
@@ -120,7 +166,11 @@
           const n = dv.getUint16(4, true);
           if (n === N && buf.byteLength >= 24 + 5 * n * n) {
             const hMin = dv.getFloat32(16, true), hMax = dv.getFloat32(20, true);
-            t = { hMin, hMax, h: new Uint16Array(buf.slice(24, 24 + 2 * n * n)), rgb: new Uint8Array(buf, 24 + 2 * n * n, 3 * n * n) };
+            t = { hMin, hMax, h: new Uint16Array(buf.slice(24, 24 + 2 * n * n)), rgb: new Uint8Array(buf, 24 + 2 * n * n, 3 * n * n), bio: null, fol: null };
+            // FTT2: a biome id and a foliage density (0..255) per point follow (TILES.md).
+            if (dv.getUint8(3) === 0x32 && dv.getUint16(6, true) >= 2 && buf.byteLength >= 24 + 7 * n * n) {
+              t.bio = new Uint8Array(buf, 24 + 5 * n * n, n * n); t.fol = new Uint8Array(buf, 24 + 6 * n * n, n * n);
+            }
           }
         }
       } catch (e) { t = null; }
@@ -162,7 +212,50 @@
       if (count) return { nv, ni, cells: ncell };
       const out = new ArrayBuffer(nv * VB), f = new Float32Array(out), u8 = new Uint8Array(out), s8 = new Int8Array(out), s16 = new Int16Array(out);
       const idx = new Uint32Array(ni);
-      const heightAt = (i, j) => { i = Math.max(0, Math.min(N - 1, i)); j = Math.max(0, Math.min(N - 1, j)); const z = t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea; return z < sea ? sea : z; };
+      const rawAt = (i, j) => t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea;
+      // Canopy (FTT2 tiles): the foliage density of a point (block mean at coarse steps, land points
+      // only), its canopy height and colour (density-weighted means of the biomes'). Written to vd,
+      // vh, vr, vg, vb.
+      const veg = !!(t && t.fol && canopyOn && biomes.length);
+      let vd = 0, vh = 0, vr = 0, vg = 0, vb = 0;
+      const vegAt = (i, j) => {
+        vd = 0; vh = 0; vr = 0; vg = 0; vb = 0;
+        if (!veg) return;
+        if (k === 1) {
+          const q = j * N + i, B = biomes[t.bio[q]];
+          if (!B) return;
+          vd = t.fol[q] / 255; vh = B.h; vr = B.rgb[0]; vg = B.rgb[1]; vb = B.rgb[2];
+          return;
+        }
+        const st = Math.max(1, k >> 2), hk = k >> 1;
+        let n = 0, sd = 0;
+        for (let dj = -hk; dj < hk; dj += st) for (let di = -hk; di < hk; di += st) {
+          const ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+          const q = jj * N + ii;
+          if (rawAt(ii, jj) < sea) continue;
+          n++;
+          const d = t.fol[q] / 255, B = biomes[t.bio[q]];
+          if (!d || !B) continue;
+          sd += d; vh += B.h * d; vr += B.rgb[0] * d; vg += B.rgb[1] * d; vb += B.rgb[2] * d;
+        }
+        if (!(sd > 0)) { vh = 0; vr = vg = vb = 0; return; }
+        vd = sd / n; vh /= sd; vr /= sd; vg /= sd; vb /= sd;
+      };
+      // How much of the canopy stands at a point (region-local tile point i, j): none where real
+      // trees stand (near the game's own map), all beyond.
+      const canopyShare = (i, j) => treesOn ? smooth(TREE_IN, TREE_OUT, boxDist(ox - HALF + SP * i, oy - HALF + SP * j)) : 1;
+      // Bumps: a stable value per world point, so the canopy is not one lifted plate.
+      const bump = (i, j) => hash(i + 4096 * c.q, j + 4096 * c.r, k);
+      // Height of grid point (i, j): ground (the sea surface over water) plus the canopy.
+      const heightAt = (i, j) => {
+        const ci = Math.max(0, Math.min(N - 1, i)), cj = Math.max(0, Math.min(N - 1, j));
+        const raw = rawAt(ci, cj);
+        if (raw < sea) return sea;
+        if (!veg) return raw;
+        vegAt(ci, cj);
+        return raw + vh * vd * canopyShare(i, j) * (0.45 + 0.55 * bump(i, j));
+      };
       const skirt = 16 * Math.max(16, cellM * 0.5);
       const put = (v, x, y, z, rgb, n, flag) => {
         const o = v * VB;
@@ -190,15 +283,24 @@
         const g = b * side + a;
         if (top[g] < 0 && bot[g] < 0) continue;
         const i = a * k, j = b * k, x = c.cx - HALF + SP * i, y = c.cy - HALF + SP * j;
-        const raw = t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea, water = raw < sea, z = water ? sea : raw;
+        const raw = rawAt(i, j), water = raw < sea, z = heightAt(i, j);
         let n = [0, 0, 127];
         if (t && !water) {
-          // Normal from the neighbours at this step (z in game units, 16 to the metre).
+          // Normal from the neighbours at this step, canopy included (z in game units, 16 to the metre).
           const dzdx = (heightAt(i + k, j) - heightAt(i - k, j)) / 16 / (2 * k * SP), dzdy = (heightAt(i, j + k) - heightAt(i, j - k)) / 16 / (2 * k * SP);
           const l = Math.hypot(dzdx, dzdy, 1);
           n = [Math.round(-dzdx / l * 127), Math.round(-dzdy / l * 127), Math.round(1 / l * 127)];
         }
-        const rgb = water ? WATER_RGB : colourAt(i, j);
+        let rgb = water ? WATER_RGB : colourAt(i, j);
+        if (veg && !water) {
+          vegAt(i, j);
+          if (vd > 0) {
+            // Toward the canopy colour by density (where real trees stand, a third of it: shade on the
+            // forest floor between them); higher bumps a little lighter.
+            const s = canopyShare(i, j), f = vd * (0.35 + 0.65 * s), lift = 0.85 + 0.3 * bump(i, j);
+            rgb = [rgb[0] + (vr * lift - rgb[0]) * f, rgb[1] + (vg * lift - rgb[1]) * f, rgb[2] + (vb * lift - rgb[2]) * f].map(v => Math.max(0, Math.min(255, Math.round(v))));
+          }
+        }
         if (top[g] >= 0) put(top[g], x, y, z, rgb, n, 0);
         if (bot[g] >= 0) { put(stop[g], x, y, z, rgb, n, 127); put(bot[g], x, y, z - skirt, rgb, n, 127); }
       }
@@ -232,6 +334,66 @@
       return { vertices: out, indices: new Uint32Array([b, b + 1, b + 2, b, b + 2, b + 3]) };
     }
 
+    // The trees near the game's own map: every land region whose hexagon comes within TREE_OUT of
+    // the square. One candidate per 16 m tile point inside the region's own hexagon, kept with the
+    // point's foliage density (thinned out from TREE_IN to TREE_OUT), at a stable jittered spot, on
+    // the true ground (the tile's heights, not the canopy). Sorted by bearing sector (from the
+    // current region's centre) so the page draws only the sectors in view.
+    // Instance (20 bytes): x, y (world m), z (game units) f32; crown r, g, b, type u8; height
+    // (1/8 m), crown width, turn, spare u8.
+    async function buildTrees(p) {
+      const list = [];
+      for (const c of p.chunks) {
+        if (!c.treeZone) continue;
+        const t = await tile(c.id);
+        if (plan !== p) return null;
+        if (!t || !t.fol) continue;
+        const hAt = (x, y) => {   // bilinear ground height at local (x, y)
+          const fx = Math.max(0, Math.min(N - 1.001, (x + HALF) / SP)), fy = Math.max(0, Math.min(N - 1.001, (y + HALF) / SP));
+          const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, s = (t.hMax - t.hMin) / 65535;
+          const h = (a, b) => t.hMin + t.h[b * N + a] * s;
+          return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
+        };
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+          const q = j * N + i, d = t.fol[q];
+          if (!d) continue;
+          const lx = SP * i - HALF, ly = SP * j - HALF;
+          if (!inHex(lx, ly, HEX + 8)) continue;
+          const keep = d / 255 * (1 - smooth(TREE_IN, TREE_OUT, boxDist(c.ox + lx, c.oy + ly)));
+          if (!(keep > 0) || hash(i + 4096 * c.q, j + 4096 * c.r, 1) >= keep) continue;
+          const x = lx + (hash(i + 4096 * c.q, j + 4096 * c.r, 2) - 0.5) * 14, y = ly + (hash(i + 4096 * c.q, j + 4096 * c.r, 3) - 0.5) * 14;
+          if (!inHex(x, y, HEX) || (Math.abs(c.ox + x) < SQ + 4 && Math.abs(c.oy + y) < SQ + 4)) continue;
+          const z = hAt(x, y);
+          if (z < p.sea + 8) continue;
+          const B = biomes[t.bio[q]];
+          if (!B || B.type < 0 || !(B.treeM > 0)) continue;
+          const r4 = hash(i + 4096 * c.q, j + 4096 * c.r, 4), r5 = hash(i + 4096 * c.q, j + 4096 * c.r, 5);
+          // Broadleaf woods have a conifer in four; conifer woods a broadleaf in eight.
+          let type = B.type;
+          if (type === 1 && r5 < 0.25) type = 0; else if (type === 0 && r5 > 0.875) type = 1;
+          const lift = 0.8 + 0.4 * hash(i + 4096 * c.q, j + 4096 * c.r, 6);
+          list.push({ x: c.cx + x, y: c.cy + y, z, rgb: [B.rgb[0] * lift, B.rgb[1] * lift, B.rgb[2] * lift], type,
+            h: Math.min(255, Math.round(B.treeM * (0.7 + 0.6 * r4) * 8)), w: Math.round(hash(i + 4096 * c.q, j + 4096 * c.r, 7) * 255),
+            turn: Math.round(hash(i + 4096 * c.q, j + 4096 * c.r, 8) * 255),
+            sector: Math.min(SECTORS - 1, Math.floor((Math.atan2(c.oy + y, c.ox + x) + Math.PI) / (2 * Math.PI) * SECTORS)) });
+          if (list.length >= MAX_TREES) break;
+        }
+        if (list.length >= MAX_TREES) break;
+      }
+      list.sort((a, b) => a.sector - b.sector);
+      const out = new ArrayBuffer(list.length * TREE_BYTES), f = new Float32Array(out), u8 = new Uint8Array(out);
+      const sectors = new Array(SECTORS + 1).fill(list.length);
+      list.forEach((e, n) => {
+        const o = n * TREE_BYTES;
+        f[o / 4] = e.x; f[o / 4 + 1] = e.y; f[o / 4 + 2] = e.z;
+        u8[o + 12] = Math.min(255, Math.round(e.rgb[0])); u8[o + 13] = Math.min(255, Math.round(e.rgb[1])); u8[o + 14] = Math.min(255, Math.round(e.rgb[2])); u8[o + 15] = e.type;
+        u8[o + 16] = e.h; u8[o + 17] = e.w; u8[o + 18] = e.turn; u8[o + 19] = 0;
+        if (sectors[e.sector] > n) sectors[e.sector] = n;
+      });
+      for (let s = SECTORS - 1; s >= 0; s--) if (sectors[s] > sectors[s + 1]) sectors[s] = sectors[s + 1];
+      return { data: out, count: list.length, sectors };
+    }
+
     // The layout for a region: every land region within R_MAX, by band (level of detail) and
     // bearing sector, with exact offsets; then the sea plane.
     function layout(zone, sea, serial) {
@@ -250,7 +412,8 @@
         let band = 0;
         while (dn >= LODS[band][0]) band++;
         const bear = Math.atan2(dy, dx), sector = Math.min(SECTORS - 1, Math.floor((bear + Math.PI) / (2 * Math.PI) * SECTORS));
-        const c = { id, q: pr.q, r: pr.r, cx, cy, ox: dx, oy: dy, dc, bear, k: LODS[band][1], band, sector, state: 0 };
+        const c = { id, q: pr.q, r: pr.r, cx, cy, ox: dx, oy: dy, dc, bear, k: LODS[band][1], band, sector, state: 0,
+          treeZone: treesOn && Math.hypot(Math.max(Math.abs(dx) - HEX_R - SQ, 0), Math.max(Math.abs(dy) - HEX_R - SQ, 0)) < TREE_OUT };
         const sz = mesh(c, null, sea, true);
         if (!sz.cells) continue;
         c.nv = sz.nv; c.ni = sz.ni;
@@ -274,9 +437,12 @@
       }
       const sea0 = { voff: nv, ioff: ni, nv: 4, ni: 6, state: 0, sea: true, dc: 20000, bear: 0, band: -1 };
       nv += 4; ni += 6;
-      return { serial, zone, ox, oy, sea, chunks, bands, sea0, nv, ni, left: chunks.length + 1, ms: performance.now() - t0 };
+      // The trees: one job, after the regions in view next door (it reads their tiles).
+      const trees0 = { trees: true, state: treesOn && chunks.some(c => c.treeZone) ? 0 : 1, dc: 1800 };
+      return { serial, zone, ox, oy, sea, chunks, bands, sea0, trees0, nv, ni, left: chunks.length + 1 + (trees0.state ? 0 : 1), ms: performance.now() - t0 };
     }
-    // Next to build: the sea plane once the regions in view are done; regions in view nearest first, then the rest.
+    // Next to build: the sea plane once the regions in view are done; regions in view nearest first
+    // (the trees once those nearer than 1.8 km are done), then the rest.
     function next(p) {
       let best = null, bestKey = Infinity;
       for (const c of p.chunks) {
@@ -285,6 +451,7 @@
         const key = c.dc + (inView ? 0 : 1e6);
         if (key < bestKey) { bestKey = key; best = c; }
       }
+      if (!p.trees0.state && p.trees0.dc < bestKey) return p.trees0;
       if (!p.sea0.state && bestKey > 1e6) return p.sea0;
       return best || (p.sea0.state ? null : p.sea0);
     }
@@ -299,6 +466,12 @@
           c.state = 1; p.left--;
           const b0 = performance.now();
           let m;
+          if (c.trees) {
+            const tr = await buildTrees(p);
+            if (plan !== p || !tr) break;
+            self.postMessage({ type: 'trees', serial: p.serial, data: tr.data, count: tr.count, sectors: tr.sectors, ms: performance.now() - b0, left: p.left }, [tr.data]);
+            continue;
+          }
           if (c.sea) m = seaPlane(p);
           else { const t = await tile(c.id); if (plan !== p) break; m = mesh(c, t, p.sea, false); }
           self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, ms: performance.now() - b0, left: p.left },
@@ -319,7 +492,8 @@
           if (up) pump();
         } else if (msg.type === 'zone') {
           base = msg.base;
-          if (!index) { const res = await fetch(base + 'index.json'); index = res.ok ? await res.json() : { regions: {} }; }
+          if (!index) { const res = await fetch(base + 'index.json'); index = res.ok ? await res.json() : { regions: {} }; biomes = biomeTable(index); }
+          canopyOn = msg.canopy !== false; treesOn = msg.trees !== false;
           plan = layout(msg.zone, msg.sea, msg.serial);
           if (!plan) { self.postMessage({ type: 'layout', serial: msg.serial, zone: msg.zone, empty: true }); return; }
           self.postMessage({ type: 'layout', serial: plan.serial, zone: plan.zone, origin: [plan.ox, plan.oy], nv: plan.nv, ni: plan.ni, chunks: plan.chunks.length,
@@ -343,8 +517,13 @@
       if (m.type === 'layout') {
         if (!L || m.serial !== L.serial) return;
         if (m.empty) { L.empty = true; return; }
-        Object.assign(L, { origin: m.origin, nv: m.nv, ni: m.ni, bands: m.bands, sea: m.sea, ready: true, pending: [], gpu: null, chunks: m.chunks, done: 0, upl: 0 });
-        stats.chunks = m.chunks; stats.tris = m.tris; stats.layoutMs = Math.round(m.ms); stats.built = 0; stats.uploaded = 0;
+        Object.assign(L, { origin: m.origin, nv: m.nv, ni: m.ni, bands: m.bands, sea: m.sea, ready: true, pending: [], gpu: null, chunks: m.chunks, done: 0, upl: 0,
+          treesPending: null, trees: null, treeWedges: treeWedges() });
+        stats.chunks = m.chunks; stats.tris = m.tris; stats.layoutMs = Math.round(m.ms); stats.built = 0; stats.uploaded = 0; stats.trees = 0;
+        idle();
+      } else if (m.type === 'trees') {
+        if (!L || m.serial !== L.serial) return;
+        L.treesPending = m; stats.trees = m.count; stats.treesMs = Math.round(m.ms);
         idle();
       } else if (m.type === 'chunk') {
         if (!L || m.serial !== L.serial) return;
@@ -362,12 +541,13 @@
   }
   let serial = 0;
   function ask(zone) {
-    if (state.asked === zone) return;
-    state.asked = zone;
+    const key = zone + (state.opts.canopy ? '+c' : '') + (state.opts.trees ? '+t' : '');
+    if (state.asked === key) return;
+    state.asked = key;
     freeGpu(state.layout);
     state.layout = { serial: ++serial, zone, ready: false, asked: performance.now() };
-    stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0;
-    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: seaLevel(), serial: state.layout.serial });
+    stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0; stats.treesReadyMs = 0;
+    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: seaLevel(), serial: state.layout.serial, canopy: state.opts.canopy, trees: state.opts.trees });
   }
   // The worker builds only while the telescope is up; it hears where the view points.
   function view(up, bearing) {
@@ -515,28 +695,133 @@ void main(){
  gl_FragDepth=depthAt(v_h,p.y);}`;
   const UNIFORMS = ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_origin', 'u_light', 'u_sun', 'u_flip', 'u_eye', 'u_fade', 'u_sky'];
 
-  // Starts the compile and link; finishGl checks them (it waits if they are not done).
-  function setupGl(gl, depth) {
-    const g = { prog: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
-    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(depth)]]) {
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src); gl.compileShader(sh);
-      gl.attachShader(g.prog, sh); g.sh.push(sh);
+  // Trees: four low shapes of 12 triangles each (36 vertices), one instanced draw per run of
+  // sectors: the vertex shader picks the shape's vertex by gl_VertexID and the instance's type,
+  // turns it about z, scales it (crown and trunk apart) and puts it on the instance's spot; the
+  // fragment shader is the terrain's (same light, haze, fade, depth rule). Unit shape: x, y in
+  // crown (or trunk) radii, z in tree heights; w = 1 for crown, 0 for trunk.
+  //   conifer: trunk (two crossed quads) and two cones of four sides;
+  //   broadleaf: trunk and a crown of eight faces (a double pyramid);
+  //   palm: a tall trunk and four drooping fronds of two triangles;
+  //   bamboo: the conifer's shape, narrow (see TREE_DIM).
+  function treeShapes() {
+    const shapes = [], quad = (out, z1) => {
+      for (const [ax, ay] of [[1, 0], [0, 1]]) {
+        const a = [-ax, -ay, 0, 0], b = [ax, ay, 0, 0], c = [ax, ay, z1, 0], d = [-ax, -ay, z1, 0];
+        out.push([a, b, c], [a, c, d]);
+      }
+    };
+    const ring = (n, r, z, a0) => Array.from({ length: n }, (_, i) => { const a = a0 + i * 2 * Math.PI / n; return [r * Math.cos(a), r * Math.sin(a), z, 1]; });
+    const cone = (out, zb, r, za) => { const b = ring(4, r, zb, Math.PI / 4); for (let i = 0; i < 4; i++) out.push([b[i], b[(i + 1) % 4], [0, 0, za, 1]]); };
+    const conifer = []; quad(conifer, 0.3); cone(conifer, 0.2, 1, 0.72); cone(conifer, 0.48, 0.68, 1);
+    const broad = []; quad(broad, 0.5);
+    { const e = ring(4, 1, 0.62, 0); for (let i = 0; i < 4; i++) { broad.push([e[i], e[(i + 1) % 4], [0, 0, 1, 1]]); broad.push([e[(i + 1) % 4], e[i], [0, 0, 0.3, 1]]); } }
+    const palm = []; quad(palm, 0.92);
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + i * Math.PI / 2, cx = Math.cos(a), cy = Math.sin(a), px = -cy, py = cx;
+      const c = [0, 0, 0.93, 1], tip = [cx, cy, 0.62, 1], s1 = [0.5 * cx + 0.22 * px, 0.5 * cy + 0.22 * py, 0.98, 1], s2 = [0.5 * cx - 0.22 * px, 0.5 * cy - 0.22 * py, 0.98, 1];
+      palm.push([c, s1, tip], [c, tip, s2]);
     }
-    gl.linkProgram(g.prog);
+    shapes.push(conifer, broad, palm, conifer);
+    const pos = [], nrm = [];
+    for (const tris of shapes) {
+      if (tris.length !== 12) throw Error('far-terrain: a tree shape must have 12 triangles');
+      for (const tri of tris) {
+        // Flat normal, with the crown's usual proportions (radius about a third of the height).
+        const P = tri.map(v => [v[0] * 0.35, v[1] * 0.35, v[2]]);
+        const u = [P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]], w = [P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]];
+        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        const cx = (P[0][0] + P[1][0] + P[2][0]) / 3, cy = (P[0][1] + P[1][1] + P[2][1]) / 3;
+        if (n[0] * cx + n[1] * cy < 0 || (Math.abs(cx) + Math.abs(cy) < 1e-6 && n[2] < 0)) n = n.map(v => -v);
+        const l = Math.hypot(...n) || 1;
+        for (const v of tri) { pos.push(v); nrm.push(n.map(x => x / l)); }
+      }
+    }
+    const f = x => (Math.round(x * 1e4) / 1e4).toFixed(4);
+    return `const vec4 TP[${pos.length}]=vec4[${pos.length}](${pos.map(v => `vec4(${v.map(f).join(',')})`).join(',')});\n` +
+      `const vec3 TN[${nrm.length}]=vec3[${nrm.length}](${nrm.map(v => `vec3(${v.map(f).join(',')})`).join(',')});`;
+  }
+  // Per tree type: crown radius and trunk radius, as shares of the tree's height; trunk colour.
+  const TREE_DIM = [[0.3, 0.03], [0.38, 0.04], [0.42, 0.03], [0.13, 0.02]];
+  const TREE_TRUNK = [[86, 62, 42], [94, 66, 40], [150, 120, 80], [120, 140, 60]];
+  const TREE_VS = () => `#version 300 es
+precision highp float;precision highp int;
+in vec3 a_t0;in uvec4 a_t1;in vec4 a_t2;
+uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
+uniform vec4 u_light;uniform vec3 u_sun;
+out float v_h;out vec3 v_rgb;out float v_dif;out float v_lit;out vec2 v_xy;out vec2 v_c;out float v_skip;
+${treeShapes()}
+const vec2 TD[4]=vec2[4](${TREE_DIM.map(d => `vec2(${d[0].toFixed(3)},${d[1].toFixed(3)})`).join(',')});
+const vec3 TT[4]=vec3[4](${TREE_TRUNK.map(c => `vec3(${c.map(v => v.toFixed(1)).join(',')})`).join(',')});
+void main(){
+ int type=min(int(a_t1.w),3),k=type*36+gl_VertexID;vec4 s=TP[k];
+ float H=a_t2.x*255.0/8.0,turn=a_t2.z*6.2831853;bool crown=s.w>0.5;
+ float R=crown?TD[type].x*H*(0.8+0.4*a_t2.y):max(0.3,TD[type].y*H);
+ vec2 cs=vec2(cos(turn),sin(turn));
+ vec2 xy=a_t0.xy-u_origin+vec2(s.x*cs.x-s.y*cs.y,s.x*cs.y+s.y*cs.x)*R;
+ float z=a_t0.z+s.z*H*16.0;
+ float dist=dot(u_D,vec3(xy,1.0));
+ float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,z,1.0));
+ float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
+ gl_Position=vec4(2.0*cx/u_size.x-dist,2.0*cy/u_size.y-dist,0.0,dist);
+ v_h=z;v_xy=xy;v_skip=1.0;v_c=vec2(0.0);
+ v_rgb=crown?vec3(a_t1.rgb)*(0.78+0.32*s.z):TT[type];
+ vec3 n=TN[k];n=normalize(vec3(n.x*cs.x-n.y*cs.y,n.x*cs.y+n.y*cs.x,n.z));
+ v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
+ v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
+
+  // Starts the compiles and links (terrain and trees); finishGl checks them (it waits if they are not done).
+  function setupGl(gl, depth) {
+    const g = { prog: gl.createProgram(), tree: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
+    const fs = FS(depth);
+    for (const [prog, vs] of [[g.prog, VS], [g.tree, TREE_VS()]]) {
+      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src); gl.compileShader(sh);
+        gl.attachShader(prog, sh); g.sh.push(sh);
+      }
+      gl.linkProgram(prog);
+    }
     return g;
   }
   function finishGl(gl, g) {
-    const prog = g.prog;
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    for (const prog of [g.prog, g.tree]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = g.sh.map(sh => gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(sh)).join(' ');
       throw Error(log.trim() ? 'far-terrain shader: ' + log : 'far-terrain link: ' + gl.getProgramInfoLog(prog));
     }
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
-    for (const name of UNIFORMS) g.u[name] = gl.getUniformLocation(prog, name);
-    for (const name of ['a_p', 'a_c', 'a_n', 'a_q']) g.a[name] = gl.getAttribLocation(prog, name);
+    for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); }
+    for (const name of ['a_p', 'a_c', 'a_n', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
+    for (const name of ['a_t0', 'a_t1', 'a_t2']) g.ta[name] = gl.getAttribLocation(g.tree, name);
     g.ready = true;
+  }
+  // The trees' instance buffer and VAO (the attribute offsets are set per draw: WebGL 2 has no
+  // base instance).
+  function allocateTrees(gl, g, L) {
+    const m = L.treesPending;
+    L.treesPending = null;
+    if (!m.count) { L.trees = { count: 0, sectors: m.sectors }; return; }
+    const vao = gl.createVertexArray(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(m.data), gl.STATIC_DRAW);
+    for (const name of ['a_t0', 'a_t1', 'a_t2']) { gl.enableVertexAttribArray(g.ta[name]); gl.vertexAttribDivisor(g.ta[name], 1); }
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    L.trees = { vao, buf, count: m.count, sectors: m.sectors, gl, bytes: m.data.byteLength };
+    stats.gpuBytes += m.data.byteLength;
+    if (!stats.treesReadyMs) stats.treesReadyMs = Math.round(performance.now() - L.asked);
+  }
+  // Points of each bearing sector's stretch of the tree ring (region frame), for the view test.
+  function treeWedges() {
+    const out = [];
+    for (let s = 0; s < SECTORS; s++) {
+      const pts = [];
+      for (const r of [1000, 1700, 2400, 3200]) for (const f of [0, 0.5, 1]) { const a = -Math.PI + (s + f) * 2 * Math.PI / SECTORS; pts.push([r * Math.cos(a), r * Math.sin(a)]); }
+      out.push(pts);
+    }
+    return out;
   }
   // The layout's buffers (zero indices draw nothing until each region arrives).
   function allocate(gl, g, L) {
@@ -555,12 +840,13 @@ void main(){
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     L.gpu = { gl, vao, vbuf, ibuf };
-    stats.gpuBytes = L.nv * VERT_BYTES + L.ni * 4;
+    stats.gpuBytes = L.nv * VERT_BYTES + L.ni * 4 + (L.trees && L.trees.bytes || 0);
   }
   function freeGpu(L) {
-    const G = L && L.gpu;
+    const G = L && L.gpu, T = L && L.trees;
     if (G && !G.gl.isContextLost()) { try { G.gl.deleteBuffer(G.vbuf); G.gl.deleteBuffer(G.ibuf); G.gl.deleteVertexArray(G.vao); } catch {} }
-    if (L) L.gpu = null;
+    if (T && T.gl && !T.gl.isContextLost()) { try { T.gl.deleteBuffer(T.buf); T.gl.deleteVertexArray(T.vao); } catch {} }
+    if (L) { L.gpu = null; L.trees = null; }
   }
   // Uploads built regions for up to UPLOAD_MS; true if anything went up.
   function uploadSome(gl, L) {
@@ -594,7 +880,7 @@ void main(){
   // ---------------------------------------------------------------- idle time
   // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
   function noteGl(gl, depth) {
-    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); } catch {} }
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); } catch {} }
     if (state.layout) { freeGpu(state.layout); if (state.layout.ready) state.layout.pending = []; state.asked = ''; }
     state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
     idle();
@@ -614,13 +900,15 @@ void main(){
     if (!state.glData) { state.glData = setupGl(gl, state.depth); idle(); return; }
     const g = state.glData;
     if (!g.ready) {
-      if (g.par && !gl.getProgramParameter(g.prog, g.par.COMPLETION_STATUS_KHR)) { idle(); return; }
+      if (g.par && !(gl.getProgramParameter(g.prog, g.par.COMPLETION_STATUS_KHR) && gl.getProgramParameter(g.tree, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
       if (!program(gl)) return;
     }
     const L = state.layout;
     if (!L || !L.ready) return;
     if (!L.gpu) { allocate(gl, g, L); idle(); return; }
-    if (uploadSome(gl, L) && telescopeUp()) wantRedraw();
+    let shown = uploadSome(gl, L);
+    if (L.treesPending) { allocateTrees(gl, g, L); shown = true; }
+    if (shown && telescopeUp()) wantRedraw();
     if (L.pending.length) idle();
   }
   function wantRedraw() {
@@ -665,6 +953,7 @@ void main(){
     if (!p) { stats.skipped++; return; }
     const ofx = f32[f + 20];
     const ac = columnBearing(p, w / 2, ofx);
+    stats.bearing = Math.round(ac * 1000) / 1000;
     if (!state.lastView || now - state.lastView > VIEW_MS && Math.abs(wrapAngle(ac - state.lastBearing)) > 0.05 || now - state.lastView > 2000) view(true, ac);
     if (!L || !L.ready || !L.gpu || L.zone !== zone) { stats.skipped++; return; }
     const g = program(gl);
@@ -707,6 +996,54 @@ void main(){
     range(L.sea.first, L.sea.count);
     gl.bindVertexArray(null);
     stats.draws++; stats.calls = calls; stats.drawnTris = drawn / 3;
+    stats.treeCalls = 0; stats.drawnTrees = 0;
+    if (L.trees && L.trees.count && api.drawTrees) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+  }
+  // The trees: the bearing sectors whose stretch of the tree ring is in view from the eye, in runs.
+  function drawTrees(gl, g, L, p, ac, half, size, f32, i32, f, sky) {
+    const T = L.trees, sec = T.sectors, hw = half + 0.05, ex = p.E[0], ey = p.E[1];
+    const vis = [];
+    for (let s = 0; s < SECTORS; s++) {
+      if (sec[s + 1] <= sec[s]) { vis.push(false); continue; }
+      let lo = Infinity, hi = -Infinity;
+      for (const [x, y] of L.treeWedges[s]) { const b = wrapAngle(Math.atan2(y - ey, x - ex) - ac); if (b < lo) lo = b; if (b > hi) hi = b; }
+      vis.push(hi - lo > Math.PI || (lo <= hw && hi >= -hw));
+    }
+    if (!vis.includes(true)) return;
+    const u = g.tu;
+    gl.useProgram(g.tree);
+    gl.uniform2f(u.u_size, size[0], size[1]);
+    gl.uniform2f(u.u_ofs, size[2], size[3]);
+    gl.uniform3f(u.u_P0, p.P0[0], p.P0[1], p.P0[2]);
+    gl.uniform4f(u.u_P1, p.P1[0], p.P1[1], p.P1[2], p.P1[3]);
+    gl.uniform3f(u.u_D, p.D[0], p.D[1], p.D[2]);
+    gl.uniform2f(u.u_origin, L.origin[0], L.origin[1]);
+    gl.uniform4f(u.u_light, f32[f + 13], f32[f + 14], f32[f + 15], f32[f + 16]);
+    gl.uniform3f(u.u_sun, f32[f + 17], f32[f + 18], f32[f + 19]);
+    gl.uniform1i(u.u_flip, i32[f + 30]);
+    gl.uniform2f(u.u_eye, ex, ey);
+    gl.uniform2f(u.u_fade, FADE_AIR, FADE_TO);
+    gl.uniform3f(u.u_sky, sky[0], sky[1], sky[2]);
+    gl.bindVertexArray(T.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, T.buf);
+    const a = g.ta;
+    let calls = 0, drawn = 0;
+    for (let s = 0; s < SECTORS; s++) {
+      if (!vis[s]) continue;
+      let e = s;
+      while (e + 1 < SECTORS && vis[e + 1]) e++;
+      const first = sec[s], count = sec[e + 1] - first, o = first * 20;
+      s = e;
+      if (count <= 0) continue;
+      gl.vertexAttribPointer(a.a_t0, 3, gl.FLOAT, false, 20, o);
+      gl.vertexAttribIPointer(a.a_t1, 4, gl.UNSIGNED_BYTE, 20, o + 12);
+      gl.vertexAttribPointer(a.a_t2, 4, gl.UNSIGNED_BYTE, true, 20, o + 16);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+      calls++; drawn += count;
+    }
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    stats.treeCalls = calls; stats.drawnTrees = drawn;
   }
   function stop() {
     if (state.worker) { try { state.worker.terminate(); } catch {} }
@@ -715,11 +1052,18 @@ void main(){
     state.worker = null; state.asked = ''; state.layout = null;
     if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); } catch {} }
+    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();
   }
 
-  const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, error: '' };
+  // Testing: setOptions({ canopy, trees }) builds the far land again with or without them;
+  // drawTrees = false only stops drawing the trees already built.
+  function setOptions(o) {
+    if (o && typeof o.canopy === 'boolean') state.opts.canopy = o.canopy;
+    if (o && typeof o.trees === 'boolean') state.opts.trees = o.trees;
+    return { ...state.opts };
+  }
+  const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, error: '', setOptions, drawTrees: true };
 })();

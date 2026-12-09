@@ -208,8 +208,15 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Built as:** `far-terrain` ("Telescope: far terrain"; type Interface, not an optimization: it adds
-  to what is drawn). In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
+- **Now (version 1.2.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+  optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
+  region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
+  mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
+  it and, in the first 1.2 km past the square, low instanced trees on the true ground; the engine
+  fits glyphs, haze and light to it like any other mesh face. The far edge melts into the sky. A
+  worker builds the land and trees only while the telescope is up; each frame draws only the bearing
+  sectors in view. Details of each version below.
+- **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
   around the player's (the 6 next door at 16 m, the 12 after them at 32 m, the 18 after those at
@@ -281,6 +288,40 @@ the game's own JavaScript loops, and are upper bounds.
     instance, so the baseline readback was 4 to 5 ms): before, mesh pass 4.55 / 5.30 ms on against
     4.57 / 5.22 ms off; after, 5.27 / 5.42 ms on against 5.12 / 5.26 ms off (the draw itself
     0.18 against 0.11 ms). Page script per frame: median 0 to 0.1 ms, max 0.3 ms.
+- **Vegetation (9 Dec 2026, version 1.2.0):**
+  - **Masks per tile (FTT2):** `scripts/bake-far-vegetation.js` (no downloads; reads the tiles only)
+    appends a biome id and a foliage density (u8 each) per 16 m point to every tile and the biome
+    table (tree density, shape, tree and canopy height, canopy colour) to index.json; FTT1 readers
+    still read the first 24 + 5·N² bytes (TILES.md). The material comes from the tile colour: the
+    world has only 94 colours, each named in a palette with its material id(s) from the map tables
+    on disk, or its family, and a ground foliage density. Measured on the 24 maps on disk (399,384
+    points): the right id is among those named for 100%, the only one for 68% (three pairs of
+    temperate greens share a colour), family and density right for 100%. The biome per point is the
+    sound research's classifier (biome-core, DESIGN 2.5.2 steps 1 and 5); against its 83 cached 16 m
+    grids it agrees for 94.2% of cells (96.1% inside the hexes), the zone after the grassland rule
+    95.3% (97.1%); worst on savanna / thorn-scrub edges (76 to 79% on three grids). Density = ground
+    density × biome tree density, 0 at the sea, blurred over 5 × 5 points. Size: tiles 15.7 to
+    18.95 MiB (+3.2 MiB, 3.4 KiB a tile).
+  - **Canopy:** in the same far mesh, each point is raised by canopy height × density × a stable
+    bump (0.45 to 1), the colour mixed toward the biome's canopy green (set from the game's own
+    forest on screen, about 0.45 of its meadow's brightness); normals include it. Rivers, clearings,
+    rock, sand, snow and water stay on the ground. No extra triangles or draw calls.
+  - **Trees:** in the first ring past the map square (fading out from 0.9 to 1.2 km past it, as the
+    canopy rises over the same stretch; under trees the canopy stays down and only a third of its
+    colour remains), 12-triangle conifer, broadleaf, palm or bamboo trees by biome (a quarter of
+    broadleaf forest conifers), one candidate per tile point kept by its density, jittered ±7 m by a
+    hash, on the tile's ground. Built by the worker in one job only while the telescope is up (27,429
+    trees around region 20,-11 in 38 to 43 ms, ready 0.12 to 0.3 s after the land), sorted into the
+    32 bearing sectors; drawn instanced from constant shapes in the vertex shader, only the sectors
+    whose stretch of ring is in view from the eye, one call per run (WebGL2 has no base instance, so
+    the attribute pointers move per run). 0.55 MB more GPU buffer.
+  - **Measured** (9 Dec 2026, region 20,-11 facing bearing 150°, 1024×640, telescope up, camera
+    turning, states switched every 30 frames, 390 frames each; the machine was busy, baseline
+    readback 11.2 ms): GPU time of the mod's own draw (timer queries) 0.08 ms with the canopy, the
+    same as 1.1.0 (0.08 ms), 0.22 ms with the trees (8,609 drawn). Mesh pass mean: 1.1.0 off 11.61 /
+    on 11.72 ms; canopy run off 11.62 / canopy 11.92 (median 11.7 / 11.6); three-way run off 11.60,
+    canopy 11.48, canopy+trees 11.74 ms: within the noise of the busy machine. Page script median
+    0.1 ms, p95 0.2 ms a frame. Nothing the game draws is changed.
 
 ## Checked and dropped
 

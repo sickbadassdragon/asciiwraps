@@ -242,16 +242,21 @@ async function main() {
 
   fs.mkdirSync(o.out, { recursive: true });
   const indexFile = path.join(o.out, 'index.json');
-  const regions = fs.existsSync(indexFile) ? JSON.parse(fs.readFileSync(indexFile, 'utf8')).regions || {} : {};
+  const before = fs.existsSync(indexFile) ? JSON.parse(fs.readFileSync(indexFile, 'utf8')) : {};
+  const regions = before.regions || {};
+  // The vegetation layers (scripts/bake-far-vegetation.js) are kept in the index; tiles baked
+  // again here are FTT1 (no vegetation) until that script runs again.
+  const vegetation = before.vegetation;
   // Written after every map (temp file + rename), so a stopped run keeps
   // everything baked so far.
   const writeIndex = () => {
     const sorted = Object.fromEntries(Object.entries(regions).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
     const index = {
-      format: 'FTT1', spacing: SPACING, n: N,
+      format: vegetation ? 'FTT2' : 'FTT1', spacing: SPACING, n: N,
       compression: o.deflate ? 'deflate' : 'none',
       zUnit: 'game', zPerMetre: 16,
       colour: { source: 'map material table', elevationSet: ELV, shade: SHADE },
+      ...(vegetation ? { vegetation } : {}),
       regions: sorted,
     };
     fs.writeFileSync(indexFile + '.tmp', JSON.stringify(index, null, 1) + '\n');
@@ -340,6 +345,7 @@ async function main() {
   console.log(`baked ${done} tile(s), ${(bytes / 1048576).toFixed(2)} MB, ${fetched} download(s), in ${((Date.now() - t0) / 1000).toFixed(1)} s; index lists ${listed} regions`);
   if (stopped) { console.log('STOPPED: ' + stopped + ' (run again later to resume)'); process.exitCode = 2; }
   if (missing.length) { console.log('not baked: ' + missing.join(', ')); process.exitCode = process.exitCode || 1; }
+  if (done && vegetation) console.log('tiles baked now have no vegetation layers: run node scripts/bake-far-vegetation.js');
 }
 
 module.exports = { readMap, heightAt, bakeRegion, encode, centre, N, SPACING };

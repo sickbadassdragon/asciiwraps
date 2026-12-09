@@ -1,4 +1,4 @@
-# Far-terrain tiles (FTT1)
+# Far-terrain tiles (FTT1, FTT2)
 
 ## Changes from the agreed format (read first)
 
@@ -26,14 +26,19 @@
    `compression`, `zUnit`, `zPerMetre`, `colour`; per region `hexMin`,
    `hexMax` (height range inside the hex only), `name`, `biome`, `map` (the
    source map file).
+5. **FTT2 (Dec 9, far-terrain 1.2.0):** the same tile with two vegetation
+   grids appended (biome id, foliage density) and the biome table in
+   index.json (`vegetation`); see Vegetation. Every shipped tile is FTT2.
+   Readers of FTT1 read FTT2 by its first 24 + 5·N² bytes.
 
 ## Files
 
-- `tiles/<region-id>.bin`: one tile per region with a map of its own (889, the whole world).
+- `tiles/<region-id>.bin`: one tile per region with a map of its own (966, the whole world), FTT2.
 - `tiles/index.json`: every baked region, plus open-sea regions with
   `"sea": true` and no `.bin`.
-- Made by `scripts/bake-far-terrain.js`, checked by
-  `scripts/check-far-terrain.js` (both not shipped).
+- Made by `scripts/bake-far-terrain.js` (FTT1) and
+  `scripts/bake-far-vegetation.js` (FTT2), checked by
+  `scripts/check-far-terrain.js` (none shipped).
 
 ## Tile layout (after inflating), little-endian
 
@@ -48,8 +53,12 @@
 | 20 | f32 | hMax (game z units) |
 | 24 | u16[N·N] | heights, row-major |
 | 24 + 2N² | u8[N·N·3] | sRGB colour, same order |
+| 24 + 5N² | u8[N·N] | FTT2 only: biome id (index into index.json `vegetation.biomes`) |
+| 24 + 6N² | u8[N·N] | FTT2 only: foliage density, 0..255 |
 
-Total 24 + 5·N² = 83,229 bytes. Point (i, j), i = column, j = row, 0..128:
+FTT1: magic `FTT1`, offset 6 = 0, total 24 + 5·N² = 83,229 bytes. FTT2:
+magic `FTT2`, offset 6 = number of u8 layers after the colours (2), total
+24 + 7·N² = 116,511 bytes. Point (i, j), i = column, j = row, 0..128:
 local x = −1024 + 16·i, local y = −1024 + 16·j (row 0 is the **south** edge,
 y grows north). Height = hMin + value / 65535 · (hMax − hMin). The f32 range in
 the header is what the values were quantised against (step (hMax − hMin) /
@@ -59,6 +68,59 @@ Heights are the true terrain height at each point (the map's 2 m height grid;
 16 m points fall exactly on its corners, so no averaging). Colour is the
 dominant material of the 16 m cell centred on the point (mode over its 256
 1 m cells, clipped at the square's edge), coloured as below.
+
+## Vegetation (FTT2)
+
+Made by `scripts/bake-far-vegetation.js` from the tiles alone (no maps, no
+downloads): `node scripts/bake-far-vegetation.js` rewrites every tile as FTT2
+and adds `vegetation` to index.json (and `foliage`, the mean density, per
+region); `--check` measures instead (below). Run it again after
+`bake-far-terrain.js`, which writes FTT1 tiles (it keeps `vegetation` in the
+index and says so).
+
+1. **Material from colour.** The tile colour is the full-light colour of the
+   dominant material of the cell, from that map's own table, and the tables
+   differ between maps; but the whole world uses only 94 colours. The
+   script's PALETTE names each: the material id(s) where a table on disk has
+   it, else its family (taiga, tundra, mist forest, jungle, mangrove, meadow
+   shades, savanna shades, ...), read from the region labels it occurs in, and
+   a foliage density of that ground (forest floors 1, taiga 0.8 to 1,
+   mangrove 0.3 to 0.6, savanna 0.35 to 0.6, light grass 0.45, meadow 0.15,
+   tundra 0.05 to 0.15; rock, sand, snow, salt, ash, bed 0). A colour not in
+   the palette (a new map) counts as foliage when green-dominant.
+   **Measured** on the 24 maps still on disk (399,384 points, 2 table
+   variants): the colour names the right id among the ids it names for
+   100.0% of points; a single id (exact) for 68.0% (the rest are three pairs
+   of temperate greens sharing a colour: 12/20, 17/20, 3/11, and 0/1/12 in the
+   other variant); family and density right for 100%. Colours from tables not
+   on disk (46 of 94, 20% of all points) have no id, only the family.
+2. **Biome per point**: the classifier of the sound research
+   (`asciiwraps-research/audio/tools/biome-core.js`, DESIGN.md 2.5.2 steps 1
+   and 5) with the palette entries as tokens: signatures from the cores of
+   the cleanest hexes of each label (all 966 tiles), candidates = the labels
+   of the hex a point lies in, its neighbours and their zones' base biomes,
+   ln 4 margin in a 3-point window, 5 × 5 majority, water and shore neutral;
+   then the grassland rule (plains / savanna / thorn scrub only where meadow,
+   savanna or scrub ground shows within 160 m; plain temperate green is
+   forest). **Measured** against the 83 cached 16 m grids of the research
+   (cell i against point i, 8 m apart): raw biome the same for 94.2% of
+   cells (96.1% inside the hexes); zone after the grassland rule against
+   their blob zones 95.3% (97.1%). Worst grids: savanna / thorn scrub edges
+   (p21-p17 76%, p17-m6 77%).
+3. **Foliage density**: the ground's density times the biome's `trees`,
+   blurred (5 × 5 points, 1-2-3-2-1) so forest edges feed out, 0 at or below
+   the sea surface + 0.5 m. 0..255.
+
+`vegetation.biomes[id]`: `name`, `trees` (tree density of the biome, 0..1),
+`tree` (shape: conifer, broadleaf, palm, bamboo, none), `treeM` (tree height,
+m), `canopyM` (height of the far canopy, m), `canopy` (canopy colour, full
+light like the ground colours), `trunk`. Id 0 is `none`. Canopy colours: the
+game's own forest at a distance is its foliage glyph's dark green (the "!"
+of elevation set 1: 0,92,0 on 28,140,0) and measured on screen at about
+0.45 of its meadow's brightness; the canopy greens are set to match.
+
+Size: 966 FTT2 tiles 18.95 MiB deflated (as FTT1 15.71 MiB: +3.24 MiB,
+about 3.4 KiB a tile), index.json 0.57 MiB.
 
 ## Coordinates
 
@@ -133,7 +195,7 @@ other region. Per-region `mapSha1` in index.json is the SHA-1 of the source map.
 
 The whole world graph (2,770 regions, baked 2026-12-09): 966 tiles (every
 region not on the shared ocean map), 1,804 sea entries (1,339 "Open Sea" +
-465 named seas on the shared ocean map), 2,770 index entries. About 16 MB of
+465 named seas on the shared ocean map), 2,770 index entries. About 19 MB of
 tiles plus index.json. The open-sea islands are included (explore-p32-m26 up
 to 44 m, explore-p32-m25 up to 29 m).
 

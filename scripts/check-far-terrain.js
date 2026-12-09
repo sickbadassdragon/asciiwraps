@@ -44,14 +44,17 @@ function args(argv) {
 // the magic, then parse.
 function readTile(file) {
   let b = fs.readFileSync(file);
-  if (b.toString('latin1', 0, 4) !== 'FTT1') b = zlib.inflateSync(b);
-  if (b.toString('latin1', 0, 4) !== 'FTT1') throw Error(file + ': bad magic');
+  const magic = () => b.toString('latin1', 0, 4);
+  if (magic() !== 'FTT1' && magic() !== 'FTT2') b = zlib.inflateSync(b);
+  if (magic() !== 'FTT1' && magic() !== 'FTT2') throw Error(file + ': bad magic');
   const n = b.readUInt16LE(4);
-  if (b.length !== 24 + n * n * 5) throw Error(file + `: ${b.length} bytes, expected ${24 + n * n * 5}`);
+  // FTT2: the vegetation layers (u8 each, count at offset 6) follow the colours.
+  const want = 24 + n * n * 5 + (magic() === 'FTT2' ? b.readUInt16LE(6) * n * n : 0);
+  if (b.length !== want) throw Error(file + `: ${b.length} bytes, expected ${want}`);
   const t = { n, cx: b.readFloatLE(8), cy: b.readFloatLE(12), hMin: b.readFloatLE(16), hMax: b.readFloatLE(20) };
   t.h = new Float64Array(n * n);
   for (let k = 0; k < n * n; k++) t.h[k] = t.hMin + b.readUInt16LE(24 + k * 2) / 65535 * (t.hMax - t.hMin);
-  t.rgb = b.subarray(24 + n * n * 2);
+  t.rgb = b.subarray(24 + n * n * 2, 24 + n * n * 5);
   return t;
 }
 // Height of tile t at world (X, Y), bilinear; NaN outside its square.
