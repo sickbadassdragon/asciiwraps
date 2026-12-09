@@ -1,0 +1,28 @@
+[
+  {
+    "id": "mesh-cache",
+    "file": "browserlands/gpu-renderer.js",
+    "edits": [
+      {
+        "find": "    if (m) { m.last = frameNo; return m; }",
+        "replace": "    if (m) { m.last = frameNo; m.asciiwrapsAt = asciiwrapsPassAt; return m; }"
+      },
+      {
+        "find": "    m = { buf, vao, count: tris * 6, bytes: bytes.byteLength, last: frameNo };",
+        "replace": "    m = { buf, vao, count: tris * 6, bytes: bytes.byteLength, last: frameNo, asciiwrapsAt: asciiwrapsPassAt };"
+      },
+      {
+        "find": "    for (const [serial, m] of meshes) if (frameNo - m.last > 600) {",
+        "replace": "    for (const [serial, m] of meshes) if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.meshCache)) ? frameNo - m.last > 600 : !(asciiwrapsPassAt - m.asciiwrapsAt <= 60000)) {"
+      },
+      {
+        "find": "    const t0 = performance.now();",
+        "replace": "    const t0 = performance.now(); asciiwrapsPassAt = t0;"
+      },
+      {
+        "find": "  function evict() {",
+        "replace": "  // asciiwraps mesh-cache: the start time of the latest mesh pass.\n  let asciiwrapsPassAt = 0;\n  function evict() {"
+      }
+    ]
+  }
+]

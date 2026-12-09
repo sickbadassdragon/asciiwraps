@@ -1,0 +1,30 @@
+[
+  {
+    "id": "auto-half",
+    "file": "browserlands/render-resolution.js",
+    "edits": [
+      {
+        "find": "  try { scale = localStorage.getItem(scaleKey) === 'half' ? 'half' : 'full'; } catch {}",
+        "replace": "  try { scale = localStorage.getItem(scaleKey) === 'half' ? 'half' : 'full'; } catch {}\n  // asciiwraps auto-half-resolution: Half while no Resolution was ever picked and the\n  // buffer is over 1600 px tall or the GPU is integrated. Never stored.\n  const asciiwrapsIntegrated = name => {\n    const s = String(name || '');\n    if (/\\b(?:nvidia|geforce|rtx|gtx|quadro)\\b/i.test(s)) return false;\n    if (/\\barc\\s*(?:\\(tm\\)|™)?\\s+(?:pro\\s+)?[ab]\\d{2,3}/i.test(s)) return false;\n    if (/\\bradeon\\s*(?:\\(tm\\)|™)?\\s+(?:rx|pro|r9|vii)\\b/i.test(s)) return false;\n    return /\\b(?:u?hd|iris)\\b[^,]*graphics|\\bintel\\s*(?:\\(r\\)|®)?\\s+graphics\\b|\\bradeon\\s*(?:\\(tm\\)|™)?\\s+graphics\\b|\\bvega\\s*\\d{1,2}\\s+graphics\\b|\\badreno\\b/i.test(s);\n  };\n  let asciiwrapsGpu = null;\n  const asciiwrapsUnchosen = () => { try { return localStorage.getItem(scaleKey) === null; } catch { return false; } };\n  const asciiwrapsAutoHalf = bufferHeight => {\n    if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.autoHalf)) || !asciiwrapsUnchosen()) return false;\n    if (bufferHeight > 1600) return true;\n    if (asciiwrapsGpu === null) {\n      const gl = window.ak_ctx;\n      if (!gl || typeof gl.getExtension !== 'function' || gl.isContextLost()) return false;\n      let name = '';\n      try { const info = gl.getExtension('WEBGL_debug_renderer_info'); name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || ''); } catch {}\n      asciiwrapsGpu = asciiwrapsIntegrated(name);\n    }\n    return asciiwrapsGpu;\n  };\n  const asciiwrapsShow = auto => {\n    if (!asciiwrapsUnchosen()) return;\n    const select = document.getElementById('canvas-scale'), want = auto ? 'half' : 'full';\n    if (select && select.value !== want) select.value = want;\n  };"
+      },
+      {
+        "find": "      if (scale !== 'half') return deviceRatio;",
+        "replace": "      const asciiwrapsAuto = scale !== 'half' && asciiwrapsAutoHalf(height * deviceRatio);\n      asciiwrapsShow(asciiwrapsAuto);\n      if (scale !== 'half' && !asciiwrapsAuto) return deviceRatio;"
+      },
+      {
+        "find": "    get scale() { return scale; },",
+        "replace": "    get scale() { return scale; },\n    get asciiwrapsAuto() { return scale !== 'half' && asciiwrapsAutoHalf(innerHeight * (window.akNativePixelRatio || window.devicePixelRatio || 1)); },"
+      }
+    ]
+  },
+  {
+    "id": "auto-half-menu",
+    "file": "browserlands/game-menu.js",
+    "edits": [
+      {
+        "find": "    scaleSelect.value=renderScale?.scale==='half'?'half':'full';",
+        "replace": "    scaleSelect.value=renderScale?.scale==='half'||(!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.autoHalf))&&renderScale?.asciiwrapsAuto===true)?'half':'full';"
+      }
+    ]
+  }
+]

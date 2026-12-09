@@ -1,9 +1,12 @@
 # Experimental: planned client-side changes
 
 This branch (`Experimental`) is for performance changes that asciiwraps can make itself, on top of
-what is already in [CHANGES.md](CHANGES.md). **Nothing here is built yet.** This page lists what is
-planned, why, and how sure we are of the gain. Once a change is built and measured, its entry
-is rewritten in the same format as CHANGES.md (what, why, edits, measured) and moved there.
+what is already in [CHANGES.md](CHANGES.md). **All nine fixes below are now built as Experimental
+mods** (bundled in `builtin-mods/`, type "Game Optimization", marked Experimental). They are **off
+by default**: switch each one on in Configure themes and mods (Performance > Game optimizations...),
+then reload the game from there. **None of them is measured in the world yet.** Each entry below
+says which mod it is and exactly what was built, and what was left out. Once a change is measured,
+its entry is rewritten in the same format as CHANGES.md (what, why, edits, measured) and moved there.
 
 Changes that only the game's developer can realistically make are in
 [docs/developer-fixes.md](docs/developer-fixes.md).
@@ -11,7 +14,9 @@ Changes that only the game's developer can realistically make are in
 The same ground rules as CHANGES.md apply:
 - Nothing sent to the server changes.
 - Each edit is skipped with a console note if the game's code has changed.
-- Each change can be switched off in the Performance menu.
+- Each change is its own mod with its own off key: switching it off in Configure runs the game's
+  own code again at once (auto-half-resolution: from the next resize), and the patch goes at the
+  next reload.
 
 Matching uses short, stable anchors (setting keys, function names) wherever possible, so that
 small game updates don't break the edits.
@@ -29,6 +34,12 @@ the game's own JavaScript loops, and are upper bounds.
 ## Big fixes
 
 ### 1. Presets that don't raise Glyph density
+- **Built as:** `preset-density` ("Presets keep glyph density"). One edit to the Quality preset's
+  change handler in `scene-effects.js`: a preset never *raises* Glyph density; when its density is
+  above the current one, the density select is left alone. Everything else the preset sets still
+  applies, a preset that keeps or lowers density does what the game does, and a Fine or Finest
+  density picked by hand is never changed. **Left out:** the grid readout under Glyph density, and a
+  separate menu toggle (the mod itself is the switch).
 - **Problem:** the High and Ultra presets (`browserlands/scene-effects.js`, `QUALITY`) also set Glyph
   density to 1.5 and 2. The engine draws every cell on the CPU, and the number of cells grows with
   density (`Resize` and `akSnapCell` in `play.html`). With glyph snap on, which is the default:
@@ -61,6 +72,14 @@ the game's own JavaScript loops, and are upper bounds.
   - Readback loop: measured (Node).
 
 ### 2. Half resolution chosen automatically where it pays off
+- **Built as:** `auto-half-resolution` ("Half resolution where it pays off"). In
+  `render-resolution.js` `ratio()`: while no `browserlands.canvasScale` key exists, the game's own Half
+  step is used when the buffer is taller than 1600 px or the game's own WebGL context (`ak_ctx`, no
+  second context) reports an integrated GPU (`UNMASKED_RENDERER_WEBGL`: Intel HD/UHD/Iris, Radeon(TM)
+  Graphics, Radeon Vega Graphics, Adreno; Arc A, Radeon RX/Pro and NVIDIA are ruled out). The 6 px case
+  is the game's own check. The key is never written, the rule is worked out again each load and
+  resize, and the `scale` value the game's /fpsreport reads stays the stored one. In `game-menu.js`
+  the Resolution box shows Half while it applies, so picking Full stores the player's choice in one step.
 - **Problem:** the world is drawn into a scene texture at full drawing-buffer size, then composited
   at full size again. On 4K/high-DPI screens and integrated GPUs, that fill rate is the limit. The
   game has a fix (Resolution: Half, `browserlands.canvasScale`), but it is off by default. The
@@ -74,6 +93,13 @@ the game's own JavaScript loops, and are upper bounds.
 - **Evidence:** verified in live code; the gain is the developer's own figure.
 
 ### 3. Effect overlay: don't redraw and upload when there is nothing new
+- **Built as:** `effect-overlay` ("Effect overlay redraws only when needed"), all three parts. The
+  overlay's drawing calls (fill, stroke, fillRect, strokeRect, fillText, strokeText, drawImage,
+  putImageData, drawFocusIfNeeded) note that something drew; a paint of a surface that is still empty
+  and was sent empty to the same texture skips the clear, and if nothing draws, the upload. Sky
+  treasures are active only while a node is within the range its own draw() uses. Target lock has a
+  stamp made of the rounded screen positions and colour of its marks (the fading x of a broken lock
+  still repaints every frame).
 - **Problem:** the effect overlay is a 2D canvas, up to 1920×1200, that the effect layers draw
   into. It is uploaded to the GPU every time it repaints (`paint()` in
   `browserlands/scene-effects.js`). Three things make it repaint far more often than needed:
@@ -103,6 +129,12 @@ the game's own JavaScript loops, and are upper bounds.
 ## Smaller but good to have
 
 ### 4. Characters: skip uploads that haven't changed
+- **Built as:** `character-uploads` ("Character textures sent only when changed"). Each slot keeps a
+  copy of the art and mask bytes it last sent and skips the upload (and the mask rebuild) when the
+  engine's bytes are the same. The comparison is **full, byte for byte**, not the planned sampled
+  checksum, which could miss a change. **Left out:** the R8 mask: the game uses RGBA on purpose
+  (single-channel formats are emulated on some backends) and may run on WebGL 1, so that shader
+  change could not be shown to draw exactly the same.
 - **Problem:** every frame, for every visible character, `browserlands/character-renderer.js`
   `draw()` does all of the following, with no check whether anything changed:
   - uploads the character's art texture
@@ -119,6 +151,12 @@ the game's own JavaScript loops, and are upper bounds.
 - **Evidence:** verified in live code; cost estimate 0.5–2 ms a frame in a busy town.
 
 ### 5. Mesh pass: a tighter readback copy
+- **Built as:** `readback-copy` ("Tighter mesh readback copy"). **Left out:** the whole-row `set()`
+  copy: the readback has 4 words a pixel and the samples 2 (sun and fog depth go to other arrays), so
+  no layout is ever the same. **Built instead:** the same copy with its two per-sample checks made once
+  a row (four specialised loops that write exactly what the game's loop writes); offline at 384x216:
+  about 0.37 to 0.28 ms, and 0.19 to 0.11 ms for a reflection pass. "Skip untouched samples" is left
+  out too: which samples the pass touched is not known without reading them.
 - **Problem:** after the blocking readback (already noted in CHANGES.md), `browserlands/gpu-renderer.js` `pass()` copies the result back into the engine's memory in a per-sample JavaScript loop that writes up to 4 values per sample. This copy is separate from the stall itself.
 - **Proposed fix:** where the layouts allow, copy whole rows with typed-array `set()`, and skip the
   samples the mesh pass didn't touch.
@@ -128,6 +166,8 @@ the game's own JavaScript loops, and are upper bounds.
 - **Evidence:** measured (Node); doubled near water: verified in live code.
 
 ### 6. Mesh cache: evict by time, not by passes
+- **Built as:** `mesh-cache` ("Mesh cache kept for a minute"). Each mesh remembers the start time of
+  the last pass that drew it, and `evict()` drops it after 60 s unused. No memory budget.
 - **Problem:** `evict()` in `browserlands/gpu-renderer.js` drops mesh types unused for 600 passes.
   That is 5 s at 120 Hz, and half that near water, because reflection passes also count.
   Turning around in a town can bring back about 100 mesh types at once, which causes a hitch of
@@ -139,6 +179,12 @@ the game's own JavaScript loops, and are upper bounds.
   50 / 300 / 2,000-face mesh).
 
 ### 7. Network poses: cheaper calls into the engine
+- **Built as:** `pose-calls` ("Cheaper pose calls"). `handleRemotePose` and `applyPeerBoat` call
+  `Module._AK_CoopReceivePose` and `Module._AK_SetPeerVessel/Sail/Deck` directly (the engine's
+  `ccall` does only that for number-only calls; its `cwrap` returns the same function). `sendPose`
+  keeps the field names and plain values of the pose last sent; when the new pose has the same names in
+  the same order and the same values, the JSON text kept from that send is used instead of making it
+  again. No send is skipped, added or changed.
 - **Problem:** in `game_web_app.js`:
   - Each remote pose in a `pose_batch` (20 a second) makes 4 `Module.ccall`s plus tag and wear
     updates. That is about 4,000 `ccall`s a second with 50 players nearby, and `ccall` converts
@@ -153,6 +199,11 @@ the game's own JavaScript loops, and are upper bounds.
 - **Evidence:** verified in live code; cost estimate.
 
 ### 8. Combat: per-frame engine calls
+- **Built as:** `combat-calls` ("Cheaper creature and collider calls"). `AK_CombatActor` is called
+  directly. The body colliders are worked out as before, and the engine's list is rebuilt only when
+  that sequence of numbers differs from the last one built (a creature or player moved, came or went).
+  Checked in the engine (`index.wasm` of 9 Dec): clearing sets a count to 0, adding appends; nothing else
+  writes the list, and the movement code only reads it.
 - **Problem:** in `browserlands/combat.js`, the per-frame `wildlife-motion` task does two things:
   - Makes one `ccall` per creature with a freshly built argument-type array and a copied position.
   - Clears and re-adds every body collider each frame.
@@ -165,6 +216,10 @@ the game's own JavaScript loops, and are upper bounds.
 - **Evidence:** verified in live code; cost estimate.
 
 ### 9. Small garbage-collection savings
+- **Built as:** `gc-savings` ("Less garbage in telemetry and the mesh pass"). Telemetry frames go into
+  one reused `Float64Array` ring (same numbers, same order, same 30 s rule); the list the game reads
+  for /fpsreport is made from it only when read, so that report is the same. The instance copy is a
+  word-by-word 32-bit copy through one view a pass (bit for bit what `set()` gives).
 - **Problem:**
   - `browserlands/render-telemetry.js` runs its own `requestAnimationFrame` loop. Every frame it
     makes about 20 engine calls and pushes a new array into a 30-second buffer.

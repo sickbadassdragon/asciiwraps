@@ -1,0 +1,16 @@
+[
+  {
+    "id": "readback-copy",
+    "file": "browserlands/gpu-renderer.js",
+    "edits": [
+      {
+        "find": "  function pass(framePtr) {",
+        "replace": "  // asciiwraps readback-copy: the readback copy with its per-sample checks made once a row.\n  function asciiwrapsReadbackCopy(read, rw, rh, w, s0, s1, dst, sun, invd) {\n    for (let y = 0; y < rh; y++) {\n      let src = y * rw * 4, at = (y + s1) * w + s0;\n      const end = at + rw;\n      if (sun && invd) for (; at < end; src += 4, at++) { dst[at * 2] = read[src]; dst[at * 2 + 1] = read[src + 1]; sun[at] = read[src + 2]; invd[at] = read[src + 3]; }\n      else if (sun) for (; at < end; src += 4, at++) { dst[at * 2] = read[src]; dst[at * 2 + 1] = read[src + 1]; sun[at] = read[src + 2]; }\n      else if (invd) for (; at < end; src += 4, at++) { dst[at * 2] = read[src]; dst[at * 2 + 1] = read[src + 1]; invd[at] = read[src + 3]; }\n      else for (; at < end; src += 4, at++) { dst[at * 2] = read[src]; dst[at * 2 + 1] = read[src + 1]; }\n    }\n  }\n  function pass(framePtr) {"
+      },
+      {
+        "find": "      for (let y = 0; y < rh; y++) {\n        let src = y * rw * 4, at = (y + s1) * w + s0;\n        for (let x = 0; x < rw; x++, src += 4, at++) {\n          dst[at * 2] = read[src]; dst[at * 2 + 1] = read[src + 1];\n          if (sunDst && !refl) sunDst[at] = read[src + 2];\n          if (invdDst) invdDst[at] = read[src + 3];\n        }\n      }",
+        "replace": "      if (!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.readbackCopy))) asciiwrapsReadbackCopy(read, rw, rh, w, s0, s1, dst, sunDst && !refl ? sunDst : null, invdDst);\n      else\n      for (let y = 0; y < rh; y++) {\n        let src = y * rw * 4, at = (y + s1) * w + s0;\n        for (let x = 0; x < rw; x++, src += 4, at++) {\n          dst[at * 2] = read[src]; dst[at * 2 + 1] = read[src + 1];\n          if (sunDst && !refl) sunDst[at] = read[src + 2];\n          if (invdDst) invdDst[at] = read[src + 3];\n        }\n      }"
+      }
+    ]
+  }
+]

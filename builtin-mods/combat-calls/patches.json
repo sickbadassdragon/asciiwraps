@@ -1,0 +1,34 @@
+[
+  {
+    "id": "creature-calls",
+    "file": "browserlands/combat.js",
+    "edits": [
+      {
+        "find": "      native('AK_CombatActor','void',['number','number','number','number','number','number','number'],[i,0,0,0,0,-1,0]);",
+        "replace": "      if(!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.combatCalls))&&typeof Module._AK_CombatActor==='function')Module._AK_CombatActor(i,0,0,0,0,-1,0);else native('AK_CombatActor','void',['number','number','number','number','number','number','number'],[i,0,0,0,0,-1,0]);"
+      },
+      {
+        "find": "      native('AK_CombatActor','void',['number','number','number','number','number','number','number'],[i,p.x,p.y,p.z,p.h,state,frame]);",
+        "replace": "      if(!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.combatCalls))&&typeof Module._AK_CombatActor==='function')Module._AK_CombatActor(i,p.x,p.y,p.z,p.h,state,frame);else native('AK_CombatActor','void',['number','number','number','number','number','number','number'],[i,p.x,p.y,p.z,p.h,state,frame]);"
+      }
+    ]
+  },
+  {
+    "id": "body-colliders",
+    "file": "browserlands/combat.js",
+    "edits": [
+      {
+        "find": "  function updateColliders(){\n    if(!Module._AK_ClearBodyColliders)return;\n    Module._AK_ClearBodyColliders();",
+        "replace": "  // asciiwraps combat-calls: the engine's body list is rebuilt only when the bodies changed.\n  const asciiwrapsBodies={a:new Float64Array(160),n:0,b:new Float64Array(160),last:-1};\n  function asciiwrapsNoClear(){}\n  function asciiwrapsBody(x,y,z,r,h){const B=asciiwrapsBodies;if(B.n+5>B.a.length){const g=new Float64Array(B.a.length*2);g.set(B.a);B.a=g;}const a=B.a,n=B.n;a[n]=x;a[n+1]=y;a[n+2]=z;a[n+3]=r;a[n+4]=h;B.n=n+5;}\n  function asciiwrapsCommit(clear,add){const B=asciiwrapsBodies,a=B.a,n=B.n;\n    if(B.last===n){const b=B.b;let i=0;for(;i<n;i++){const u=a[i],v=b[i];if(u!==v||(u===0&&1/u!==1/v))break;}if(i===n)return false;}\n    clear();for(let i=0;i<n;i+=5)add(a[i],a[i+1],a[i+2],a[i+3],a[i+4]);\n    if(B.b.length<a.length)B.b=new Float64Array(a.length);B.b.set(a.subarray(0,n));B.last=n;return true;}\n  function updateColliders(){\n    if(!Module._AK_ClearBodyColliders)return;\n    if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.combatCalls))){asciiwrapsBodies.last=-1;asciiwrapsColliders(Module._AK_ClearBodyColliders,Module._AK_AddBodyCollider);return;}\n    asciiwrapsBodies.n=0;\n    asciiwrapsColliders(asciiwrapsNoClear,asciiwrapsBody);\n    asciiwrapsCommit(Module._AK_ClearBodyColliders,Module._AK_AddBodyCollider);\n  }\n  function asciiwrapsColliders(clear,add){\n    clear();"
+      },
+      {
+        "find": "      Module._AK_AddBodyCollider(p.x,p.y,p.z,Number(row.solid_radius)||Math.max(1,(Number(row.body_radius)||2.5)*.7),Number(row.body_height)||80);",
+        "replace": "      add(p.x,p.y,p.z,Number(row.solid_radius)||Math.max(1,(Number(row.body_radius)||2.5)*.7),Number(row.body_height)||80);"
+      },
+      {
+        "find": "      Module._AK_AddBodyCollider(p.x,p.y,p.z,1.0,90);",
+        "replace": "      add(p.x,p.y,p.z,1.0,90);"
+      }
+    ]
+  }
+]

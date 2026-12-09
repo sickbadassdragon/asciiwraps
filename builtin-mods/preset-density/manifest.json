@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "id": "preset-density",
+  "name": "Presets keep glyph density",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Picking the High or Ultra preset no longer raises Glyph density, which multiplies the engine's per-cell work; everything else the preset sets still applies.",
+  "details": "In browserlands/scene-effects.js, picking a Quality preset also sets Glyph density to the preset's own: High 1.5 (Fine), Ultra 2 (Finest). The engine draws every cell on the CPU, and at 1440p Ultra has 4 times as many cells as Medium (2.25 to 4 times, by screen). With this mod a preset never raises Glyph density: when the preset's density is above the one you have, the density is left as it is. Lights, shadows, water detail and the effect frame rate still follow the preset. A preset that keeps or lowers density does what the game does, and a Fine or Finest density you choose yourself under Glyph density is never changed, so you can still raise it by hand. The mod stores nothing itself. Evidence (CHANGESEXPERIMENTAL.md): the presets and grid sizes are verified in the live code; the CPU saving is an estimate (the readback copy alone was measured offline at 0.40 / 0.85 / 1.08 ms a frame at density 1 / 1.5 / 2). Not yet measured in the world. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "defaultEnabled": false,
+  "experimental": true,
+  "offKey": "presetDensity",
+  "patches": "patches.json"
+}

@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "id": "character-uploads",
+  "name": "Character textures sent only when changed",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Each visible character's art and mask are sent to the graphics card only when their bytes changed, instead of every frame.",
+  "details": "Every frame, for every visible character, browserlands/character-renderer.js sent the character's art texture, rebuilt an RGBA mask from the engine's mask in a JavaScript loop and sent that too, changed or not. Each draw slot now keeps a copy of what it last sent; when the engine's bytes are the same (compared in full, byte for byte), the slot's texture already holds them and the upload (and, for the mask, the rebuild) is skipped. A new size, a new slot or the mod turned off always sends. The planned checksum of a few sampled words was not used, because it could miss a change; the full comparison is exact. The planned single-channel (R8) mask is left out: the game uses RGBA on purpose (single-channel formats are emulated on some backends) and may run on WebGL 1, so that change could not be shown to draw exactly the same. Evidence (CHANGESEXPERIMENTAL.md): verified in the live code; cost estimate 0.5 to 2 ms a frame in a busy town. Not yet measured in the world. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "defaultEnabled": false,
+  "experimental": true,
+  "offKey": "characterUploads",
+  "patches": "patches.json"
+}

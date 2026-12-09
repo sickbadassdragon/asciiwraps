@@ -890,31 +890,45 @@ async function syncPerfOffScript(dbg) {
   if (perfOffEarly(perfOffKeys()) !== source) await syncPerfOffScript(dbg);
 }
 
-async function syncOverrides() {
+// fetchReady() is called once the request interception is as wanted (or
+// could not be set up). The interception comes first: Fetch is handled by
+// the browser and answers at once, while the Page domain the early off-key
+// script needs only answers once the page has a renderer, which a new window
+// gets only when it starts loading. (Waiting for the early script first
+// left the game's first scripts unpatched on the first load.) The early
+// script still reaches the page before its scripts run: the debugger hands
+// it to the renderer as it starts the document.
+async function syncOverrides(fetchReady = () => {}) {
   const contents = gameContents;
-  if (!contents || contents.isDestroyed()) return;
-  const dbg = contents.debugger;
-  const patterns = wantedPatterns();
-  const sig = JSON.stringify(patterns);
   try {
-    if (!wantDebugger()) {
-      syncedPatterns = '';
-      perfOffScript = null;
-      if (dbg.isAttached()) {
-        detaching = true;
-        try { dbg.detach(); } finally { detaching = false; }
+    if (!contents || contents.isDestroyed()) return;
+    const dbg = contents.debugger;
+    const patterns = wantedPatterns();
+    const sig = JSON.stringify(patterns);
+    try {
+      if (!wantDebugger()) {
+        syncedPatterns = '';
+        perfOffScript = null;
+        if (dbg.isAttached()) {
+          detaching = true;
+          try { dbg.detach(); } finally { detaching = false; }
+        }
+        return;
       }
-      return;
+      if (!dbg.isAttached()) { dbg.attach('1.3'); syncedPatterns = ''; perfOffScript = null; }
+      if (sig !== syncedPatterns) {
+        if (patterns.length) await dbg.sendCommand('Fetch.enable', { patterns });
+        else await dbg.sendCommand('Fetch.disable');
+        syncedPatterns = sig;
+      }
+      fetchReady();
+      await syncPerfOffScript(dbg);
+    } catch (err) {
+      syncedPatterns = '';
+      console.error('mods: could not set up file overrides:', err.message);
     }
-    if (!dbg.isAttached()) { dbg.attach('1.3'); syncedPatterns = ''; perfOffScript = null; }
-    await syncPerfOffScript(dbg);
-    if (sig === syncedPatterns) return;
-    if (patterns.length) await dbg.sendCommand('Fetch.enable', { patterns });
-    else await dbg.sendCommand('Fetch.disable');
-    syncedPatterns = sig;
-  } catch (err) {
-    syncedPatterns = '';
-    console.error('mods: could not set up file overrides:', err.message);
+  } finally {
+    fetchReady();
   }
 }
 
@@ -1043,7 +1057,19 @@ function attach(contents) {
     }
   });
   watchStylesheets(contents);
-  syncOverrides();
+  // Settles once the debugger's request interception is on (or could not be
+  // set up): main.js loads the game page only then. Before, the page was
+  // loaded at once, and the interception waited behind the early off-key
+  // script (see syncOverrides), so the game's first scripts
+  // (game_web_app.js, zone-boundary.js) came through unpatched. If the
+  // debugger does not answer within 5 s the page loads anyway.
+  return new Promise(resolve => {
+    const late = setTimeout(() => {
+      console.warn('mods: the request interception is not ready after 5 s; loading the game anyway');
+      resolve();
+    }, 5000);
+    syncOverrides(() => { clearTimeout(late); resolve(); });
+  });
 }
 
 // ---------------------------------------------------------------- lifecycle

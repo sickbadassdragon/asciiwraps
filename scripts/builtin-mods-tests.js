@@ -23,7 +23,16 @@
         appended helpers;
       - no patch's find text occurs in another patch's replace or append for
         the same file (so the new order cannot change what is found).
-      Without it, this part is skipped with a note. */
+      - the experimental mods (CHANGESEXPERIMENTAL.md): each of their
+        patches alone is found exactly once; all patches of all bundled mods
+        together apply, in the app's order, and every patched script still
+        parses; no find text of any patch occurs in another's replacement.
+      Without it, this part is skipped with a note.
+   3. Always: the experimental mods' manifests (off by default, an off key,
+      the not-yet-measured and nothing-sent notes), and equivalence tests of
+      the helper code they put into the game: on sample inputs, each gives
+      the same result as the game's own code (see experimentalEquivalence). */
+const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 const format = require('../src/scriptmod-format.js');
@@ -147,6 +156,22 @@ function run() {
     assert(!extra.length, 'patches not in the old list: ' + extra.map(p => p.id).join(', '));
   });
 
+  const experimental = mods.filter(m => m.info.manifest.experimental);
+  test('experimental mods: the nine planned fixes, off by default, each with its own off key and notes', () => {
+    const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'gc-savings',
+      'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
+    assert(JSON.stringify(experimental.map(m => m.id)) === JSON.stringify(want), 'experimental: ' + experimental.map(m => m.id).join(','));
+    for (const { id, info: { manifest: mf, patches: list } } of experimental) {
+      assert(mf.defaultEnabled === false, `${id}: on by default`);
+      assert(mf.offKeys.length > 0, `${id}: no offKey`);
+      assert((list || []).length > 0, `${id}: no patches`);
+      assert(/Not yet measured in the world\./.test(mf.details), `${id}: details must say it is not yet measured in the world`);
+      assert(/Nothing that is sent to the game's server changes\./.test(mf.details), `${id}: details must say nothing sent to the server changes`);
+      assert(/Evidence/.test(mf.details), `${id}: details must give the evidence level`);
+    }
+  });
+  experimentalEquivalence(test);
+
   // ---------------------------------------------------------------- the live client
   const dir = process.env.ASCIIWRAPS_CLIENT_DIR;
   if (!dir) {
@@ -217,7 +242,252 @@ function run() {
       }
     }
   });
+
+  // The experimental mods, against the same files.
+  const expPatches = patches.filter(p => !ported.includes(p));
+  test('experimental mods: the client scripts they change are there', () => {
+    const missing = [...new Set(expPatches.map(p => p.file))].filter(f => read(f) === null);
+    assert(!missing.length, 'missing in ASCIIWRAPS_CLIENT_DIR: ' + missing.join(', '));
+  });
+  for (const p of expPatches) {
+    test(`${p.mod} / ${p.id}: every target found exactly once`, () => {
+      const text = read(p.file);
+      assert(text !== null, `${p.file} missing`);
+      const out = engine.apply(p, text);
+      assert(out.found.every(c => c === 1), `${p.id}: found ${JSON.stringify(out.found)} (${out.note})`);
+      assert(out.applied, out.note);
+    });
+  }
+  test('all bundled mods together (experimental ones too): every patch applies and every script still parses', () => {
+    for (const file of [...new Set(patches.map(p => p.file))]) {
+      const text = read(file);
+      if (text === null) continue;
+      const out = engine.applyAll(patches.filter(p => p.file === file), text);
+      const bad = out.results.filter(r => !r.applied);
+      assert(!bad.length, `${file}: ` + bad.map(r => r.note).join('; '));
+      try { new vm.Script(out.text, { filename: file }); } catch (err) { throw new Error(`${file} no longer parses: ${err.message}`); }
+    }
+  });
+  test('no find text of any bundled patch occurs in another patch\'s replace or append (same file)', () => {
+    for (const p of patches) {
+      for (const q of patches) {
+        if (q === p || q.file !== p.file) continue;
+        const added = [...q.edits.map(e => e.replace), q.append || ''];
+        for (const e of p.edits) for (const t of added) assert(!t.includes(e.find), `${p.id}'s find is in ${q.id}'s replacement`);
+      }
+    }
+  });
   return results;
+}
+
+// ---------------------------------------------------------------- equivalence
+// The helper code the experimental mods put into the game, run here on sample
+// inputs next to the game's own code (or a model of what it does), with the
+// same results. The texts come from each mod's patches.src.js.
+function experimentalEquivalence(test) {
+  const src = id => require(path.join(ROOT, id, 'patches.src.js'));
+  // A small deterministic random source.
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296; };
+  const pick = list => list[Math.floor(rnd() * list.length)];
+
+  test('character-uploads: a slot is sent whenever its bytes differ from what its texture holds, and only then', () => {
+    let off = false;
+    const fresh = new Function('flag', `return ${src('character-uploads').FRESH('flag.off')};`)({ get off() { return off; } });
+    const heap = new Uint8Array(4096);
+    let skipped = 0;
+    for (let round = 0; round < 2000; round++) {
+      // texture: what the slot's texture holds (null: just made, its contents unknown).
+      const slot = {};
+      let texture = null, n = 1 + Math.floor(rnd() * 200), at = Math.floor(rnd() * 64);
+      for (let frame = 0; frame < 12; frame++) {
+        // A new size: the patch drops the copy and the game makes a new texture.
+        if (rnd() < 0.1) { n = 1 + Math.floor(rnd() * 200); slot.key = null; texture = null; }
+        if (rnd() < 0.1) at = Math.floor(rnd() * 64);   // the engine's bytes moved
+        if (rnd() < 0.5) for (let k = 0; k < 2; k++) heap[at + Math.floor(rnd() * n)] = Math.floor(rnd() * 3);
+        off = rnd() < 0.1;
+        const want = heap.slice(at, at + n);
+        if (fresh(heap, at, n, slot, 'key')) texture = want;
+        else {
+          skipped++;
+          assert(!off, 'skipped while off');
+          assert(texture && texture.length === n && texture.every((v, i) => v === want[i]), 'skipped an upload the texture needed');
+        }
+      }
+    }
+    assert(skipped > 1000, `only ${skipped} uploads skipped`);
+  });
+
+  test('readback-copy: the copy writes exactly what the game\'s loop writes', () => {
+    const { COPY, GAME_LOOP } = src('readback-copy');
+    const mine = new Function(`${COPY}\nreturn asciiwrapsReadbackCopy;`)();
+    const game = new Function('read', 'rw', 'rh', 'w', 's0', 's1', 'dst', 'sunDst', 'invdDst', 'refl', GAME_LOOP);
+    for (let round = 0; round < 200; round++) {
+      const w = 1 + Math.floor(rnd() * 40), h = 1 + Math.floor(rnd() * 30);
+      const s0 = Math.floor(rnd() * w), s1 = Math.floor(rnd() * h);
+      const rw = 1 + Math.floor(rnd() * (w - s0)), rh = 1 + Math.floor(rnd() * (h - s1));
+      const read = new Uint32Array(rw * rh * 4).map(() => (rnd() * 4294967296) >>> 0);
+      const refl = rnd() < 0.3, hasSun = rnd() < 0.7, hasInvd = !refl && rnd() < 0.7;
+      const make = () => {
+        const base = new Uint32Array(w * h * 2).map(() => (rnd() * 4294967296) >>> 0);
+        return { dst: base, sun: hasSun ? new Uint8Array(w * h).fill(7) : null, invd: hasInvd ? new Uint32Array(w * h).fill(9) : null };
+      };
+      const a = make(), b = { dst: a.dst.slice(), sun: a.sun && a.sun.slice(), invd: a.invd && a.invd.slice() };
+      game(read, rw, rh, w, s0, s1, a.dst, a.sun, a.invd, refl);
+      mine(read, rw, rh, w, s0, s1, b.dst, b.sun && !refl ? b.sun : null, b.invd);
+      assert(a.dst.every((v, i) => v === b.dst[i]), 'samples differ');
+      if (a.sun) assert(a.sun.every((v, i) => v === b.sun[i]), 'sun bytes differ');
+      if (a.invd) assert(a.invd.every((v, i) => v === b.invd[i]), 'fog depth differs');
+    }
+  });
+
+  test('combat-calls: the engine\'s collider list is the same as with a rebuild every frame, and is rebuilt only on a change', () => {
+    // index.wasm's AK_ClearBodyColliders / AK_AddBodyCollider: a count and up
+    // to 80 entries of five f32 numbers; an entry is added only when all five
+    // are finite and the radius and height are above 0.
+    const engineList = () => {
+      const s = { n: 0, e: new Float32Array(400) };
+      s.clear = () => { s.n = 0; };
+      s.add = (...v) => {
+        if (!v.every(Number.isFinite)) return;
+        const f = Float32Array.from(v);
+        if (!(f[4] > 0 && f[3] > 0) || s.n > 79) return;
+        s.e.set(f, s.n * 5); s.n++;
+      };
+      s.dump = () => Array.from(s.e.subarray(0, s.n * 5), x => Object.is(x, -0) ? '-0' : String(x)).join(',');
+      return s;
+    };
+    const body = new Function(`${src('combat-calls').BODIES}\nreturn { B: asciiwrapsBodies, body: asciiwrapsBody, commit: asciiwrapsCommit };`)();
+    const game = engineList(), mine = engineList();
+    let bodies = [];
+    let rebuilds = 0, changes = 0;
+    for (let frame = 0; frame < 5000; frame++) {
+      const before = JSON.stringify(bodies.map(b => b.map(x => Object.is(x, -0) ? '-0' : String(x))));
+      const r = rnd();
+      if (r < 0.1 && bodies.length < 100) bodies.splice(Math.floor(rnd() * (bodies.length + 1)), 0, [rnd() * 100, rnd() * 100, rnd() * 10, pick([1, 2.5, 0]), pick([80, 90, 0])]);
+      else if (r < 0.2 && bodies.length) bodies.splice(Math.floor(rnd() * bodies.length), 1);
+      else if (r < 0.4 && bodies.length) { const b = bodies[Math.floor(rnd() * bodies.length)]; b[Math.floor(rnd() * 3)] = rnd() < 0.02 ? pick([NaN, Infinity]) : pick([rnd() * 100, 0, -0]); }
+      const changed = JSON.stringify(bodies.map(b => b.map(x => Object.is(x, -0) ? '-0' : String(x)))) !== before;
+      if (changed) changes++;
+      game.clear(); for (const b of bodies) game.add(...b);
+      body.B.n = 0; for (const b of bodies) body.body(...b);
+      const hasNaN = bodies.some(b => b.some(Number.isNaN));
+      if (body.commit(mine.clear, mine.add)) { rebuilds++; assert(frame === 0 || changed || hasNaN, `frame ${frame}: rebuilt without a change`); }
+      else assert(!changed, `frame ${frame}: kept the list after a change`);
+      assert(game.dump() === mine.dump() && game.n === mine.n, `frame ${frame}: the lists differ`);
+    }
+    assert(rebuilds >= changes && rebuilds < 5000, `rebuilt ${rebuilds} times for ${changes} changes`);
+  });
+
+  test('gc-savings: the telemetry ring gives the game the same list of frames, across on/off switches', () => {
+    const { RING } = src('gc-savings');
+    const stageNames = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const RECENT_MS = 30000;
+    const ring = new Function('stageNames', 'RECENT_MS', `let recent = [];\n${RING}\n` +
+      'return { mode: asciiwrapsMode, slot: asciiwrapsSlot, trim: asciiwrapsTrim, sync: () => { asciiwrapsRecent(); return recent; },' +
+      ' reset: () => { recent = []; asciiwrapsRing.head = 0; asciiwrapsRing.n = 0; }, R: asciiwrapsRing, get recent() { return recent; } };')(stageNames, RECENT_MS);
+    let game = [];
+    let now = 1000;
+    for (let frame = 0; frame < 20000; frame++) {
+      const on = (frame >> 9) % 3 !== 1;          // off for a while now and then
+      if (rnd() < 0.0005) { game = []; ring.reset(); continue; }
+      const dt = rnd() < 0.01 ? 500 + rnd() * 3000 : 4 + rnd() * 30;
+      now += dt;
+      const phases = [0, 1, 2, 3, 4, 5].map(() => rnd() < 0.1 ? -0 : rnd() * 3);
+      const light = rnd() * 2, moved = rnd() < 0.5, stages = stageNames.map(() => rnd() * 5);
+      // The game's own push.
+      game.push([now, dt, ...phases.map(v => Math.max(0, v)), light, moved ? 1 : 0, ...stages]);
+      while (game.length && now - game[0][0] > RECENT_MS) game.shift();
+      // The mod's, the way the patched tick does it.
+      if (ring.mode(on)) {
+        const at = ring.slot(), a = ring.R.a;
+        a[at] = now; a[at + 1] = dt;
+        for (let i = 0; i < 6; i++) a[at + 2 + i] = Math.max(0, phases[i]);
+        a[at + 8] = light; a[at + 9] = moved ? 1 : 0;
+        for (let i = 0; i < stages.length; i++) a[at + 10 + i] = stages[i];
+        ring.trim(now);
+      } else {
+        ring.recent.push([now, dt, ...phases.map(v => Math.max(0, v)), light, moved ? 1 : 0, ...stages]);
+        while (ring.recent.length && now - ring.recent[0][0] > RECENT_MS) ring.recent.shift();
+      }
+      if (frame % 97 === 0 || frame % 512 === 511) {
+        const list = ring.sync();
+        assert(list.length === game.length, `frame ${frame}: ${list.length} frames, the game has ${game.length}`);
+        for (let j = 0; j < game.length; j++) {
+          assert(list[j].length === game[j].length && list[j].every((v, k) => Object.is(v, game[j][k])), `frame ${frame}: row ${j} differs`);
+        }
+      }
+    }
+  });
+
+  test('gc-savings: the word-by-word instance copy is bit for bit what set(subarray) gives', () => {
+    const words = new Uint32Array(29 * 50).map(() => (rnd() * 4294967296) >>> 0);
+    for (let i = 0; i < 40; i++) words[Math.floor(rnd() * words.length)] = pick([0x7fa00001, 0xffc00000, 0x7f800001, 0x80000000]);
+    const f32 = new Float32Array(words.buffer), u32 = new Uint32Array(words.buffer);
+    const a = new Float32Array(28 * 50), b = new Float32Array(28 * 50), bu = new Uint32Array(b.buffer, b.byteOffset, b.length);
+    for (let i = 0, n = 0; i < 50; i++, n++) {
+      a.set(f32.subarray(i * 29 + 1, i * 29 + 1 + 28), n * 28);
+      const from = i * 29 + 1, to = n * 28;
+      for (let k = 0; k < 28; k++) bu[to + k] = u32[from + k];
+    }
+    const au = new Uint32Array(a.buffer);
+    assert(au.every((v, i) => v === bu[i]), 'the copies differ');
+  });
+
+  test('pose-calls: a pose taken as unchanged has exactly the JSON text kept from the last send', () => {
+    const h = new Function(`${src('pose-calls').SEND_HELPERS}\nreturn { remember: asciiwrapsRememberPose, same: asciiwrapsSamePose };`)();
+    const fields = ['anim', 'frame', 'action', 'mount', 'sprite', 'clr', 'posX', 'posY', 'posZ', 'dir', 'yaw'];
+    let sent = null, base = null, sames = 0;
+    for (let round = 0; round < 20000; round++) {
+      let pose;
+      if (base && rnd() < 0.6) {
+        pose = { ...base };
+        const r = rnd();
+        if (r < 0.2) pose[pick(fields)] = pick([0, -0, 1, 2.5, NaN, null, undefined, '1', true]);
+        else if (r < 0.25) pose.deckA = 1;
+        else if (r < 0.3) { const { posX, ...rest } = pose; pose = { posX, ...rest }; }
+        else if (r < 0.32) pose.extra = { a: 1 };
+        else if (r < 0.33) pose.big = 1n;
+      } else {
+        pose = {};
+        for (const f of fields) pose[f] = pick([0, 1, rnd() * 100, -0]);
+        if (rnd() < 0.3) pose.float = 1;
+      }
+      if (sent && h.same(sent, pose)) {
+        sames++;
+        assert(JSON.stringify(pose) === sent.key, 'a pose taken as unchanged has another JSON text');
+      }
+      if (rnd() < 0.5) {
+        let key;
+        try { key = JSON.stringify(pose); } catch { continue; }
+        sent = { key };
+        h.remember(sent, pose);
+        base = pose;
+      }
+    }
+    assert(sames > 1000, `only ${sames} unchanged poses seen`);
+  });
+
+  test('auto-half-resolution: integrated and separate GPUs by their WebGL renderer names', () => {
+    const integrated = new Function(`return (${src('auto-half-resolution').INTEGRATED});`)();
+    const yes = [
+      'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'Adreno (TM) 650', 'Intel(R) Graphics',
+    ];
+    const no = [
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (0x00002484) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (AMD, Radeon RX Vega 64 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (Intel, Intel(R) Arc(TM) A770 Graphics (0x000056A0) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+      'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)', '', 'WebKit WebGL',
+    ];
+    for (const s of yes) assert(integrated(s) === true, 'not integrated: ' + s);
+    for (const s of no) assert(integrated(s) === false, 'integrated: ' + s);
+  });
 }
 
 module.exports = { run, RENAMES };

@@ -1,0 +1,40 @@
+[
+  {
+    "id": "overlay-skip",
+    "file": "browserlands/scene-effects.js",
+    "edits": [
+      {
+        "find": "  const surface=document.createElement('canvas'),ctx=surface.getContext('2d',{alpha:true});",
+        "replace": "  const surface=document.createElement('canvas'),ctx=surface.getContext('2d',{alpha:true});\n  // asciiwraps effect-overlay: the surface calls that can put pixels on it note that they did.\n  let asciiwrapsDrew=true,asciiwrapsClean=false,asciiwrapsSent=null;\n  if(ctx)for(const m of ['fill','stroke','fillRect','strokeRect','fillText','strokeText','drawImage','putImageData','drawFocusIfNeeded']){const f=ctx[m];if(typeof f==='function')ctx[m]=function(){asciiwrapsDrew=true;return f.apply(this,arguments);};}"
+      },
+      {
+        "find": "    ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,sw,sh);",
+        "replace": "    const asciiwrapsStill=!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.effectOverlay))&&asciiwrapsClean&&!asciiwrapsDrew&&!resized;\n    ctx.setTransform(1,0,0,1,0,0);if(!asciiwrapsStill)ctx.clearRect(0,0,sw,sh);\n    asciiwrapsDrew=false;"
+      },
+      {
+        "find": "    if(resized||!hadLayers)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,surface);else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,surface);",
+        "replace": "    if(!(asciiwrapsStill&&!asciiwrapsDrew&&asciiwrapsSent===overlayTexture)){\n    if(resized||!hadLayers)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,surface);else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,surface);\n    asciiwrapsSent=overlayTexture;}\n    asciiwrapsClean=!asciiwrapsDrew;"
+      }
+    ]
+  },
+  {
+    "id": "sky-treasures-range",
+    "file": "browserlands/sky-treasures.js",
+    "edits": [
+      {
+        "find": "    root.effects.register('sky-treasures', { order: 13, everyFrame: true, active: s => s.active && nodes.length > 0, draw, reset() { nodes = []; } });",
+        "replace": "    const asciiwrapsInRange = () => {\n      const pose = window.readCameraPoseSafe?.();\n      if (!pose) return nodes.length > 0;\n      for (const n of nodes) if (!(Math.hypot(pose.x - n.x, pose.y - n.y) > BEACON_RANGE)) return true;\n      return false;\n    };\n    root.effects.register('sky-treasures', { order: 13, everyFrame: true, active: s => s.active && nodes.length > 0 && ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.effectOverlay)) || asciiwrapsInRange()), draw, reset() { nodes = []; } });"
+      }
+    ]
+  },
+  {
+    "id": "target-lock-stamp",
+    "file": "browserlands/combat.js",
+    "edits": [
+      {
+        "find": "    Browserlands.effects.register('target-lock',{order:41,everyFrame:true,active:()=>!!lockId||!!lockBroke,draw:renderLock});",
+        "replace": "    const asciiwrapsLockStamp=()=>{\n      if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.effectOverlay))||lockBroke)return null;\n      if(!allowed())return '-';\n      const row=lockedRow();if(!row)return '-';\n      const p=lockMark(row),w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);let s=row.pid?'p':'c';\n      for(let i=0;i<12;i++){const a=i*Math.PI/6,wx=p.x+Math.cos(a)*p.radius,wy=p.y+Math.sin(a)*p.radius;\n        const x=ProjectWorldNormX(wx,wy,p.ground+1),y=ProjectWorldNormY(wx,wy,p.ground+1);if(x>=0&&x<=1&&y>=0&&y<=1)s+=','+Math.round(x*w)+':'+Math.round(y*h);}\n      const px=ProjectWorldNormX(p.x,p.y,p.z),py=ProjectWorldNormY(p.x,p.y,p.z);\n      if(px>=0&&px<=1&&py>=0&&py<=1)s+='|'+Math.round(px*w)+':'+Math.round(py*h);\n      return s;};\n    Browserlands.effects.register('target-lock',{order:41,everyFrame:true,stamp:asciiwrapsLockStamp,active:()=>!!lockId||!!lockBroke,draw:renderLock});"
+      }
+    ]
+  }
+]

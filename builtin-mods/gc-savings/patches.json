@@ -1,0 +1,42 @@
+[
+  {
+    "id": "telemetry-ring",
+    "file": "browserlands/render-telemetry.js",
+    "edits": [
+      {
+        "find": "  const frameStages = stageNames.map(() => 0);",
+        "replace": "  const frameStages = stageNames.map(() => 0);\n  // asciiwraps gc-savings: the last 30 s of frames in one reused ring instead of an array each.\n  const asciiwrapsRing = { w: 10 + stageNames.length, a: new Float64Array(0), head: 0, n: 0, on: false, phase: new Float64Array(6) };\n  function asciiwrapsRows() {\n    const R = asciiwrapsRing, cap = R.a.length / R.w, out = new Array(R.n);\n    for (let j = 0; j < R.n; j++) { const at = ((R.head + j) % cap) * R.w; out[j] = Array.from(R.a.subarray(at, at + R.w)); }\n    return out;\n  }\n  function asciiwrapsSlot() {\n    const R = asciiwrapsRing, cap = R.a.length / R.w;\n    if (R.n === cap) {\n      const grown = new Float64Array(Math.max(64, cap * 2) * R.w);\n      for (let j = 0; j < R.n; j++) { const at = ((R.head + j) % cap) * R.w; grown.set(R.a.subarray(at, at + R.w), j * R.w); }\n      R.a = grown; R.head = 0;\n    }\n    const at = ((R.head + R.n) % (R.a.length / R.w)) * R.w;\n    R.n++;\n    return at;\n  }\n  function asciiwrapsTrim(now) {\n    const R = asciiwrapsRing, cap = R.a.length / R.w;\n    while (R.n && now - R.a[R.head * R.w] > RECENT_MS) { R.head = (R.head + 1) % cap; R.n--; }\n  }\n  function asciiwrapsMode(on) {\n    const R = asciiwrapsRing;\n    if (on === R.on) return on;\n    if (on) { R.head = 0; R.n = 0; for (const row of recent) { const at = asciiwrapsSlot(); for (let k = 0; k < R.w; k++) R.a[at + k] = row[k]; } }\n    else { recent = asciiwrapsRows(); R.head = 0; R.n = 0; }\n    R.on = on;\n    return on;\n  }\n  function asciiwrapsRecent() { if (asciiwrapsRing.on) recent = asciiwrapsRows(); }"
+      },
+      {
+        "find": "    if (!inWorld()) { cam = null; windowStart = now; recent = []; block = null; frameStages.fill(0); return; }",
+        "replace": "    if (!inWorld()) { cam = null; windowStart = now; recent = []; asciiwrapsRing.head = 0; asciiwrapsRing.n = 0; block = null; frameStages.fill(0); return; }"
+      },
+      {
+        "find": "      recent.push([now, dt, ...[0, 1, 2, 3, 4, 5].map(i => Math.max(0, phase(i))),\n        Math.max(0, Number(window.Browserlands?.effects?.lightMs?.()) || 0), moved ? 1 : 0, ...frameStages]);\n      while (recent.length && now - recent[0][0] > RECENT_MS) recent.shift();",
+        "replace": "      if (asciiwrapsMode(!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.gcSavings)))) {\n        const ph = asciiwrapsRing.phase;\n        for (let i = 0; i < 6; i++) ph[i] = Math.max(0, phase(i));\n        const light = Math.max(0, Number(window.Browserlands?.effects?.lightMs?.()) || 0);\n        const at = asciiwrapsSlot(), a = asciiwrapsRing.a;\n        a[at] = now; a[at + 1] = dt;\n        for (let i = 0; i < 6; i++) a[at + 2 + i] = ph[i];\n        a[at + 8] = light; a[at + 9] = moved ? 1 : 0;\n        for (let i = 0; i < frameStages.length; i++) a[at + 10 + i] = frameStages[i];\n        asciiwrapsTrim(now);\n      } else {\n      recent.push([now, dt, ...[0, 1, 2, 3, 4, 5].map(i => Math.max(0, phase(i))),\n        Math.max(0, Number(window.Browserlands?.effects?.lightMs?.()) || 0), moved ? 1 : 0, ...frameStages]);\n      while (recent.length && now - recent[0][0] > RECENT_MS) recent.shift();\n      }"
+      },
+      {
+        "find": "  function fpsStageMs() {\n    const stages = {};",
+        "replace": "  function fpsStageMs() {\n    asciiwrapsRecent();\n    const stages = {};"
+      },
+      {
+        "find": "  function recentStats() {\n    if (recent.length < 10)",
+        "replace": "  function recentStats() {\n    asciiwrapsRecent();\n    if (recent.length < 10)"
+      }
+    ]
+  },
+  {
+    "id": "mesh-instance-copy",
+    "file": "browserlands/gpu-renderer.js",
+    "edits": [
+      {
+        "find": "      const inst = res.instData, batches = [];",
+        "replace": "      const inst = res.instData, batches = [];\n      // asciiwraps gc-savings: one 32-bit view of the instance buffer a pass.\n      const asciiwrapsInst = (globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.gcSavings)) ? null : new Uint32Array(inst.buffer, inst.byteOffset, inst.length);"
+      },
+      {
+        "find": "        inst.set(f32.subarray(drawBase + i * DRAW_WORDS + 1, drawBase + i * DRAW_WORDS + 1 + INST_FLOATS), n * INST_FLOATS);",
+        "replace": "        if (asciiwrapsInst) { const from = drawBase + i * DRAW_WORDS + 1, to = n * INST_FLOATS; for (let k = 0; k < INST_FLOATS; k++) asciiwrapsInst[to + k] = u32[from + k]; }\n        else\n        inst.set(f32.subarray(drawBase + i * DRAW_WORDS + 1, drawBase + i * DRAW_WORDS + 1 + INST_FLOATS), n * INST_FLOATS);"
+      }
+    ]
+  }
+]

@@ -403,11 +403,16 @@ function createMainWindow() {
     if (response === 0) mainWindow?.loadURL(GAME_URL); else app.quit();
   });
 
-  mods.attach(mainWindow.webContents);
+  // The game page is loaded only once the request interception (patches,
+  // theme files) and the early off-key script are in place: its first
+  // scripts are asked for soon after the page itself, and a script fetched
+  // before the interception is on goes unpatched.
+  const intercepting = mods.attach(mainWindow.webContents);
   broker.installBackstop(mainWindow.webContents);
   watchShortcuts(mainWindow.webContents);
   watchDrops(mainWindow.webContents);
-  mainWindow.loadURL(GAME_URL);
+  const win = mainWindow;
+  intercepting.then(() => { if (liveWindow(win)) win.loadURL(GAME_URL); });
   launcherChanged();
 }
 
@@ -630,7 +635,9 @@ function registerLauncherIpc() {
   handle('addFiles', async win => { await pickAndInstall(win); launcherChanged(); return { ok: true }; });
   handle('reloadGame', () => {
     if (!liveWindow(mainWindow)) return { ok: false };
-    mainWindow.webContents.reload();
+    // Past the HTTP cache: a script from the cache is not intercepted, so a
+    // mod just turned on would not get its patches.
+    mainWindow.webContents.reloadIgnoringCache();
     return { ok: true };
   });
   handle('restartApp', () => { restart(); return { ok: true }; });
@@ -853,7 +860,8 @@ async function afterScriptModChange(applies, parent = mainWindow) {
     defaultId: 0,
     cancelId: 1,
   });
-  if (response === 0) mainWindow?.webContents.reload();
+  // Past the HTTP cache, so a game-code mod's patches apply (see reloadGame).
+  if (response === 0) mainWindow?.webContents.reloadIgnoringCache();
 }
 // The application menu as a popup at the mouse. Chromium lets go of a captured
 // mouse when a native menu opens; nothing on the page is touched, and nothing

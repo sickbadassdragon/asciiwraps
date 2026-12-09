@@ -1,0 +1,12 @@
+[
+  {
+    "id": "preset-density",
+    "file": "browserlands/scene-effects.js",
+    "edits": [
+      {
+        "find": "if(density&&density.value!==q.density){applyingPreset=true;",
+        "replace": "if(density&&density.value!==q.density&&((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.presetDensity))||!(Number(q.density)>Number(density.value)))){applyingPreset=true;"
+      }
+    ]
+  }
+]

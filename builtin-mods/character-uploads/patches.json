@@ -1,0 +1,20 @@
+[
+  {
+    "id": "character-uploads",
+    "file": "browserlands/character-renderer.js",
+    "edits": [
+      {
+        "find": "  let maskBytes=new Uint8Array(0);",
+        "replace": "  let maskBytes=new Uint8Array(0);\n  // asciiwraps character-uploads: a slot's texture is sent only when its bytes changed.\n  const asciiwrapsFresh=(heap,off,n,s,key)=>{\n    if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.characterUploads))){s[key]=null;return true;}\n    let c=s[key];\n    if(c&&c.length===n){let i=0;while(i<n&&heap[off+i]===c[i])i++;if(i===n)return false;c.set(heap.subarray(off+i,off+n),i);return true;}\n    c=s[key]=new Uint8Array(n);c.set(heap.subarray(off,off+n));return true;};"
+      },
+      {
+        "find": "      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,s.art);if(s.artWidth!==w||s.artHeight!==h){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);s.artWidth=w;s.artHeight=h;}gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,heap.subarray(i32[p+5],i32[p+5]+w*h*4));",
+        "replace": "      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,s.art);if(s.artWidth!==w||s.artHeight!==h){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);s.artWidth=w;s.artHeight=h;s.asciiwrapsArt=null;}if(asciiwrapsFresh(heap,i32[p+5],w*h*4,s,'asciiwrapsArt'))gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,heap.subarray(i32[p+5],i32[p+5]+w*h*4));"
+      },
+      {
+        "find": "      const src=heap.subarray(i32[p+10],i32[p+10]+mw*mh);if(maskBytes.length<mw*mh*4)maskBytes=new Uint8Array(mw*mh*4);\n      for(let k=0;k<mw*mh;k++){const v=src[k];maskBytes[k*4]=v;maskBytes[k*4+1]=v;maskBytes[k*4+2]=v;maskBytes[k*4+3]=v;}\n      gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,s.mask);if(s.maskWidth!==mw||s.maskHeight!==mh){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,mw,mh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);s.maskWidth=mw;s.maskHeight=mh;}gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,mw,mh,gl.RGBA,gl.UNSIGNED_BYTE,maskBytes.subarray(0,mw*mh*4));",
+        "replace": "      if(s.maskWidth!==mw||s.maskHeight!==mh)s.asciiwrapsMask=null;const asciiwrapsMaskUp=asciiwrapsFresh(heap,i32[p+10],mw*mh,s,'asciiwrapsMask');\n      if(asciiwrapsMaskUp){\n      const src=heap.subarray(i32[p+10],i32[p+10]+mw*mh);if(maskBytes.length<mw*mh*4)maskBytes=new Uint8Array(mw*mh*4);\n      for(let k=0;k<mw*mh;k++){const v=src[k];maskBytes[k*4]=v;maskBytes[k*4+1]=v;maskBytes[k*4+2]=v;maskBytes[k*4+3]=v;}\n      }\n      gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,s.mask);if(s.maskWidth!==mw||s.maskHeight!==mh){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,mw,mh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);s.maskWidth=mw;s.maskHeight=mh;}if(asciiwrapsMaskUp)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,mw,mh,gl.RGBA,gl.UNSIGNED_BYTE,maskBytes.subarray(0,mw*mh*4));"
+      }
+    ]
+  }
+]
