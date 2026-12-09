@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.2.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.3.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -322,6 +322,38 @@ the game's own JavaScript loops, and are upper bounds.
     on 11.72 ms; canopy run off 11.62 / canopy 11.92 (median 11.7 / 11.6); three-way run off 11.60,
     canopy 11.48, canopy+trees 11.74 ms: within the noise of the busy machine. Page script median
     0.1 ms, p95 0.2 ms a frame. Nothing the game draws is changed.
+- **Relief and texture far out (9 Dec 2026, version 1.3.0):** the user found the far regions flat
+  (the near ring looked good).
+  - **Why, measured** (region 20,-11, telescope at yaw 180, bearing -120°, the mesh pass's samples
+    back-projected per band): past 3.5 km the light was saturated: diffuse 254 to 255 with a spread
+    of 0.5 (near bands 43 to 50). The mesh light the game gives a building's faces
+    (dot(n, L) scaled, clamped) is full on all but steep slopes, and the coarse levels only have
+    gentle ones. Colour contrast between neighbouring samples fell 16.4 / 8.9 / 6.5 / 2.4 / 0.04
+    by band: per-vertex averages over 64 to 256 m, then the sky fade (e-fold 16 km). The sun word
+    of the sample has no visible effect here (checked: 0 and 1 give the same screen).
+  - **Ground light:** far fragments are now lit as the game lights its own terrain, fitted on
+    19,877 of its samples (rms 3.4 of 255): clamp(-1.212 + 1.431·dot(n, L) + 0.977·n_z), level ground
+    about 0.78, about 1.6 % per degree of slope.
+  - **Detail textures:** per region one RGBA8 texture-array layer at the tile's full resolution
+    (129² for bands 0 to 2, 65² for band 3, 33² for band 4): colour with the canopy mixed in, alpha
+    the ground light of the tile's own normals with the canopy bumps; mips by box filter, trilinear,
+    16× anisotropic. Built by the worker with each region's mesh, uploaded with it (unpack state
+    saved and restored). One fetch per fragment; one bind per class (three at most). The sea and any
+    region past the driver's layer limit keep the vertex colour and normal. 18.4 MB of textures
+    (layers 119 / 185 / 661); GPU memory 32.1 MB in all (was 13.7); first build 2.8 s (was 1.7).
+  - **Result:** light spread between neighbouring far samples 37 / 32 / 8.0 / 6.5 by band (was
+    saturated past 3.5 km); on screen, contrast 7.5 to 15 km out 1.35 → 6.6 (the snowy mountain
+    shows gullies and shaded sides). Level land is about 4 % darker than before, as the game's own.
+  - **Cost** (same session, timer queries around the draw, 1.2.0 and 1.3.0 switched every 30
+    frames, 600 frames each, two runs): median 0.22 → 0.26 ms. A flat (non-interpolated) layer
+    varying cost +0.16 ms by itself on this driver, so the layer is a plain varying, rounded.
+    Mesh pass with the mod on and off every 30 frames (busy machine, readback 6.8 to 7 ms in both
+    states): 7.32 ms on against 7.02 ms off (means). Page script median 0.1 ms.
+  - **Fixed along the way:** calibrate() called GetTerrainHeightAt inside the mesh pass; a call
+    into the game can grow its memory, which cut off the heap the pass was still reading ("detached
+    ArrayBuffer") and the engine turned its GPU pass off for the session (seen as a freeze of the
+    test game after reloading the mod). The pass now only copies the points and the projections;
+    the height checks run after the frame. Test hooks (setOptions, drawTrees, stats.bearing) are gone.
 
 ## Checked and dropped
 

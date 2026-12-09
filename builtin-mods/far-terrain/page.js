@@ -33,6 +33,25 @@
      the sectors whose stretch of the ring is in view from the eye, one call
      per run of sectors (one to three).
 
+   Relief and texture past the first rings (1.3.0): until 1.2.0 everything
+   past ~3.5 km looked flat. Measured in the telescope: the mesh light
+   (dot(n, L) scaled and clamped, as the game lights a building's faces)
+   saturates on all but steep slopes, so the coarse levels (gentle slopes)
+   came out at full light everywhere (diffuse 254 to 255, spread 0.5); and
+   their colours were per-vertex means over 64 to 256 m. Now:
+   - Ground light as the game lights its own terrain (fitted on 19,877 of
+     its samples: groundLight(), rms 3.4 of 255): level ground ~0.78, about
+     1.6 % per degree of slope toward or away from the light.
+   - Detail textures: per region one RGBA8 layer at full tile resolution
+     (129², 65² or 33² texels for bands 0-2, 3 and 4: CLASS_OF_BAND), colour
+     with the canopy mixed in, alpha = ground light of the tile's own normals
+     (canopy bumps included, slopes independent of resolution), mips by box
+     filter, trilinear and anisotropic. Built by the worker with the mesh;
+     uploaded with it. The fragment shader takes colour and light from the
+     layer; the sea and any region past the driver's layer limit use the
+     vertex colour and normal. One texture fetch per fragment; one texture
+     bind per class change (three at most).
+
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
    cover the same ground. (Until Dec 9 the far land started at the region's
@@ -93,10 +112,10 @@
    against the view direction. K = 116 was measured in the telescope (Dec 9,
    pitch 8 to 16, two yaws, matching 600 ground points of the engine's own
    GPU terrain to GetTerrainHeightAt to 0.6 m); calibrate() checks it again
-   once per telescope session when the pass has GPU terrain records.
+   once per telescope session when the pass has GPU terrain records (the
+   height checks run after the frame: see calibrate()).
 
-   window.__asciiwrapsFarTerrain: { draw, stop, stats, error, setOptions, drawTrees }
-   (setOptions({ canopy, trees }) and drawTrees are for testing).
+   window.__asciiwrapsFarTerrain: { draw, stop, stats, error }.
    Off (offKey farTerrain): the patched pass does not call draw at all. */
 (() => {
   'use strict';
@@ -108,16 +127,16 @@
   // past the map's edge, and is wholly sky colour (and gone) at FADE_TO.
   const FADE_AIR = 16000, FADE_TO = 60000;
   const SECTORS = 32, VERT_BYTES = 24;
+  // Detail textures: the first of the two texture units they use, and the anisotropic filtering
+  // (the far land is seen at grazing angles: one sample covers metres across and far more along).
+  const TEX_UNIT = 14, ANISO = 16;
   // Idle-time upload budget (ms) per idle callback, and the fresh-frame rate while land arrives.
   const UPLOAD_MS = 4, REDRAW_MS = 250, VIEW_MS = 250;
   const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
     skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
-    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0 };
-  // opts: canopy (the far canopy layer) and trees (3D trees near the map), both on; setOptions()
-  // changes them (the layout is built again). drawTrees: only whether built trees are drawn.
+    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '' };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
-    idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0,
-    opts: { canopy: true, trees: true } };
+    idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
@@ -130,7 +149,12 @@
     // from TREE_IN); the canopy layer takes over over the same stretch, so the two never double up.
     const TREE_IN = 900, TREE_OUT = 1200, MAX_TREES = 120000, TREE_BYTES = 20;
     const TREE_TYPE = { conifer: 0, broadleaf: 1, palm: 2, bamboo: 3 };
-    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false, biomes = [], canopyOn = true, treesOn = true;
+    // Detail textures (1.3.0): each region's ground colour, canopy and normals per texel, at a
+    // texel step (in 16 m points) by band: 16 m to 7.5 km, then 32 m, then 64 m (about the width
+    // of one sample there). One texture array per step; CLASS_OF_BAND picks it.
+    const CLASS_OF_BAND = [0, 0, 0, 1, 2], CLASS_STEP = [1, 2, 4];
+    const canopyOn = true, treesOn = true;
+    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false, biomes = [], maxLayers = 256;
     const tiles = new Map();   // id -> tile or null (missing), least recently used first
     const parseId = id => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(id); return m ? { q: (m[1] === 'm' ? -1 : 1) * +m[2], r: (m[3] === 'm' ? -1 : 1) * +m[4] } : null; };
     const centreOf = (id, q, r) => { const e = index && index.regions[id]; return e && Number.isFinite(e.cx) ? [e.cx, e.cy] : [1472 * (q + r / 2), -1472 * Math.sqrt(3) / 2 * r]; };
@@ -182,8 +206,9 @@
     // One region's mesh at grid step k (points of 16 m), or only its sizes (t === undefined).
     // Cells: those that can touch the region's hexagon and are not wholly inside the current
     // region's own map square (the game draws that). Skirts: from every outer cell edge, down.
-    // Vertex (24 bytes): x, y (world m), z (game units) f32; r, g, b, 255; nx, ny, nz, flag i8
-    // (flag 127: no hexagon cut, for skirts and the sea); q, r i16 (the region, for the cut).
+    // Vertex (24 bytes): x, y (world m), z (game units) f32; r, g, b, flag u8 (flag 255: no
+    // hexagon cut, for skirts and the sea); nx, ny i8; detail texture layer u16 (65535: none);
+    // q, r i16 (the region, for the cut and the texture's frame).
     function mesh(c, t, sea, count) {
       const k = c.k, cells = (N - 1) / k, side = cells + 1, cellM = SP * k, ox = c.ox, oy = c.oy;
       const inc = new Uint8Array(cells * cells);
@@ -210,7 +235,8 @@
         }
       }
       if (count) return { nv, ni, cells: ncell };
-      const out = new ArrayBuffer(nv * VB), f = new Float32Array(out), u8 = new Uint8Array(out), s8 = new Int8Array(out), s16 = new Int16Array(out);
+      const out = new ArrayBuffer(nv * VB), f = new Float32Array(out), u8 = new Uint8Array(out), s8 = new Int8Array(out), s16 = new Int16Array(out), u16 = new Uint16Array(out);
+      const layer = c.layer >= 0 ? c.layer : 65535;
       const idx = new Uint32Array(ni);
       const rawAt = (i, j) => t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea;
       // Canopy (FTT2 tiles): the foliage density of a point (block mean at coarse steps, land points
@@ -260,8 +286,8 @@
       const put = (v, x, y, z, rgb, n, flag) => {
         const o = v * VB;
         f[o / 4] = x; f[o / 4 + 1] = y; f[o / 4 + 2] = z;
-        u8[o + 12] = rgb[0]; u8[o + 13] = rgb[1]; u8[o + 14] = rgb[2]; u8[o + 15] = 255;
-        s8[o + 16] = n[0]; s8[o + 17] = n[1]; s8[o + 18] = n[2]; s8[o + 19] = flag;
+        u8[o + 12] = rgb[0]; u8[o + 13] = rgb[1]; u8[o + 14] = rgb[2]; u8[o + 15] = flag;
+        s8[o + 16] = n[0]; s8[o + 17] = n[1]; u16[o / 2 + 9] = layer;
         s16[o / 2 + 10] = c.q; s16[o / 2 + 11] = c.r;
       };
       const colourAt = (i, j) => {
@@ -302,7 +328,7 @@
           }
         }
         if (top[g] >= 0) put(top[g], x, y, z, rgb, n, 0);
-        if (bot[g] >= 0) { put(stop[g], x, y, z, rgb, n, 127); put(bot[g], x, y, z - skirt, rgb, n, 127); }
+        if (bot[g] >= 0) { put(stop[g], x, y, z, rgb, n, 255); put(bot[g], x, y, z - skirt, rgb, n, 255); }
       }
       let o = 0;
       const base0 = c.voff;
@@ -320,15 +346,104 @@
       }
       return { vertices: out, indices: idx };
     }
+    // A region's detail texture (1.3.0), for its texture array (step s points, n texels a side,
+    // texel (a, b) on tile point (a s, b s)): ground colour with the canopy mixed in (rgb) and
+    // the game's ground light of the ground with the canopy on it (a; the light direction is the
+    // pass's, which the game never changes: the page builds again if it ever does), per texel,
+    // plus a box-filtered mip chain (light is near linear in the normal, so a mip's light is
+    // its mean). The mesh's own colour and normals are per vertex (16 to 256 m apart), and lit
+    // like a mesh face they came out flat; this gives every fragment its 16 m (32 m, 64 m)
+    // ground. A coarser texel is the tent-weighted mean of the 16 m points around it; its
+    // canopy bumps (a stable hash per texel) are scaled with the step, so far forest is as rough
+    // per texel as near forest.
+    function detail(c, t, sea, L) {
+      const s = CLASS_STEP[c.cls], n = (N - 1) / s + 1, S = SP * s, nn = n * n, span = t.hMax - t.hMin;
+      const veg = !!(t.fol && canopyOn && biomes.length);
+      // Per texel: ground height, colour (rgb + light), canopy density, height and colour.
+      const G = new Float32Array(nn), col = new Float32Array(nn * 4), cd = new Float32Array(nn), ch = new Float32Array(nn), cc = new Float32Array(nn * 3);
+      for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+        const i0 = a * s, j0 = b * s;
+        let ws = 0, gs = 0, r = 0, g = 0, bl = 0, ds = 0, hs = 0, cr = 0, cg = 0, cb = 0;
+        for (let dj = 1 - s; dj < s; dj++) for (let di = 1 - s; di < s; di++) {
+          const ii = i0 + di, jj = j0 + dj;
+          if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+          const w = (s - Math.abs(di)) * (s - Math.abs(dj)), q = jj * N + ii;
+          const raw = t.hMin + t.h[q] / 65535 * span;
+          ws += w;
+          if (raw < sea) { gs += w * sea; r += w * WATER_RGB[0]; g += w * WATER_RGB[1]; bl += w * WATER_RGB[2]; continue; }
+          gs += w * raw; r += w * t.rgb[q * 3]; g += w * t.rgb[q * 3 + 1]; bl += w * t.rgb[q * 3 + 2];
+          if (!veg) continue;
+          const d = t.fol[q] / 255, B = biomes[t.bio[q]];
+          if (!d || !B) continue;
+          ds += w * d; hs += w * d * B.h; cr += w * d * B.rgb[0]; cg += w * d * B.rgb[1]; cb += w * d * B.rgb[2];
+        }
+        const k = b * n + a;
+        G[k] = gs / ws; col[k * 4] = r / ws; col[k * 4 + 1] = g / ws; col[k * 4 + 2] = bl / ws;
+        if (ds > 0) { cd[k] = ds / ws; ch[k] = hs / ds; cc[k * 3] = cr / ds; cc[k * 3 + 1] = cg / ds; cc[k * 3 + 2] = cb / ds; }
+      }
+      // Canopy: as the mesh's (share: none where the near trees stand), bump per texel, scaled by s.
+      const H = new Float32Array(nn);
+      for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+        const k = b * n + a, d = cd[k];
+        if (!(d > 0)) { H[k] = G[k]; continue; }
+        const share = treesOn ? smooth(TREE_IN, TREE_OUT, boxDist(c.ox - HALF + S * a, c.oy - HALF + S * b)) : 1;
+        const bump = hash(a + 4096 * c.q, b + 4096 * c.r, 100 + s);
+        H[k] = G[k] + ch[k] * d * share * (0.45 + 0.55 * bump) * s;
+        const f = d * (0.35 + 0.65 * share), lift = 0.85 + 0.3 * bump;
+        for (let q = 0; q < 3; q++) col[k * 4 + q] += (cc[k * 3 + q] * lift - col[k * 4 + q]) * f;
+      }
+      // Light of each texel's normal (central differences of the canopy-topped heights).
+      for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+        const a0 = Math.max(0, a - 1), a1 = Math.min(n - 1, a + 1), b0 = Math.max(0, b - 1), b1 = Math.min(n - 1, b + 1);
+        const dzdx = (H[b * n + a1] - H[b * n + a0]) / 16 / ((a1 - a0) * S), dzdy = (H[b1 * n + a] - H[b0 * n + a]) / 16 / ((b1 - b0) * S);
+        const l = Math.hypot(dzdx, dzdy, 1);
+        col[(b * n + a) * 4 + 3] = 255 * groundLight(-dzdx / l, -dzdy / l, 1 / l, L);
+      }
+      // Mips: box filter (the overlap of each texel with the level above), down to 1 x 1.
+      const levels = [[col, n]];
+      while (levels[levels.length - 1][1] > 1) {
+        const [c0, m0] = levels[levels.length - 1], m = Math.max(1, m0 >> 1);
+        levels.push([shrink(c0, m0, m), m]);
+      }
+      let total = 0;
+      for (const [, m] of levels) total += m * m * 4;
+      const out = new Uint8Array(total), sizes = [];
+      let o = 0;
+      for (const [cl, m] of levels) {
+        for (let q = 0; q < m * m * 4; q++) out[o + q] = Math.max(0, Math.min(255, Math.round(cl[q])));
+        sizes.push(m); o += m * m * 4;
+      }
+      return { cls: c.cls, layer: c.layer, sizes, data: out.buffer };
+    }
+    // The game's own ground light (its terrain samples' diffuse against the ground normal, fitted
+    // in the world: rms 3.4 of 255 over 19,877 samples; about 198 on level ground, 4 a degree of
+    // slope toward or away from the light), 0..1. A mesh face's light (MESH_VS) is 1 on all but
+    // steep slopes turned away, which left far land without any relief.
+    function groundLight(nx, ny, nz, L) {
+      return Math.max(0, Math.min(1, -1.212 + 1.431 * (nx * L[0] + ny * L[1] + nz * L[2]) + 0.977 * nz));
+    }
+    // An n x n grid of 4 floats to m x m, each target texel the overlap-weighted mean of the source.
+    function shrink(src, n, m) {
+      const w = [];   // per target index: [source index, weight] pairs
+      for (let t = 0; t < m; t++) {
+        const a = t * n / m, b = (t + 1) * n / m, list = [];
+        for (let k = Math.floor(a); k < Math.ceil(b); k++) { const ov = Math.min(b, k + 1) - Math.max(a, k); if (ov > 1e-6) list.push([k, ov / (b - a)]); }
+        w.push(list);
+      }
+      const tmp = new Float32Array(n * m * 4), out = new Float32Array(m * m * 4);
+      for (let y = 0; y < n; y++) for (let x = 0; x < m; x++) for (const [k, wt] of w[x]) for (let ch = 0; ch < 4; ch++) tmp[(y * m + x) * 4 + ch] += src[(y * n + k) * 4 + ch] * wt;
+      for (let y = 0; y < m; y++) for (const [k, wt] of w[y]) for (let x = 0; x < m; x++) for (let ch = 0; ch < 4; ch++) out[(y * m + x) * 4 + ch] += tmp[(k * m + x) * 4 + ch] * wt;
+      return out;
+    }
     // The sea: one plane at the water level, 150 km each way, drawn last (land, also land at the
     // water level, wins). Discarded inside the game's own map like everything else.
     function seaPlane(p) {
-      const out = new ArrayBuffer(4 * VB), f = new Float32Array(out), u8 = new Uint8Array(out), s8 = new Int8Array(out);
+      const out = new ArrayBuffer(4 * VB), f = new Float32Array(out), u8 = new Uint8Array(out), u16 = new Uint16Array(out);
       const E = 150000;
       [[-E, -E], [E, -E], [E, E], [-E, E]].forEach(([dx, dy], v) => {
         const o = v * VB;
         f[o / 4] = p.ox + dx; f[o / 4 + 1] = p.oy + dy; f[o / 4 + 2] = p.sea;
-        u8.set([...WATER_RGB, 255], o + 12); s8.set([0, 0, 127, 127], o + 16);
+        u8.set([...WATER_RGB, 255], o + 12); u16[o / 2 + 9] = 65535;
       });
       const b = p.sea0.voff;
       return { vertices: out, indices: new Uint32Array([b, b + 1, b + 2, b, b + 2, b + 3]) };
@@ -420,6 +535,13 @@
         chunks.push(c);
       }
       chunks.sort((a, b) => a.band - b.band || a.sector - b.sector || a.dc - b.dc);
+      // Detail texture layers: one per region in its band's array (none past the driver's limit).
+      const classes = CLASS_STEP.map(s => ({ step: s, n: (N - 1) / s + 1, count: 0 }));
+      for (const c of chunks) {
+        c.cls = CLASS_OF_BAND[c.band];
+        const C = classes[c.cls];
+        c.layer = C.count < maxLayers ? C.count++ : -1;
+      }
       let nv = 0, ni = 0;
       const bands = LODS.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), dmin: Infinity, chunks: 0 }));
       for (const c of chunks) {
@@ -439,7 +561,7 @@
       nv += 4; ni += 6;
       // The trees: one job, after the regions in view next door (it reads their tiles).
       const trees0 = { trees: true, state: treesOn && chunks.some(c => c.treeZone) ? 0 : 1, dc: 1800 };
-      return { serial, zone, ox, oy, sea, chunks, bands, sea0, trees0, nv, ni, left: chunks.length + 1 + (trees0.state ? 0 : 1), ms: performance.now() - t0 };
+      return { serial, zone, ox, oy, sea, chunks, bands, sea0, trees0, nv, ni, classes, left: chunks.length + 1 + (trees0.state ? 0 : 1), ms: performance.now() - t0 };
     }
     // Next to build: the sea plane once the regions in view are done; regions in view nearest first
     // (the trees once those nearer than 1.8 km are done), then the rest.
@@ -473,9 +595,10 @@
             continue;
           }
           if (c.sea) m = seaPlane(p);
-          else { const t = await tile(c.id); if (plan !== p) break; m = mesh(c, t, p.sea, false); }
-          self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, ms: performance.now() - b0, left: p.left },
-            [m.vertices, m.indices.buffer]);
+          let tex = null;
+          if (!c.sea) { const t = await tile(c.id); if (plan !== p) break; m = mesh(c, t, p.sea, false); if (t && c.layer >= 0) tex = detail(c, t, p.sea, p.light); }
+          self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, tex, ms: performance.now() - b0, left: p.left },
+            tex ? [m.vertices, m.indices.buffer, tex.data] : [m.vertices, m.indices.buffer]);
         }
       } catch (err) {
         self.postMessage({ type: 'error', message: String(err && err.message || err) });
@@ -493,12 +616,13 @@
         } else if (msg.type === 'zone') {
           base = msg.base;
           if (!index) { const res = await fetch(base + 'index.json'); index = res.ok ? await res.json() : { regions: {} }; biomes = biomeTable(index); }
-          canopyOn = msg.canopy !== false; treesOn = msg.trees !== false;
+          if (msg.maxLayers > 0) maxLayers = msg.maxLayers;
           plan = layout(msg.zone, msg.sea, msg.serial);
+          if (plan) plan.light = msg.light;
           if (!plan) { self.postMessage({ type: 'layout', serial: msg.serial, zone: msg.zone, empty: true }); return; }
           self.postMessage({ type: 'layout', serial: plan.serial, zone: plan.zone, origin: [plan.ox, plan.oy], nv: plan.nv, ni: plan.ni, chunks: plan.chunks.length,
-            tris: (plan.ni - 6) / 3, sea: { first: plan.sea0.ioff, count: 6 }, ms: plan.ms,
-            bands: plan.bands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors, dmin: B.dmin, chunks: B.chunks })) });
+            tris: (plan.ni - 6) / 3, sea: { first: plan.sea0.ioff, count: 6 }, ms: plan.ms, classes: plan.classes,
+            bands: plan.bands.map((B, i) => ({ first: B.first, count: B.count, sectors: B.sectors, dmin: B.dmin, chunks: B.chunks, cls: CLASS_OF_BAND[i] })) });
           if (up) pump();
         }
       } catch (err) {
@@ -517,7 +641,7 @@
       if (m.type === 'layout') {
         if (!L || m.serial !== L.serial) return;
         if (m.empty) { L.empty = true; return; }
-        Object.assign(L, { origin: m.origin, nv: m.nv, ni: m.ni, bands: m.bands, sea: m.sea, ready: true, pending: [], gpu: null, chunks: m.chunks, done: 0, upl: 0,
+        Object.assign(L, { origin: m.origin, nv: m.nv, ni: m.ni, bands: m.bands, sea: m.sea, classes: m.classes, ready: true, pending: [], gpu: null, chunks: m.chunks, done: 0, upl: 0,
           treesPending: null, trees: null, treeWedges: treeWedges() });
         stats.chunks = m.chunks; stats.tris = m.tris; stats.layoutMs = Math.round(m.ms); stats.built = 0; stats.uploaded = 0; stats.trees = 0;
         idle();
@@ -540,14 +664,18 @@
     return 440;
   }
   let serial = 0;
-  function ask(zone) {
-    const key = zone + (state.opts.canopy ? '+c' : '') + (state.opts.trees ? '+t' : '');
+  // The layout for a zone and the pass's light direction (the detail textures carry its light;
+  // the game has never been seen to change it).
+  function ask(zone, light) {
+    const key = zone + ' ' + light.map(v => v.toFixed(3)).join(',');
     if (state.asked === key) return;
     state.asked = key;
     freeGpu(state.layout);
     state.layout = { serial: ++serial, zone, ready: false, asked: performance.now() };
     stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0; stats.treesReadyMs = 0;
-    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: seaLevel(), serial: state.layout.serial, canopy: state.opts.canopy, trees: state.opts.trees });
+    let maxLayers = 256;
+    try { maxLayers = state.gl.getParameter(state.gl.MAX_ARRAY_TEXTURE_LAYERS) || 256; } catch {}
+    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: seaLevel(), serial: state.layout.serial, maxLayers, light });
   }
   // The worker builds only while the telescope is up; it hears where the view points.
   function view(up, bearing) {
@@ -613,6 +741,9 @@
   // points the engine projected itself; back-projected with a camera K metres
   // behind the pose, they must lie on the ground (GetTerrainHeightAt). Keeps
   // the K with the best fit, if clearly good; else K stays as it was.
+  // GetTerrainHeightAt is a call into the game, which may grow its memory: that
+  // would cut off the heap the pass is still reading, so the pass only copies the
+  // points and the projection for each K, and the heights are checked after the frame.
   function calibrate(i32, u32, f32, f) {
     const tris = i32[f + 25];
     const H = typeof window.GetTerrainHeightAt === 'function' ? window.GetTerrainHeightAt : Module._AK_GetTerrainHeightAt;
@@ -624,49 +755,63 @@
       if (X > 0 && X < w && Y > 0 && Y < h) pts.push([X, Y, Z]);
     }
     if (pts.length < 60) return false;
-    const score = k => {
-      const p = projection(i32, u32, f32, f, k);
-      if (!p) return -1;
-      let ok = 0;
-      for (const [X, Y, Z] of pts) {
-        const a1 = p.P0[0] - (X - ofx) * p.D[0], b1 = p.P0[1] - (X - ofx) * p.D[1], r1 = (X - ofx) * p.D[2] - p.P0[2] + ofx;
-        const a2 = p.P1[0] - (Y - ofy) * p.D[0], b2 = p.P1[1] - (Y - ofy) * p.D[1], r2 = (Y - ofy) * p.D[2] - p.P1[2] * Z - p.P1[3] + ofy;
-        const dd = a1 * b2 - b1 * a2, x = (r1 * b2 - b1 * r2) / dd, y = (a1 * r2 - r1 * a2) / dd;
-        if (Math.abs(H(x, y) - Z) < 16) ok++;
-      }
-      return ok / pts.length;
-    };
-    let best = state.k, bestScore = score(state.k);
-    for (let k = 40; k <= 240; k += 8) { const sc = score(k); if (sc > bestScore) { best = k; bestScore = sc; } }
-    for (let k = best - 7; k <= best + 7; k++) { const sc = score(k); if (sc > bestScore) { best = k; bestScore = sc; } }
-    if (bestScore >= 0.6) { state.k = best; stats.k = best; stats.calibrated = true; }
-    stats.calibrationScore = Math.round(bestScore * 100) / 100;
+    const proj = new Map();
+    for (let k = 33; k <= 247; k++) proj.set(k, projection(i32, u32, f32, f, k));
+    if (!proj.has(state.k)) proj.set(state.k, projection(i32, u32, f32, f, state.k));
+    setTimeout(() => {
+      if (state.stopped) return;
+      const score = k => {
+        const p = proj.get(k);
+        if (!p) return -1;
+        let ok = 0;
+        for (const [X, Y, Z] of pts) {
+          const a1 = p.P0[0] - (X - ofx) * p.D[0], b1 = p.P0[1] - (X - ofx) * p.D[1], r1 = (X - ofx) * p.D[2] - p.P0[2] + ofx;
+          const a2 = p.P1[0] - (Y - ofy) * p.D[0], b2 = p.P1[1] - (Y - ofy) * p.D[1], r2 = (Y - ofy) * p.D[2] - p.P1[2] * Z - p.P1[3] + ofy;
+          const dd = a1 * b2 - b1 * a2, x = (r1 * b2 - b1 * r2) / dd, y = (a1 * r2 - r1 * a2) / dd;
+          if (Math.abs(H(x, y) - Z) < 16) ok++;
+        }
+        return ok / pts.length;
+      };
+      let best = state.k, bestScore = score(state.k);
+      for (let k = 40; k <= 240; k += 8) { const sc = score(k); if (sc > bestScore) { best = k; bestScore = sc; } }
+      for (let k = best - 7; k <= best + 7; k++) { const sc = score(k); if (sc > bestScore) { best = k; bestScore = sc; } }
+      if (bestScore >= 0.6) { state.k = best; stats.k = best; stats.calibrated = true; }
+      stats.calibrationScore = Math.round(bestScore * 100) / 100;
+    }, 0);
     return true;
   }
 
   // ---------------------------------------------------------------- GL
+  // The far land: vertex colour and normal for the sea and any region without a detail texture;
+  // each land fragment otherwise takes its colour and normal from its region's detail texture.
   const VS = `#version 300 es
 precision highp float;precision highp int;
-in vec3 a_p;in vec4 a_c;in vec4 a_n;in vec2 a_q;
+in vec3 a_p;in vec4 a_c;in vec2 a_n;in float a_l;in vec2 a_q;
 uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
-uniform vec4 u_light;uniform vec3 u_sun;
-out float v_h;out vec3 v_rgb;out float v_dif;out float v_lit;out vec2 v_xy;out vec2 v_c;out float v_skip;
+uniform vec4 u_light;uniform vec3 u_sun;uniform vec2 u_uvs;
+out float v_h;out vec3 v_rgb;out vec3 v_n;out float v_dif;out float v_lit;out vec2 v_xy;out vec2 v_c;out float v_skip;out vec2 v_uv;out float v_layer;
 void main(){
  vec2 xy=a_p.xy-u_origin;
  float dist=dot(u_D,vec3(xy,1.0));
  float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,a_p.z,1.0));
  float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
  gl_Position=vec4(2.0*cx/u_size.x-dist,2.0*cy/u_size.y-dist,0.0,dist);
- v_h=a_p.z;v_rgb=a_c.rgb*255.0;v_xy=xy;v_skip=a_n.w;
+ // The layer is the same at every vertex of a region: a plain varying (a flat one costs a
+ // provoking-vertex pass on some drivers: measured +0.16 ms a frame).
+ v_h=a_p.z;v_rgb=a_c.rgb*255.0;v_xy=xy;v_skip=a_c.a;v_layer=a_l;
  v_c=vec2(1472.0*(a_q.x+0.5*a_q.y),-1274.7895*a_q.y)-u_origin;
- vec3 n=normalize(a_n.xyz);
- // As a mesh face's light in the pass (MESH_VS): diffuse and sun.
+ // The texel of tile point (i, j) is at local (16 i - 1024, 16 j - 1024), step and size in u_uvs.
+ v_uv=(xy-v_c)*u_uvs.x+u_uvs.y;
+ vec3 n=vec3(a_n,sqrt(max(0.0,1.0-dot(a_n,a_n))));v_n=n;
+ // The sea: as a mesh face's light in the pass (MESH_VS): diffuse and sun.
  v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
  v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
-  const FS = depth => `#version 300 es
-precision highp float;precision highp int;
-in float v_h;in vec3 v_rgb;in float v_dif;in float v_lit;in vec2 v_xy;in vec2 v_c;in float v_skip;
-uniform vec2 u_eye;uniform vec2 u_fade;uniform vec3 u_sky;uniform vec3 u_D;
+  // land: the far land's fragment shader (detail texture, the game's ground light); else the
+  // trees' and the sea's (vertex colour, a mesh face's light).
+  const FS = (depth, land) => `#version 300 es
+precision highp float;precision highp int;precision highp sampler2DArray;
+in float v_h;in vec3 v_rgb;in float v_dif;in float v_lit;in vec2 v_xy;in vec2 v_c;in float v_skip;${land ? 'in vec3 v_n;in vec2 v_uv;in float v_layer;' : ''}
+uniform vec2 u_eye;uniform vec2 u_fade;uniform vec3 u_sky;uniform vec3 u_D;${land ? 'uniform vec4 u_light;uniform bool u_tex;uniform bool u_sea;uniform sampler2DArray u_tx;' : ''}
 out uvec4 o;${depth}
 void main(){
  // The game draws its own region's map (the 2048 m square): never there.
@@ -689,11 +834,22 @@ void main(){
  fade=max(fade,smoothstep(0.75*u_fade.y,u_fade.y,L));
  if(fade>0.985)discard;
  ivec2 p=ivec2(gl_FragCoord.xy);
- uvec3 c=(uvec3(clamp(floor(mix(v_rgb,u_sky,fade)),0.0,255.0))*249u+1014u)>>11u;
- uint dif=uint(mix(v_dif,1.0,fade)*255.0);
- o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(dif<<16u)|(0x09u<<24u),floatBitsToUint(v_h),uint(v_lit),floatBitsToUint(fogW));
+${land ? ` vec3 rgb=v_rgb,n=v_n;float dif;uint lit;
+ if(u_sea){dif=v_dif;lit=uint(v_lit);}
+ else{
+  // The game's own ground light (groundLight in the worker; in the texture's alpha), and no
+  // sun word, as the game's terrain samples.
+  if(u_tex&&v_layer<65534.5){vec4 t=texture(u_tx,vec3(v_uv,floor(v_layer+0.5)));rgb=t.rgb*255.0;dif=t.a;}
+  else dif=clamp(-1.212+1.431*dot(n,u_light.xyz)+0.977*n.z,0.0,1.0);
+  lit=0u;}
+ // Toward the sky: the lit colour goes to the sky colour (the diffuse to 1, colour divided).
+ vec3 shown=mix(rgb*dif,u_sky,fade);float dd=max(mix(dif,1.0,fade),1.0/255.0);
+ uvec3 c=(uvec3(clamp(floor(shown/dd),0.0,255.0))*249u+1014u)>>11u;
+ uint dw=uint(dd*255.0);` : ` uvec3 c=(uvec3(clamp(floor(mix(v_rgb,u_sky,fade)),0.0,255.0))*249u+1014u)>>11u;
+ uint dw=uint(mix(v_dif,1.0,fade)*255.0);uint lit=uint(v_lit);`}
+ o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(dw<<16u)|(0x09u<<24u),floatBitsToUint(v_h),lit,floatBitsToUint(fogW));
  gl_FragDepth=depthAt(v_h,p.y);}`;
-  const UNIFORMS = ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_origin', 'u_light', 'u_sun', 'u_flip', 'u_eye', 'u_fade', 'u_sky'];
+  const UNIFORMS = ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_origin', 'u_light', 'u_sun', 'u_flip', 'u_eye', 'u_fade', 'u_sky', 'u_uvs', 'u_tex', 'u_sea', 'u_tx'];
 
   // Trees: four low shapes of 12 triangles each (36 vertices), one instanced draw per run of
   // sectors: the vertex shader picks the shape's vertex by gl_VertexID and the instance's type,
@@ -773,8 +929,7 @@ void main(){
   // Starts the compiles and links (terrain and trees); finishGl checks them (it waits if they are not done).
   function setupGl(gl, depth) {
     const g = { prog: gl.createProgram(), tree: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
-    const fs = FS(depth);
-    for (const [prog, vs] of [[g.prog, VS], [g.tree, TREE_VS()]]) {
+    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)]]) {
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const sh = gl.createShader(type);
         gl.shaderSource(sh, src); gl.compileShader(sh);
@@ -792,7 +947,10 @@ void main(){
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
     for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); }
-    for (const name of ['a_p', 'a_c', 'a_n', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
+    for (const name of ['a_p', 'a_c', 'a_n', 'a_l', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
+    // The detail textures sit on a unit the game never uses (it uses 0 to 5).
+    gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.useProgram(null);
+    g.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     for (const name of ['a_t0', 'a_t1', 'a_t2']) g.ta[name] = gl.getAttribLocation(g.tree, name);
     g.ready = true;
   }
@@ -833,18 +991,49 @@ void main(){
     const at = g.a;
     gl.enableVertexAttribArray(at.a_p); gl.vertexAttribPointer(at.a_p, 3, gl.FLOAT, false, VERT_BYTES, 0);
     gl.enableVertexAttribArray(at.a_c); gl.vertexAttribPointer(at.a_c, 4, gl.UNSIGNED_BYTE, true, VERT_BYTES, 12);
-    gl.enableVertexAttribArray(at.a_n); gl.vertexAttribPointer(at.a_n, 4, gl.BYTE, true, VERT_BYTES, 16);
+    gl.enableVertexAttribArray(at.a_n); gl.vertexAttribPointer(at.a_n, 2, gl.BYTE, true, VERT_BYTES, 16);
+    gl.enableVertexAttribArray(at.a_l); gl.vertexAttribPointer(at.a_l, 1, gl.UNSIGNED_SHORT, false, VERT_BYTES, 18);
     gl.enableVertexAttribArray(at.a_q); gl.vertexAttribPointer(at.a_q, 2, gl.SHORT, false, VERT_BYTES, 20);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, L.ni * 4, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    L.gpu = { gl, vao, vbuf, ibuf };
-    stats.gpuBytes = L.nv * VERT_BYTES + L.ni * 4 + (L.trees && L.trees.bytes || 0);
+    // Detail textures: per class, a colour and a normal array with every mip level, one layer a region.
+    const tex = [];
+    let texBytes = 0;
+    const prev = gl.getParameter(gl.ACTIVE_TEXTURE);
+    gl.activeTexture(gl.TEXTURE0 + TEX_UNIT);
+    for (const C of L.classes) {
+      if (!C.count) { tex.push(null); continue; }
+      const levels = Math.floor(Math.log2(C.n)) + 1;
+      {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        if (g.aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(ANISO, gl.getParameter(g.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RGBA8, C.n, C.n, C.count);
+        // uv of local x: ((x + 1024) / (16 step) + 0.5) / n.
+        tex.push({ t, uvs: [1 / (16 * C.step * C.n), (1024 / (16 * C.step) + 0.5) / C.n] });
+      }
+      for (let l = 0, m = C.n; l < levels; l++, m = Math.max(1, m >> 1)) texBytes += 4 * m * m * C.count;
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    gl.activeTexture(prev);
+    L.gpu = { gl, vao, vbuf, ibuf, tex };
+    stats.texBytes = texBytes; stats.texLayers = L.classes.map(C => C.count).join('/');
+    stats.gpuBytes = L.nv * VERT_BYTES + L.ni * 4 + texBytes + (L.trees && L.trees.bytes || 0);
   }
   function freeGpu(L) {
     const G = L && L.gpu, T = L && L.trees;
-    if (G && !G.gl.isContextLost()) { try { G.gl.deleteBuffer(G.vbuf); G.gl.deleteBuffer(G.ibuf); G.gl.deleteVertexArray(G.vao); } catch {} }
+    if (G && !G.gl.isContextLost()) {
+      try {
+        G.gl.deleteBuffer(G.vbuf); G.gl.deleteBuffer(G.ibuf); G.gl.deleteVertexArray(G.vao);
+        for (const T of G.tex) if (T) G.gl.deleteTexture(T.t);
+      } catch {}
+    }
     if (T && T.gl && !T.gl.isContextLost()) { try { T.gl.deleteBuffer(T.buf); T.gl.deleteVertexArray(T.vao); } catch {} }
     if (L) { L.gpu = null; L.trees = null; }
   }
@@ -856,12 +1045,30 @@ void main(){
     // The index buffer through the layout's own VAO (an element buffer can be bound nowhere else).
     gl.bindVertexArray(G.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, G.vbuf);
+    // Detail textures: plain bytes (no unpack buffer, no flips, rows of 4-byte texels); the
+    // game's unpack state is put back after.
+    const unpack = [gl.UNPACK_ALIGNMENT, gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_ROW_LENGTH, gl.UNPACK_IMAGE_HEIGHT, gl.UNPACK_SKIP_ROWS, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_IMAGES];
+    const saved = unpack.map(k => gl.getParameter(k)), pbo = gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING), prev = gl.getParameter(gl.ACTIVE_TEXTURE);
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    unpack.forEach((k, i) => gl.pixelStorei(k, i ? 0 : 4));
+    gl.activeTexture(gl.TEXTURE0 + TEX_UNIT);
     while (L.pending.length && performance.now() - t0 < UPLOAD_MS) {
       const m = L.pending.shift();
       gl.bufferSubData(gl.ARRAY_BUFFER, m.voff * VERT_BYTES, new Uint8Array(m.vertices));
       gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, m.ioff * 4, m.indices);
+      const T = m.tex && G.tex[m.tex.cls];
+      if (T) {
+        const data = new Uint8Array(m.tex.data);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, T.t);
+        let o = 0;
+        m.tex.sizes.forEach((sz, l) => { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, l, 0, 0, m.tex.layer, sz, sz, 1, gl.RGBA, gl.UNSIGNED_BYTE, data, o); o += sz * sz * 4; });
+      }
       L.upl++; stats.uploaded = L.upl;
     }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    gl.activeTexture(prev);
+    unpack.forEach((k, i) => gl.pixelStorei(k, saved[i]));
+    if (pbo) gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     if (L.upl === L.chunks + 1 && !stats.allLoadedMs) stats.allLoadedMs = Math.round(performance.now() - L.asked);
@@ -933,6 +1140,7 @@ void main(){
     return [184, 212, 237];
   }
   function draw(gl, framePtr, depth) {
+    state.stopped = false;
     if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
     const up = telescopeUp();
     if (!up) { if (state.telescopeWas) { state.telescopeWas = false; view(false, state.lastBearing); } return; }
@@ -942,10 +1150,10 @@ void main(){
     const zone = window.ak_wsState && typeof window.ak_wsState.currentZoneId === 'string' ? window.ak_wsState.currentZoneId : '';
     if (!zone) return;
     stats.zone = zone;
-    ask(zone);
-    const L = state.layout;
     const heap = Module.HEAPU8.buffer, i32 = new Int32Array(heap), u32 = new Uint32Array(heap), f32 = new Float32Array(heap);
     const f = framePtr >> 2, w = i32[f], h = i32[f + 1];
+    ask(zone, [f32[f + 13], f32[f + 14], f32[f + 15]]);
+    const L = state.layout;
     if (!i32[f + 5]) return;   // the telescope view is a perspective one
     const key = w + 'x' + h;
     if (state.calibratedFor !== key && calibrate(i32, u32, f32, f)) state.calibratedFor = key;
@@ -953,7 +1161,6 @@ void main(){
     if (!p) { stats.skipped++; return; }
     const ofx = f32[f + 20];
     const ac = columnBearing(p, w / 2, ofx);
-    stats.bearing = Math.round(ac * 1000) / 1000;
     if (!state.lastView || now - state.lastView > VIEW_MS && Math.abs(wrapAngle(ac - state.lastBearing)) > 0.05 || now - state.lastView > 2000) view(true, ac);
     if (!L || !L.ready || !L.gpu || L.zone !== zone) { stats.skipped++; return; }
     const g = program(gl);
@@ -972,7 +1179,10 @@ void main(){
     gl.uniform2f(g.u.u_fade, FADE_AIR, FADE_TO);
     const sky = skyColour();
     gl.uniform3f(g.u.u_sky, sky[0], sky[1], sky[2]);
+    gl.uniform1i(g.u.u_sea, 0);
     gl.bindVertexArray(L.gpu.vao);
+    const prevUnit = gl.getParameter(gl.ACTIVE_TEXTURE);
+    let boundCls = -1;
     // Which bearing sectors of each band can be in view: the screen's edge columns on the ground,
     // seen from the region's centre (the layout's origin), widened by each band's own margin.
     const a0 = columnBearing(p, 0, ofx), a1 = columnBearing(p, w, ofx);
@@ -983,6 +1193,16 @@ void main(){
     const step = 2 * Math.PI / SECTORS;
     for (const B of L.bands) {
       if (!B.count) continue;
+      if (B.cls !== boundCls) {
+        // This band's detail texture array.
+        boundCls = B.cls;
+        const T = L.gpu.tex[B.cls];
+        gl.uniform1i(g.u.u_tex, T ? 1 : 0);
+        if (T) {
+          gl.uniform2f(g.u.u_uvs, T.uvs[0], T.uvs[1]);
+          gl.activeTexture(gl.TEXTURE0 + TEX_UNIT); gl.bindTexture(gl.TEXTURE_2D_ARRAY, T.t);
+        }
+      }
       const margin = (rE + 850) / B.dmin >= 1 ? Math.PI : Math.asin((rE + 850) / B.dmin);
       const hw = half + margin;
       if (hw >= Math.PI * 0.97) { range(B.first, B.count); continue; }
@@ -993,11 +1213,13 @@ void main(){
       else if (s1 >= SECTORS) { span(s0, SECTORS - 1); span(0, s1 - SECTORS); }
       else span(s0, s1);
     }
+    gl.uniform1i(g.u.u_sea, 1); gl.uniform1i(g.u.u_tex, 0);
     range(L.sea.first, L.sea.count);
     gl.bindVertexArray(null);
+    gl.activeTexture(prevUnit);
     stats.draws++; stats.calls = calls; stats.drawnTris = drawn / 3;
     stats.treeCalls = 0; stats.drawnTrees = 0;
-    if (L.trees && L.trees.count && api.drawTrees) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+    if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
   }
   // The trees: the bearing sectors whose stretch of the tree ring is in view from the eye, in runs.
   function drawTrees(gl, g, L, p, ac, half, size, f32, i32, f, sky) {
@@ -1046,6 +1268,7 @@ void main(){
     stats.treeCalls = calls; stats.drawnTrees = drawn;
   }
   function stop() {
+    state.stopped = true;
     if (state.worker) { try { state.worker.terminate(); } catch {} }
     const shown = !!(state.layout && state.layout.gpu) && telescopeUp();
     freeGpu(state.layout);
@@ -1058,12 +1281,5 @@ void main(){
     if (shown) redraw();
   }
 
-  // Testing: setOptions({ canopy, trees }) builds the far land again with or without them;
-  // drawTrees = false only stops drawing the trees already built.
-  function setOptions(o) {
-    if (o && typeof o.canopy === 'boolean') state.opts.canopy = o.canopy;
-    if (o && typeof o.trees === 'boolean') state.opts.trees = o.trees;
-    return { ...state.opts };
-  }
-  const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, error: '', setOptions, drawTrees: true };
+  const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, error: '' };
 })();
