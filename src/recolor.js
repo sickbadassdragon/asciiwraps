@@ -351,6 +351,104 @@ function splitForOrigins(css) {
   }
 }
 
+// ---------------------------------------------------------------- theme stylesheet filter
+// A theme's stylesheet (not the player's own custom.css) may only load files
+// the app answers from disk: data: URLs, references inside the page (#id),
+// and addresses under the two folders a theme's assets are served at,
+//   https://asciilands.io/play/theme/...      (assets\theme\ )
+//   https://asciilands.io/play/modfonts/...   (assets\modfonts\ )
+// written in full or relative to the page (theme/..., modfonts/...).
+// Everything else is taken out: every @import, and each declaration that
+// names any other address in url() or image-set(). Unreadable parts of the
+// sheet that mention an address go too. Returns { css, stripped } where
+// stripped lists what was taken out (empty: css is the text as given).
+const LOCAL_ROOT = 'https://asciilands.io/play/';
+const LOCAL_ORIGIN = new URL(LOCAL_ROOT).origin;
+const LOCAL_PATHS = ['/play/theme/', '/play/modfonts/'];
+
+function localUrl(ref) {
+  const text = ref.trim();
+  if (/^data:/i.test(text) || /^#[^\s]*$/.test(text)) return true;
+  let u;
+  try { u = new URL(text, LOCAL_ROOT); } catch { return false; }
+  return u.origin === LOCAL_ORIGIN && LOCAL_PATHS.some(p => u.pathname.startsWith(p));
+}
+
+// CSS escapes (\75rl, \69mport) read as the characters they stand for, so an
+// escaped name is seen the way the browser sees it.
+function unescapeCss(text) {
+  return text.replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?|\\([^\n\r\f0-9a-fA-F])/g, (_m, hex, ch) => {
+    if (!hex) return ch;
+    const code = parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '�';
+  });
+}
+
+const URL_FN = /url\(\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|([^"'()\s]*))\s*\)/iy;
+const URL_START = /(?<![\w-])url\(/gi;
+const IMAGE_SET = /(?<![\w-])(?:-webkit-)?image-set\(/i;
+const QUOTED = /(type\(\s*)?(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)')/gi;
+
+// Every address a piece of CSS text can load. A url( inside an address
+// already read (an SVG data: URL naming its own filter) is part of it.
+function urlRefs(raw) {
+  const text = unescapeCss(raw.replace(/\/\*[\s\S]*?\*\//g, ' '));
+  const refs = [];
+  let m, end = 0;
+  URL_START.lastIndex = 0;
+  while ((m = URL_START.exec(text))) {
+    if (m.index < end) continue;
+    URL_FN.lastIndex = m.index;
+    const hit = URL_FN.exec(text);
+    if (!hit) { refs.push('url( that could not be read'); continue; }
+    refs.push(hit[1] ?? hit[2] ?? hit[3] ?? '');
+    end = URL_FN.lastIndex;
+  }
+  if (IMAGE_SET.test(text)) {
+    QUOTED.lastIndex = 0;
+    while ((m = QUOTED.exec(text))) if (!m[1]) refs.push(m[2] ?? m[3] ?? '');
+  }
+  return refs;
+}
+
+function filterThemeCss(css) {
+  let ast;
+  try { ast = parse(css); } catch { return { css: '', stripped: ['the whole stylesheet (it could not be read)'] }; }
+  const stripped = [];
+  const remove = [];
+  const short = text => (text.length > 120 ? text.slice(0, 117) + '...' : text);
+  csstree.walk(ast, {
+    enter(node, item, list) {
+      if (node.type === 'Atrule' && unescapeCss(node.name).toLowerCase().replace(/^-[a-z]+-/, '') === 'import') {
+        stripped.push('@import ' + short(node.prelude ? csstree.generate(node.prelude) : ''));
+        if (list) remove.push([list, item]);
+        return csstree.walk.skip;
+      }
+      if (node.type === 'Declaration') {
+        const value = node.value.type === 'Raw' ? node.value.value : csstree.generate(node.value);
+        const bad = urlRefs(value).filter(ref => !localUrl(ref));
+        if (bad.length) {
+          for (const ref of bad) stripped.push(`${node.property}: ${short(ref)}`);
+          if (list) remove.push([list, item]);
+        }
+        return csstree.walk.skip;
+      }
+      // Text the parser could not read may still be read by the browser.
+      if (node.type === 'Raw' && list) {
+        const bad = urlRefs(node.value).filter(ref => !localUrl(ref));
+        if (bad.length || /@\s*import/i.test(unescapeCss(node.value))) {
+          stripped.push('unreadable CSS naming ' + (bad.length ? short(bad[0]) : '@import'));
+          remove.push([list, item]);
+        }
+      }
+      return undefined;
+    },
+  });
+  if (!stripped.length) return { css, stripped };
+  for (const [list, item] of remove) list.remove(item);
+  return { css: csstree.generate(ast), stripped };
+}
+
 function normalizePalette(input) {
   const palette = { ...DEFAULT_PALETTE };
   if (input && typeof input === 'object') {
@@ -364,5 +462,5 @@ function normalizePalette(input) {
 }
 
 module.exports = {
-  buildOverride, buildDetailed, boostCss, splitForOrigins, normalizePalette, remapValue, mapColor, DEFAULT_PALETTE,
+  buildOverride, buildDetailed, boostCss, splitForOrigins, filterThemeCss, normalizePalette, remapValue, mapColor, DEFAULT_PALETTE,
 };

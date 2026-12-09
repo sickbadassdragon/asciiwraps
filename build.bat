@@ -3,7 +3,8 @@ setlocal EnableExtensions
 rem ------------------------------------------------------------------------
 rem  Builds Asciilands Desktop from this folder into a zip in dist\.
 rem
-rem    build.bat                        every theme in themes\
+rem    build.bat                        every theme in themes\ (the zip's
+rem                                     name ends in -local: keep it to yourself)
 rem    build.bat --public               only the themes shared in the
 rem                                     project's source (official releases)
 rem    build.bat --copy-to-documents    also put a copy of the zip in
@@ -65,7 +66,17 @@ if errorlevel 1 (
   goto failed
 )
 
-rem ---- 3-5. Build, leak check, zip, checksum
+rem ---- 3. The source itself: nothing from optional local extras in any
+rem      file git would share (passes when there is no local term list)
+echo.
+call node scripts\leak-check.js --repo
+if errorlevel 1 (
+  echo.
+  echo  The repository leak check found something: see the lines marked LEAK.
+  goto failed
+)
+
+rem ---- 4-6. Build, leak check of the app, zip, checksum
 echo.
 call node scripts\build.js %*
 if errorlevel 1 goto failed

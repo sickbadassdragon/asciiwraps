@@ -14,7 +14,8 @@ the app is called **Asciilands Desktop**.
 - Themes for the menus and HUD (fonts, colours, images, sounds, music) that switch live
 - `mods\custom.css` for your own tweaks, applied as soon as you save
 - Position readout under the minimap
-- Frame rate cap in even steps of your refresh rate
+- Frame rate cap in even steps of your refresh rate (never below 20 fps: the game's loop also sends
+  your position, 20 times a second)
 - Game performance patches (interior view and Dollhouse mask, HUD and timer updates, menu closing,
   world effects, worn ground, region crossings), with no change to anything sent to the server and
   switchable in the Performance menu. Crossing into a large town froze for about 1.1 s; now about 0.5 s
@@ -29,10 +30,12 @@ Requirements: Windows 10/11 (64-bit) and [Node.js LTS](https://nodejs.org/) (def
 1. Get the code: **Code > Download ZIP** and extract it, or
    `git clone https://github.com/sickbadassdragon/asciiwraps.git`.
 2. Run `build.bat`. The first run downloads Electron and the build tools (~300 MB, a few minutes).
-3. The output is `dist\Asciilands-Desktop-<version>-win-x64.zip`, with its checksum in
+3. The output is `dist\Asciilands-Desktop-<version>-win-x64-local.zip`, with its checksum in
    `dist\SHA256SUMS.txt`.
 
-`build.bat --public` builds exactly what is published on Releases (only the themes in this repo).
+`build.bat --public` builds exactly what is published on Releases (only the themes in this repo),
+named `Asciilands-Desktop-<version>-win-x64.zip`. A build without `--public` takes every theme in
+your `themes\` folder, including ones you may not share, so its name ends in `-local`.
 Your own build's checksum will differ from the release's, because zips record file times.
 
 Troubleshooting:
@@ -42,8 +45,10 @@ Troubleshooting:
 - **Download errors:** delete `node_modules` and run `build.bat` again.
 
 > [!TIP]
-> **Prefer the prebuilt app?** Download the zip from [Releases](../../releases), extract it and run
-> `Asciilands Desktop.exe`. Windows may show "Windows protected your PC" because the app isn't
+> **Prefer the prebuilt app?** From [Releases](../../releases), download either
+> `Asciilands-Desktop.exe` (one file, nothing to extract; its mods folder is in
+> `%APPDATA%\Asciilands Desktop\mods`) or the zip (extract it and run `Asciilands Desktop.exe`;
+> `themes\` and `mods\` sit beside it). Windows may show "Windows protected your PC" because the app isn't
 > code-signed: choose **More info > Run anyway**.
 
 ## Using the app
@@ -52,15 +57,20 @@ Troubleshooting:
 Asciilands Desktop\
   Asciilands Desktop.exe
   themes\        installed themes, one folder each
-  mods\          your custom.css and file overrides
+  mods\          your custom.css and file overrides (not in the zip, so updates keep them)
 ```
 
 - **Theme:** Alt > Mods > Theme. **Original** is the unmodified game.
 - **Your CSS:** Alt > Mods > Edit custom.css. It applies on top of any theme.
 - **Overriding a theme's file:** put a file at `mods\themes\<theme>\<same path>`.
-- **Turning everything off:** Alt > Mods > Enable mods.
+- **Turning things off:** Alt > Mods > Enable mods turns off the theme, your CSS and file overrides,
+  theme audio and the position readout. The frame rate cap, the game performance patches and
+  "Open panels instantly" have their own switches in the Performance menu.
+- **Mods folder:** `mods\` beside the exe when the app can write there; otherwise (a read-only
+  folder) `%APPDATA%\Asciilands Desktop\mods`. Alt > Mods > Open mods folder opens the one in use.
 - **Logins and settings** are kept in `%APPDATA%\Asciilands Desktop`, not in the app folder.
-- **Updating:** extract the new zip over the old folder.
+- **Updating:** extract the new zip over the old folder. Your `mods\` files are kept (the zip only
+  has `mods\README.txt`).
 - **Uninstalling:** delete the folder, and `%APPDATA%\Asciilands Desktop` too if you want your
   login and settings gone.
 
@@ -70,7 +80,8 @@ Asciilands Desktop\
 |---|---|
 | `play.bat` (or `npm start`) | Run from source, using the repo's `themes\` and `mods\` |
 | `npm run check` | Syntax-check every script |
-| `build.bat` | Build a release zip (leak check included) |
+| `npm run leak-check:repo` | Check every file git would share against the optional local term list (passes without one) |
+| `build.bat` | Build a release zip (both leak checks included) |
 
 | Path | Contents |
 |---|---|

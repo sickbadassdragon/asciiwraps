@@ -16,7 +16,11 @@ if exist "node_modules\electron\package.json" if exist "node_modules\css-tree\pa
 echo  First start: installing what the app needs (1-3 minutes).
 echo  Lines starting with "npm warn" are normal.
 echo.
-call npm install --no-audit --no-fund
+if exist "package-lock.json" (
+  call npm ci --no-audit --no-fund
+) else (
+  call npm install --no-audit --no-fund
+)
 if errorlevel 1 (
   echo.
   echo  Installing failed. Check your internet connection and try again.

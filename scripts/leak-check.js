@@ -1,22 +1,27 @@
 'use strict';
-/* Leak check: makes sure the packaged app contains nothing from the local,
-   personal extras. It reads every file the app adds to Electron (the app
-   archive, the themes and mods folders, any other file that is not part of
-   Electron itself) and looks, case-insensitively, for their names. Electron's
-   own files are skipped: they are the same for every Electron app.
+/* Leak check: makes sure nothing from optional local extras (not part of
+   this repository) ends up in the packaged app or in the repository.
 
-   A match fails the build unless it is on the allowlist below: known, harmless
-   uses such as the game's own function or sound names.
+   App mode reads every file the app adds to Electron (the app archive, the
+   themes and mods folders, any other file that is not part of Electron
+   itself) and looks, case-insensitively, for a list of terms. Electron's own
+   files are skipped: they are the same for every Electron app.
+   Repo mode (--repo) reads every file git would share: the tracked files and
+   new ones that are not ignored (git ls-files), names and text.
 
-   Usage: node scripts/leak-check.js "<folder with Asciilands Desktop.exe>" */
+   A match fails unless it is on the allowlist: known, harmless uses.
+
+   Usage: node scripts/leak-check.js "<folder with Asciilands Desktop.exe>"
+          node scripts/leak-check.js --repo          (npm run leak-check:repo) */
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
-// The names looked for and the known harmless matches come from a private
-// file, personal/leak-config.js, that is never committed: { terms: [...],
-// allow: [{ file: RegExp, line: string or RegExp, why }] }. Each term is
-// matched with "-", "_", a space or nothing between its words. Without that
-// file there is nothing to look for and the check passes.
+// The terms and the allowlist come from a local file that is never committed
+// (personal/leak-config.js): { terms: [...], allow: [{ file: RegExp, line:
+// string or RegExp, why }] }. Each term is matched with "-", "_", a space or
+// nothing between its words. Without that file there is nothing to look for
+// and the check passes.
 let config = { terms: [], allow: [] };
 try { config = require(path.join(__dirname, '..', 'personal', 'leak-config.js')); } catch {}
 const TERMS = config.terms || [];
@@ -146,6 +151,34 @@ function check(appDir, projectRoot = path.join(__dirname, '..')) {
   return { findings, scanned };
 }
 
+// Repo mode: every file git would share, as it is on disk now. Returns null
+// when this is not a git checkout or git cannot be run.
+function checkRepo(projectRoot = path.join(__dirname, '..')) {
+  let listed;
+  try {
+    listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+      { cwd: projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+  } catch {
+    return null;
+  }
+  const findings = [];
+  let scanned = 0;
+  for (const rel of [...new Set(listed.split('\0').filter(Boolean))]) {
+    const full = path.join(projectRoot, rel);
+    let stat;
+    try { stat = fs.statSync(full); } catch { continue; }   // deleted, not yet committed
+    if (!stat.isFile()) continue;
+    scanned++;
+    scanName(rel, findings);
+    const base = path.basename(rel);
+    const ext = path.extname(rel).toLowerCase();
+    if (TEXT_TYPES.has(ext) || (base.startsWith('.') && !path.extname(base.slice(1)))) {
+      scanText(rel, fs.readFileSync(full, 'utf8'), findings);
+    }
+  }
+  return { findings, scanned };
+}
+
 function report({ findings, scanned }) {
   const bad = findings.filter(f => !f.allowed);
   const ok = findings.filter(f => f.allowed);
@@ -156,11 +189,22 @@ function report({ findings, scanned }) {
 }
 
 if (require.main === module) {
-  const dir = process.argv[2];
-  if (!dir || !fs.existsSync(dir)) { console.error('Usage: node scripts/leak-check.js "<app folder>"'); process.exit(2); }
-  const result = report(check(path.resolve(dir)));
+  const arg = process.argv[2];
+  if (arg === '--repo') {
+    const found = checkRepo();
+    if (!found) {
+      console.log('Leak check (repository): not a git checkout, or git is not installed; nothing to check.');
+      process.exit(0);
+    }
+    const result = report(found);
+    console.log(result.text.replace(/^Leak check:/, 'Leak check (repository):'));
+    if (!TERMS.length) console.log('  (no local term list here, so there was nothing to look for)');
+    process.exit(result.failed ? 1 : 0);
+  }
+  if (!arg || !fs.existsSync(arg)) { console.error('Usage: node scripts/leak-check.js "<app folder>"  or  node scripts/leak-check.js --repo'); process.exit(2); }
+  const result = report(check(path.resolve(arg)));
   console.log(result.text);
   process.exit(result.failed ? 1 : 0);
 }
 
-module.exports = { check, report, TERMS, ALLOW };
+module.exports = { check, checkRepo, report, TERMS, ALLOW };

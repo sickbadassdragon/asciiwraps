@@ -8,11 +8,19 @@ writing; function names are the game's own.
 
 Ground rules for every change:
 
-- Nothing that is sent to the game's server is changed, added or removed. No game state is changed.
+- No message to the game's server is made up, altered or automated: everything sent is something
+  the player did, in the game's own format, through the game's own code, and the server still
+  decides. The few places where a player's input reaches the server differently from the served
+  client are named in their sections: forge presses the client wrongly held back now go through
+  (`forge-clock`, `forge-keys`), and clicks on an instant panel's placeholder wait for the real
+  panel. The frame-rate limit never goes below 20 frames a second, because the game's loop also
+  sends the player's position.
+- No game state is changed.
 - A change to the game's code is a small text edit applied while the script loads. It finds its
   target by exact text. If the text is not there (the game changed), the edit is skipped as a whole,
   with one console note, and the game's code runs as served.
-- Each part can be switched off. All the performance edits also check `window.__asciilandsPerfOff`
+- Each part can be switched off (the GPU and background-throttling settings in
+  [App and Chromium settings](#app-and-chromium-settings) only by a command-line switch). All the performance edits also check `window.__asciilandsPerfOff`
   at run time; when the switch is off they run the game's own code at once, without a reload.
 
 ## In short
@@ -565,9 +573,9 @@ Each part alone outside (interior, HUD, timers, containment): 119.7-119.9 fps, o
 all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,800 setter calls a
 30 s block (90-94 %).
 
-- **Themes:** Original 6.18 ms other; Deepwoken with its audio 6.17-6.24 ms, without 6.17 ms.
-  Renderer CPU 4.4 % (Original) against 5.9-6.1 % (Deepwoken), the same with and without its
-  audio.
+- **Themes:** Original 6.18 ms other; a full theme with its own sounds and music 6.17-6.24 ms,
+  without its audio 6.17 ms. Renderer CPU 4.4 % (Original) against 5.9-6.1 % (the full theme), the
+  same with and without its audio.
 - **World effects:** five alternating 30 s blocks with the effects parts on and off: other
   6.64-6.71 ms against 6.69 ms. There was no fire in view (torches only, which already made one
   depth test each) and no rune, so this spot does not exercise them. Offline (the game's

@@ -44,11 +44,20 @@
 
    Runs in the page's own world. Waits for the overlay to exist; does nothing
    if the methods are not found. window.__hudDedup.stop() puts the game's own
-   methods back; running this again turns it back on. */
+   methods back; running this again turns it back on. Switching off and on
+   any number of times leaves at most one layer of this script's own around
+   each method.
+
+   window.__asciilandsPerfOff.hud (or .all), set at any time, turns off all
+   of the above at once without a reload: every wrapped setter runs the
+   game's own each call, begin and append call the game's own, finish only
+   passes the call on, and the label measuring in ui-game.js runs every time.
+   Clearing it turns everything back on. */
 (() => {
   if (window.__hudDedup) { window.__hudDedup.start(); return true; }
 
   const NOTE = '[Asciilands Desktop] ';
+  const perfOff = () => { const o = window.__asciilandsPerfOff; return !!(o && (o.all || o.hud)); };
   const zoneName = online => {
     const api = window.Browserlands && window.Browserlands.state;
     const zone = api && typeof api.legacy === 'function' ? api.legacy() : null;
@@ -160,7 +169,7 @@
         stats.calls++;
         let key = null;
         if (this === o && (!spec.when || spec.when(args))) { try { key = keyOf(args); } catch { key = null; } }
-        if (on && key && lastKey && sameList(key, lastKey)) {
+        if (on && key && lastKey && sameList(key, lastKey) && !perfOff()) {
           let now = null;
           try { now = spec.read(o); } catch {}
           if (now && sameList(now, lastState)) { stats.skipped++; return undefined; }
@@ -307,8 +316,12 @@
   // entries, possibly with ui-game.js's hook around it) runs.
   function makeFinish(inner, isBuildings) {
     let lastActive = -1;
+    const frame = { open: false, ours: false };   // a frame begun by this script's begin
     const finish = function () {
-      if (finish.__on && this && this.container) {
+      const ours = frame.ours;
+      frame.open = false;
+      frame.ours = false;
+      if (finish.__on && ours && this && this.container) {
         const want = this.active > 0 ? '' : 'none';
         if (this.container.style.display !== want) { this.container.style.display = want; if (isBuildings) dirty = true; }
         if (isBuildings) {
@@ -320,10 +333,15 @@
     };
     finish.__hudDedup = true;
     finish.__on = true;
+    finish.__frame = frame;
     return finish;
   }
 
   const parts = [];                 // { obj, name, mine, game } for putting back
+  // obj -> this script's finish that stop() had to leave inside ui-game.js's
+  // hook (passing calls through). Switching back on uses it again instead of
+  // wrapping the hook in one more layer.
+  const kept = new WeakMap();
   function replaceLabels(o) {
     const sets = [
       ['buildings', buildingsBegin, buildingsAppend],
@@ -340,10 +358,33 @@
       const finishOk = isKnown(key + '.finish', obj.finish) || (obj.finish && /\btidy\(/.test(Function.prototype.toString.call(obj.finish)));
       if (!isKnown(key + '.begin', obj.begin) || !isKnown(key + '.append', obj.append) || !finishOk) continue;
       const game = { begin: obj.begin, append: obj.append, finish: obj.finish };
-      const mine = { begin, append, finish: makeFinish(obj.finish, key === 'buildings') };
-      begin.__hudDedup = append.__hudDedup = true;
+      const reused = kept.get(obj) || null;
+      kept.delete(obj);
+      const finish = reused || makeFinish(obj.finish, key === 'buildings');
+      finish.__on = true;
+      const frame = finish.__frame;
+      let lost = false;
+      const myBegin = function () {
+        // This script's finish did not run after the last frame it began:
+        // it is no longer inside whatever finish is now. The game's own
+        // begin and append are used for this object from then on.
+        if (frame.open && frame.ours && !lost) {
+          lost = true;
+          if (obj.begin === myBegin) obj.begin = game.begin;
+          if (obj.append === myAppend) obj.append = game.append;
+          note('hud-dedup: ' + key + '.finish was replaced; the game\'s own label methods are used');
+        }
+        frame.open = true;
+        frame.ours = !lost && !perfOff();
+        return (frame.ours ? begin : game.begin).apply(this, arguments);
+      };
+      const myAppend = function () {
+        return (frame.ours ? append : game.append).apply(this, arguments);
+      };
+      myBegin.__hudDedup = myAppend.__hudDedup = true;
+      const mine = { begin: myBegin, append: myAppend, finish };
       for (const name of ['begin', 'append', 'finish']) {
-        obj[name] = mine[name];
+        if (!(name === 'finish' && reused)) obj[name] = mine[name];
         parts.push({ obj, name, mine: mine[name], game: game[name] });
       }
       stats.wrapped.push(key + '.begin/append/finish');
@@ -357,7 +398,7 @@
   window.__asciilandsHudTidy = {
     skip() {
       const off = window.__asciilandsPerfOff;
-      if (!on || !hudOn || (off && (off.all || off.hud))) { stats.labels.tidy++; return false; }
+      if (!on || !hudOn || (off && (off.all || off.hud))) { stats.labels.tidy++; dirty = true; return false; }
       const now = performance.now();
       if (!dirty && now - tidyAt < 500 && innerWidth === tidyW && innerHeight === tidyH) { stats.labels.tidySkipped++; return true; }
       dirty = false; tidyAt = now; tidyW = innerWidth; tidyH = innerHeight;
@@ -403,10 +444,11 @@
     timer = null;
     if (overlay) for (const [name, fn] of saved) if (overlay[name] && overlay[name].__hudDedup) overlay[name] = fn;
     // Where ui-game.js has since hooked around our finish, ours stays inside
-    // its hook but only passes the call through.
+    // its hook but only passes the call through; it is kept to be used again.
     for (const p of parts) {
       if (p.mine.__on !== undefined) p.mine.__on = false;
       if (p.obj[p.name] === p.mine) p.obj[p.name] = p.game;
+      else if (p.name === 'finish') kept.set(p.obj, p.mine);
     }
     parts.length = 0;
     saved.clear();

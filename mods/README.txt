@@ -25,9 +25,11 @@ the easiest fix is a rule in custom.css here, which wins over the theme's.
 Changes show up as soon as you save a file. Replaced images need a reload
 (Ctrl+Shift+R).
 
-Where this folder is: "mods" beside "Asciilands Desktop.exe". If the app's
-folder cannot be written to, %APPDATA%\Asciilands Desktop\mods is used
-instead. Alt > Mods > Open mods folder always opens the one in use.
+Where this folder is: "mods" beside "Asciilands Desktop.exe", when the app
+can write there. If it cannot (a read-only folder), %APPDATA%\Asciilands
+Desktop\mods is used instead. Alt > Mods > Open mods folder always opens the
+one in use. A new version of the app is extracted over the old folder and
+only brings this README, so everything else here stays.
 
 In the world the game keeps Alt for itself (hold Alt to free the mouse), so
 Ctrl+Shift+M opens the app's whole menu where the mouse is. The game never
@@ -38,10 +40,10 @@ What can be in this folder
 --------------------------
   active-theme.json   which theme is on, written by Alt > Mods > Theme:
                         { "theme": "arcane" }   or   { "theme": "original" }
-                      Without it, Deepwoken is on if it is installed,
-                      otherwise Original. "original" is the game exactly as
-                      it comes, with no theme.
-  custom.css          your own stylesheet, on top of the theme.
+                      Without it, Original is on. "original" is the game
+                      exactly as it comes, with no theme.
+  custom.css          your own stylesheet, on top of the theme (made by
+                      Alt > Mods > Edit custom.css if it is not there).
   palette.json        your own panel colour, used instead of the theme's.
   assets\             your own images, fonts and sounds (see below).
   themes\<id>\        files that replace a theme's own, at the same paths:
@@ -57,7 +59,7 @@ own rules on equal terms; a rule marked !important always wins, even over the
 game's !important. Keep variable overrides under html:root (plain :root
 loses to the game's own rules), for example:
 
-  html:root { --dw-bar-text: 1; }
+  html:root { --hud-accent: #7fd4ff; }
 
 Some ideas to copy in (each one on its own):
 
@@ -130,6 +132,10 @@ A theme's own pictures, sounds and music live under its assets\theme\
 (the game never asks for /play/theme/...; the theme's stylesheet and sound
 lists do). Fonts go in assets\modfonts\ and are named in custom.css with
   src: url("https://asciilands.io/play/modfonts/myfont.ttf");
+Those two folders are always answered from disk: a file that is not there
+gets "not found", and the game's server is never asked for it. A theme's
+stylesheet may only load files from them (or data: URLs); see the theme
+format document for the rule. Your own custom.css here is not limited.
 
 
 Theme sounds and music
@@ -168,6 +174,9 @@ To move or restyle it, add rules to custom.css, for example:
 
 Turning it all off
 ------------------
-Alt > Mods > Enable mods turns off the theme and your own files together.
-Alt > Mods > Theme > Original turns off just the theme. Alt > Mods > Theme
-sounds and music turns off just the theme's audio.
+Alt > Mods > Enable mods turns off the theme and your own files together
+(and the theme's audio and the position readout). Alt > Mods > Theme >
+Original turns off just the theme. Alt > Mods > Theme sounds and music turns
+off just the theme's audio. The frame rate limit, the game performance
+patches and Open panels instantly have their own switches in the
+Performance menu.

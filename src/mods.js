@@ -44,7 +44,9 @@ const SAFE_PATH = /^[A-Za-z0-9._\-/]+$/;
 const readFile = file => new Promise((ok, fail) => fs.readFile(file, (err, data) => (err ? fail(err) : ok(data))));
 const sha1 = text => crypto.createHash('sha1').update(text).digest('hex');
 
-const DEFAULT_THEME = 'deepwoken';      // used when installed and nothing was chosen yet
+// The theme used when nothing was chosen yet (no active-theme.json): Original
+// (null) unless optional local extras name another (setDefaultTheme).
+let defaultTheme = null;
 const modsDir = paths.modsDir;
 const themesDir = paths.themesDir;
 const cssFile = path.join(modsDir, 'custom.css');
@@ -61,16 +63,20 @@ let onThemeChange = null;           // main.js: rebuild the menu, offer a reload
 let gameContents = null;            // the main game page: the only one that gets asset overrides
 const pages = new Map();            // webContents -> { sheets, queue, ... }
 const served = new Map();           // override path -> times served (diagnostics)
+const localMisses = new Map();      // theme/, modfonts/ path not there -> times answered 404 (diagnostics)
 let themeAudio = true;              // Mods > Theme sounds and music
 let audioPack = null;               // what theme-audio.js gets, or null: no theme audio
 const audioState = { injections: 0, pushes: 0, stops: 0, warnings: [] };   // diagnostics
 const cssState = { applies: 0, inserts: 0, skipped: 0, bytes: 0 };         // diagnostics
 const assetListeners = [];          // extras: told about each game file that loads
 
+// The game itself: https://asciilands.io/play/ (www. too), nothing else on
+// the site (not /player..., not the wiki) and no other host.
+const GAME_PAGE_HOST = /^(www\.)?asciilands\.io$/;
 function isGamePage(url) {
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' && /(^|\.)asciilands\.(io|com)$/.test(u.hostname) && u.pathname.startsWith('/play');
+    return u.protocol === 'https:' && GAME_PAGE_HOST.test(u.hostname) && (u.pathname === '/play' || u.pathname.startsWith('/play/'));
   } catch { return false; }
 }
 
@@ -96,6 +102,19 @@ function overrideFile(url) {
   return null;
 }
 
+// The two folders only themes use (assets\theme\, assets\modfonts\). The game
+// has nothing there, so a file a theme names but does not have (a public
+// build ships without fonts it may not share) is answered here with "not
+// found" instead of being asked of the game's server.
+const LOCAL_PREFIXES = ['theme/', 'modfonts/'];
+function isLocalOnly(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  const full = u.origin + u.pathname;
+  return LOCAL_PREFIXES.some(p => full.startsWith(ASSET_ROOT + p));
+}
+let localPrefixes = false;          // answer those folders (a stylesheet is in)
+
 const layerDirs = () => themes.layers(activeTheme);
 
 // ---------------------------------------------------------------- stylesheet
@@ -118,6 +137,27 @@ function splitSheet(css) {
   return out;
 }
 
+// A theme's stylesheet loses anything that would load a file from elsewhere
+// than the theme's own served folders (recolor.filterThemeCss; see
+// docs/theme-format.md). Each thing taken out is noted in the console once
+// per theme load. The player's own custom.css is used as it is.
+const filterCache = new Map();      // css text hash -> { css, stripped }
+const filterNoted = new Set();      // layer + css hash, noted since the theme was loaded
+function themeLayerCss(dir, css) {
+  const key = sha1(css);
+  let out = filterCache.get(key);
+  if (!out) {
+    out = recolor.filterThemeCss(css);
+    if (filterCache.size > 16) filterCache.clear();
+    filterCache.set(key, out);
+  }
+  if (out.stripped.length && !filterNoted.has(dir + key)) {
+    filterNoted.add(dir + key);
+    for (const what of out.stripped) console.warn(`mods: ${dir}custom.css: left out (loads a file from outside the theme): ${what}`);
+  }
+  return out.css;
+}
+
 function wantedSheets() {
   const out = [];
   if (!enabled) return out;
@@ -125,6 +165,8 @@ function wantedSheets() {
     let css = '';
     const file = themes.resolve(store, dir + 'custom.css');
     try { if (file) css = fs.readFileSync(file, 'utf8'); } catch {}
+    if (!css.trim()) continue;
+    if (dir) css = themeLayerCss(dir, css);
     if (!css.trim()) continue;
     const { author, user } = splitSheet(css);
     if (author.trim()) out.push({ text: author, origin: 'author' });
@@ -159,10 +201,12 @@ function applyCss(contents) {
 // ---------------------------------------------------------------- page scripts
 // A registry of scripts put into the game page: the frame-rate limit, the
 // game performance patches and any registered by optional extras.
-//   { id, main?, isolated?, world?, stopMain?, stopIsolated?, css?, enabled() }
+//   { id, main?, isolated?, world?, stopMain?, stopIsolated?, offMain?, css?, enabled() }
 // main runs in the page's own world, isolated in its own world (world id).
 // They run at every new page and again when update(id) is called while on;
 // once switched off, the stop code runs (if it ever ran) and its css goes.
+// offMain runs (page's own world) on a new page where the entry is off and
+// has not run.
 const injections = new Map();
 let nextWorld = 1300;
 const allocateWorld = () => nextWorld++;
@@ -184,7 +228,7 @@ function applyInjection(contents, entry) {
   const page = pages.get(contents);
   if (!page || contents.isDestroyed() || !isGamePage(contents.getURL())) return Promise.resolve();
   if (entry.gameOnly !== false && contents !== gameContents) return Promise.resolve();
-  const state = page.injected.get(entry.id) || { ran: false, cssKey: null };
+  const state = page.injected.get(entry.id) || { ran: false, offRan: false, cssKey: null };
   page.injected.set(entry.id, state);
   const on = injectionOn(entry);
   const jobs = [];
@@ -202,6 +246,9 @@ function applyInjection(contents, entry) {
     state.ran = false;
     if (entry.stopMain) jobs.push(contents.executeJavaScript(entry.stopMain));
     if (entry.stopIsolated) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, [{ code: entry.stopIsolated }]));
+  } else if (entry.offMain && !state.offRan) {
+    state.offRan = true;
+    jobs.push(contents.executeJavaScript(entry.offMain));
   }
   if (!on && state.cssKey) {
     const key = state.cssKey;
@@ -253,6 +300,10 @@ function setPositionReadout(value) {
 // game's own render loop to at most that many frames a second; V-Sync stays
 // on. "default" and "unlimited" put nothing into the page (unlimited is done
 // with Chromium switches in main.js instead).
+// Never below 20 a second: the loop it paces also runs the game's network
+// and sends the player's position (20 times a second), so a lower limit
+// would send it less often. A lower number means no limit.
+const MIN_FRAME_CAP = 20;
 let frameCap = null;                // a number, or null: no limit in the page
 const frameCapCode = readScript(path.join('page', 'frame-cap.js'));
 addInjection({
@@ -264,7 +315,7 @@ addInjection({
 });
 function setFrameCap(value) {
   const n = Number(value);
-  frameCap = Number.isFinite(n) && n > 0 ? n : null;
+  frameCap = Number.isFinite(n) && n >= MIN_FRAME_CAP ? n : null;
   return updateInjection('frame-cap');
 }
 
@@ -283,6 +334,10 @@ const hudDedupCode = readScript(path.join('page', 'hud-dedup.js'));
 const containCode = readScript(path.join('page', 'contain.js'));
 // The patched scripts check window.__asciilandsPerfOff: switched off, they
 // run the game's own code at once, without waiting for a reload.
+const PERF_OFF_CODE = 'window.__asciilandsPerfOff = { all: true }; true';
+// The same, before any script of a new game document runs (syncOverrides
+// registers it with the debugger while game patches are off).
+const PERF_OFF_EARLY = 'if (/^(www\\.)?asciilands\\.io$/.test(location.hostname)) window.__asciilandsPerfOff = { all: true };';
 const CONTAIN_CSS = `
 html.asciilands-contain-hud #hud-root .hud-floating-layer, html.asciilands-contain-hud #hud-root .hud-harvest-layer { contain: strict; }
 html.asciilands-contain-hud #hud-root .hud-floating-label, html.asciilands-contain-hud #hud-root .hud-harvest-popup { contain: layout style; }
@@ -295,6 +350,9 @@ addInjection({
   main: () => 'try { delete window.__asciilandsPerfOff; } catch {}\n;' + hudDedupCode + '\n;' + containCode,
   css: CONTAIN_CSS,
   stopMain: 'window.__asciilandsPerfOff = { all: true }; window.__hudDedup && window.__hudDedup.stop(); window.__asciilandsContain && window.__asciilandsContain.stop(); true',
+  // Switched off before this page loaded: the browser's cache may still hand
+  // it a script patched earlier, so every patch is told to run the game's code.
+  offMain: PERF_OFF_CODE,
   enabled: () => patchGroups.gamePatches && !!hudDedupCode,
 });
 function setGamePatches(value) {
@@ -355,10 +413,16 @@ let paletteText = '';
 const sheetText = new Map();        // stylesheet URL -> Promise<css text>
 const recolorState = {
   key: null, extraKey: null, linkSig: '', inline: new Map(), extra: new Set(), context: null,
-  sheets: 0, bytes: 0, extraBytes: 0, full: 0, partial: 0, unchanged: 0, lastMs: 0,
+  sheets: 0, bytes: 0, extraBytes: 0, full: 0, partial: 0, unchanged: 0, lastMs: 0, headChanges: 0,
 };
 let recolorTimer = null;
 let recolorRun = Promise.resolve();
+// Counts the documents the game page has had. A rebuild started for one
+// document never records (or leaves) its copy in the next one: recolorState
+// is reset when a new document commits, and a rebuild that sees the count
+// change on the way drops what it made.
+let docEpoch = 0;
+const STALE = Symbol('stale recolour');
 
 const ISOLATED_WORLD = 1207;
 const LIST_SHEETS = `[...document.styleSheets].map(sheet => {
@@ -383,11 +447,23 @@ function loadPalette() {
   return true;
 }
 
+// A failed read (an error or a response that is not OK) is not kept: the
+// next rebuild asks again.
 function fetchSheet(url) {
   if (!sheetText.has(url)) {
-    sheetText.set(url, net.fetch(url)
-      .then(response => (response.ok ? response.text() : ''))
-      .catch(err => { console.error('mods: could not read', url, err.message); sheetText.delete(url); return ''; }));
+    const pending = net.fetch(url)
+      .then(response => {
+        if (response.ok) return response.text();
+        console.error('mods: could not read', url, 'status', response.status);
+        if (sheetText.get(url) === pending) sheetText.delete(url);
+        return '';
+      })
+      .catch(err => {
+        console.error('mods: could not read', url, err.message);
+        if (sheetText.get(url) === pending) sheetText.delete(url);
+        return '';
+      });
+    sheetText.set(url, pending);
   }
   return sheetText.get(url);
 }
@@ -399,13 +475,29 @@ async function dropRecolor(contents) {
 }
 
 async function rebuildRecolor() {
-  const contents = gameContents;
+  try { await rebuildRecolorFor(gameContents); }
+  catch (err) { if (err !== STALE) throw err; }
+}
+
+async function rebuildRecolorFor(contents) {
   if (!contents || contents.isDestroyed()) return;
   if (!enabled || !palette || !isGamePage(contents.getURL())) return dropRecolor(contents);
   const started = Date.now();
+  const epoch = docEpoch;
+  const pageUrl = contents.getURL();
+  const check = () => { if (epoch !== docEpoch || contents.isDestroyed() || contents.getURL() !== pageUrl) throw STALE; };
+  // Inserts a copy into this rebuild's document only; one that lands in a
+  // newer document is taken out again.
+  const insert = async css => {
+    if (!css) return null;
+    check();
+    const key = await contents.insertCSS(css, { cssOrigin: 'author' });
+    try { check(); } catch (err) { contents.removeInsertedCSS(key).catch(() => {}); throw err; }
+    return key;
+  };
 
   const listed = await contents.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [{ code: LIST_SHEETS }]);
-  const pageUrl = contents.getURL();
+  check();
   const sheets = [];
   for (const entry of listed || []) {
     if (entry.href) {
@@ -415,7 +507,8 @@ async function rebuildRecolor() {
       sheets.push({ css: entry.text, base: pageUrl, media: entry.media, link: false, hash: sha1(entry.media + '\0' + entry.text) });
     }
   }
-  if (contents.isDestroyed() || contents.getURL() !== pageUrl) return;
+  check();
+  watchHead(contents);
   const paletteKey = JSON.stringify(palette);
   const linkSig = paletteKey + '\n' + sheets.filter(s => s.link).map(s => s.base + ':' + s.media + ':' + sha1(s.css)).join('|');
   const inline = sheets.filter(s => !s.link);
@@ -434,9 +527,9 @@ async function rebuildRecolor() {
       const result = extraWanted.length
         ? await recolorService.buildMore(plain(extraWanted), palette, recolorState.context)
         : { css: '' };
-      if (contents.isDestroyed() || contents.getURL() !== pageUrl) return;
+      check();
       const old = recolorState.extraKey;
-      recolorState.extraKey = result.css ? await contents.insertCSS(result.css, { cssOrigin: 'author' }) : null;
+      recolorState.extraKey = await insert(result.css);
       recolorState.extra = new Set(extraWanted.map(s => s.hash));
       recolorState.extraBytes = result.css.length;
       recolorState.partial++;
@@ -448,9 +541,9 @@ async function rebuildRecolor() {
 
   // Full build (cached on disk, built off the main thread).
   const result = await recolorService.build(plain(sheets), palette);
-  if (contents.isDestroyed() || contents.getURL() !== pageUrl) return;
+  check();
   const oldKeys = [recolorState.key, recolorState.extraKey].filter(Boolean);
-  recolorState.key = result.css ? await contents.insertCSS(result.css, { cssOrigin: 'author' }) : null;
+  recolorState.key = await insert(result.css);
   recolorState.extraKey = null;
   recolorState.linkSig = linkSig;
   recolorState.context = { variables: result.variables, families: result.families };
@@ -472,12 +565,47 @@ function scheduleRecolor(delay = 250) {
   }, delay);
 }
 
+// <style> elements the game adds to or removes from <head> from script. While
+// the recolour is on, one small observer in the page (head's own children
+// only, nothing deeper) settles a promise when such a change has been
+// followed by 300 ms of quiet; that schedules a rebuild and the observer is
+// set again. Nothing runs while <head> does not change, and nothing at all
+// with the recolour off. Changes to the text of a <style> already there are
+// not seen (they were not before either).
+const WATCH_HEAD = `new Promise(resolve => {
+  const head = document.head;
+  if (!head) { resolve('no head'); return; }
+  let timer = 0;
+  const done = result => { observer.disconnect(); clearTimeout(timer); resolve(result); };
+  const sheet = n => n.nodeName === 'STYLE' || (n.nodeName === 'LINK' && /(^|\\s)stylesheet(\\s|$)/i.test(n.rel || ''));
+  const observer = new MutationObserver(records => {
+    for (const r of records) {
+      for (const n of r.addedNodes) if (sheet(n)) { clearTimeout(timer); timer = setTimeout(() => done('changed'), 300); return; }
+      for (const n of r.removedNodes) if (sheet(n)) { clearTimeout(timer); timer = setTimeout(() => done('changed'), 300); return; }
+    }
+  });
+  observer.observe(head, { childList: true });
+  addEventListener('pagehide', () => done('gone'), { once: true });
+})`;
+let headWatchEpoch = -1;            // the document the observer is in, or -1
+function watchHead(contents) {
+  if (headWatchEpoch === docEpoch) return;
+  const epoch = docEpoch;
+  headWatchEpoch = epoch;
+  contents.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [{ code: WATCH_HEAD }]).then(result => {
+    if (epoch !== docEpoch || contents.isDestroyed()) return;
+    headWatchEpoch = -1;
+    if (result !== 'changed') return;     // anything else: not set again (never loops)
+    recolorState.headChanges++;
+    if (enabled && palette) scheduleRecolor(100);   // sets the observer again
+  }).catch(() => { if (epoch === docEpoch) headWatchEpoch = -1; });
+}
+
 function watchStylesheets(contents) {
-  contents.on('did-start-navigation', (event, _url, isInPlace, isMainFrame) => {
-    const mainFrame = event.isMainFrame ?? isMainFrame;
-    const sameDocument = event.isSameDocument ?? isInPlace;
-    if (!mainFrame || sameDocument) return;
-    // The new document starts without the copies.
+  // A new document (it has committed) starts without the copies.
+  contents.on('did-navigate', () => {
+    docEpoch++;
+    headWatchEpoch = -1;
     Object.assign(recolorState, { key: null, extraKey: null, linkSig: '', inline: new Map(), extra: new Set(), context: null });
   });
   contents.on('dom-ready', () => scheduleRecolor(0));
@@ -648,31 +776,75 @@ function applyAudio(contents) {
 // The page still requests the official URL and gets the local file as the
 // answer, so the game treats it exactly like its own file. Only the files that
 // exist in the assets folders (theme and player) are intercepted, plus, with
-// game patches on (performance patches or instant panels), the one script
-// they patch. With none, nothing is attached.
+// game patches on (performance patches or instant panels), the scripts they
+// patch, and while a stylesheet (theme or player) is in, the theme/ and
+// modfonts/ folders (isLocalOnly). With none, and game patches on, nothing
+// is attached (see wantDebugger).
 function collectOverrides() {
   overrides = enabled ? themes.assetMap(store, layerDirs(), keepAsset) : new Map();
+  localPrefixes = enabled && layerDirs().some(dir => !!themes.resolve(store, dir + 'custom.css'));
   audioPack = buildAudioPack();
   if (audioPack && audioPack.music) overrides.set(MUSIC_SILENCE, SILENT);
 }
 
+function wantedPatterns() {
+  const patterns = [...overrides.keys()].map(rel => ({ urlPattern: ASSET_ROOT + rel + '*', requestStage: 'Request' }));
+  if (localPrefixes) for (const p of LOCAL_PREFIXES) patterns.push({ urlPattern: ASSET_ROOT + p + '*', requestStage: 'Request' });
+  for (const p of gamePatches.scriptPatterns(ASSET_ROOT, groupOn)) patterns.push({ urlPattern: p, requestStage: 'Response' });
+  return patterns;
+}
+
+// The debugger is also kept while game patches are off, only to tell every
+// new game document so before its scripts run (PERF_OFF_EARLY): the browser's
+// cache may hand it a script patched earlier, and every patch then runs the
+// game's own code. (A script run from dom-ready would come too late.)
+const wantDebugger = () => wantedPatterns().length > 0 || !patchGroups.gamePatches;
+
 let syncedPatterns = '';
+let perfOffScript = null;           // its id with the debugger, 'pending', or null
+let detaching = false;              // the app itself is letting go of the debugger
+async function syncPerfOffScript(dbg) {
+  const want = !patchGroups.gamePatches;
+  if (want && !perfOffScript) {
+    perfOffScript = 'pending';
+    try {
+      // The script only runs while the Page domain is on.
+      await dbg.sendCommand('Page.enable');
+      const { identifier } = await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PERF_OFF_EARLY });
+      perfOffScript = identifier;
+    } catch (err) {
+      perfOffScript = null;
+      throw err;
+    }
+  } else if (!want && perfOffScript && perfOffScript !== 'pending') {
+    const identifier = perfOffScript;
+    perfOffScript = null;
+    await dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
+    await dbg.sendCommand('Page.disable').catch(() => {});
+  }
+}
+
 async function syncOverrides() {
   const contents = gameContents;
   if (!contents || contents.isDestroyed()) return;
   const dbg = contents.debugger;
-  const patterns = [...overrides.keys()].map(rel => ({ urlPattern: ASSET_ROOT + rel + '*', requestStage: 'Request' }));
-  for (const p of gamePatches.scriptPatterns(ASSET_ROOT, groupOn)) patterns.push({ urlPattern: p, requestStage: 'Response' });
+  const patterns = wantedPatterns();
   const sig = JSON.stringify(patterns);
   try {
-    if (!patterns.length) {
+    if (!wantDebugger()) {
       syncedPatterns = '';
-      if (dbg.isAttached()) dbg.detach();
+      perfOffScript = null;
+      if (dbg.isAttached()) {
+        detaching = true;
+        try { dbg.detach(); } finally { detaching = false; }
+      }
       return;
     }
-    if (!dbg.isAttached()) { dbg.attach('1.3'); syncedPatterns = ''; }
+    if (!dbg.isAttached()) { dbg.attach('1.3'); syncedPatterns = ''; perfOffScript = null; }
+    await syncPerfOffScript(dbg);
     if (sig === syncedPatterns) return;
-    await dbg.sendCommand('Fetch.enable', { patterns });
+    if (patterns.length) await dbg.sendCommand('Fetch.enable', { patterns });
+    else await dbg.sendCommand('Fetch.disable');
     syncedPatterns = sig;
   } catch (err) {
     syncedPatterns = '';
@@ -748,7 +920,17 @@ function attach(contents) {
     }
     const hit = enabled ? overrideFile(params.request.url) : null;
     const pass = () => contents.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
-    if (!hit) return pass();
+    if (!hit) {
+      if (!isLocalOnly(params.request.url)) return pass();
+      const missing = assetPath(params.request.url) || params.request.url;
+      localMisses.set(missing, (localMisses.get(missing) || 0) + 1);
+      return contents.debugger.sendCommand('Fetch.fulfillRequest', {
+        requestId: params.requestId,
+        responseCode: 404,
+        responseHeaders: [{ name: 'Cache-Control', value: 'no-store' }, { name: 'Content-Type', value: 'text/plain' }],
+        body: '',
+      }).catch(pass);
+    }
     encodedBody(hit.file).then(body => {
       served.set(hit.rel, (served.get(hit.rel) || 0) + 1);
       return contents.debugger.sendCommand('Fetch.fulfillRequest', {
@@ -762,7 +944,23 @@ function attach(contents) {
       });
     }).catch(pass);
   });
-  contents.debugger.on('detach', () => { syncedPatterns = ''; });
+  // Something else ended the connection (Chromium can, now and then): take
+  // it back, at most 5 times a minute, so a connection that keeps failing
+  // cannot loop. Open developer tools (only where they exist) are left alone;
+  // devtools-closed takes it back.
+  const reattaches = [];
+  contents.debugger.on('detach', (_event, reason) => {
+    syncedPatterns = '';
+    perfOffScript = null;
+    if (detaching || contents.isDestroyed() || contents !== gameContents || !wantDebugger()) return;
+    if (contents.isDevToolsOpened()) return;
+    const now = Date.now();
+    while (reattaches.length && now - reattaches[0] > 60000) reattaches.shift();
+    if (reattaches.length >= 5) { console.error('mods: the debugger connection keeps closing (' + reason + '); file overrides and patches are off until a reload'); return; }
+    reattaches.push(now);
+    console.warn('mods: debugger connection closed (' + reason + '); attaching again');
+    setTimeout(() => { if (!contents.isDestroyed() && contents === gameContents) syncOverrides(); }, 250);
+  });
   // A new page loads the game's script again: what was patched is unknown
   // until it has (patchApplied).
   contents.on('did-start-navigation', (event, _url, isInPlace, isMainFrame) => {
@@ -801,7 +999,12 @@ function ensureModsDir() {
 
 function readThemes() {
   themeList = themes.listThemes(store);
-  activeTheme = themes.readActive(store, DEFAULT_THEME);
+  activeTheme = themes.readActive(store, defaultTheme);
+}
+
+// For optional local extras (main.js host.setDefaultTheme), before init.
+function setDefaultTheme(id) {
+  defaultTheme = themes.isThemeId(id) ? id : null;
 }
 
 const themeKey = () => (activeTheme || '') + '|' + themeList.map(t => t.id + '=' + t.name).join('|');
@@ -815,6 +1018,7 @@ function refresh() {
     refreshState.runs++;
     const before = { theme: activeTheme, key: themeKey(), overrides, audio: JSON.stringify(audioPack) };
     readThemes();
+    if (activeTheme !== before.theme) filterNoted.clear();   // a theme load: note what it loses again
     collectOverrides();
     // Overrides first: a theme's @font-face asks for its font as soon as the
     // stylesheet is in, and the request must already be answered locally.
@@ -940,6 +1144,7 @@ const onAsset = fn => { if (typeof fn === 'function') assetListeners.push(fn); }
 const diagnostics = () => ({
   recolor: { ...recolorState, inline: recolorState.inline.size, extra: recolorState.extra.size, context: !!recolorState.context, service: recolorService.stats },
   css: cssState, refresh: refreshState, audio: audioState, patches: patchState, served: Object.fromEntries(served),
+  localMisses: Object.fromEntries(localMisses),
   audioFiles: { ...audioStats, base: themeAudioBase }, encodedCache: { files: encoded.size, bytes: encodedBytes },
 });
 
@@ -948,5 +1153,6 @@ module.exports = {
   init, track, attach, setEnabled, served, modsDir, themesDir, cssFile, ensureModsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout,
   setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
+  setDefaultTheme, modsDirIsFallback: paths.modsDirIsFallback, MIN_FRAME_CAP,
   diagnostics,
 };

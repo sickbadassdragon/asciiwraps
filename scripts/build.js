@@ -7,14 +7,19 @@
 
    1. electron-builder makes the app folder (no installer, nothing signed).
       Only package.json, src\ and mods\README.txt go into the app; never the
-      personal folder.
+      optional local extras.
    2. The release folder is put together:
         Asciilands Desktop\Asciilands Desktop.exe (+ Electron's files)
         Asciilands Desktop\themes\   the chosen themes
-        Asciilands Desktop\mods\     README.txt and an empty custom.css
+        Asciilands Desktop\mods\     README.txt only. No custom.css: a new
+                                     version is extracted over the old
+                                     folder, and the player's own must stay.
+                                     (Mods > Edit custom.css makes one.)
    3. The leak check reads it; any problem stops the build.
-   4. It is zipped to dist\Asciilands-Desktop-<version>-win-x64.zip and the
-      zip's SHA256 is written to dist\SHA256SUMS.txt. */
+   4. It is zipped to dist\Asciilands-Desktop-<version>-win-x64.zip (with
+      --public) or ...-win-x64-local.zip (without: may hold themes that are
+      not shared, so it is named apart), and the zip's SHA256 is written to
+      dist\SHA256SUMS.txt. */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -27,12 +32,12 @@ const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const pkg = require(path.join(ROOT, 'package.json'));
 const APP_NAME = pkg.productName;                         // "Asciilands Desktop"
-const ZIP_NAME = `Asciilands-Desktop-${pkg.version}-win-x64.zip`;
 const THEME_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const args = new Set(process.argv.slice(2).map(a => a.toLowerCase()));
 const PUBLIC = args.has('--public');
 const COPY = args.has('--copy-to-documents');
+const ZIP_NAME = `Asciilands-Desktop-${pkg.version}-win-x64${PUBLIC ? '' : '-local'}.zip`;
 
 const step = text => console.log('\n== ' + text);
 const fail = text => { console.error('\nBUILD FAILED: ' + text); process.exit(1); };
@@ -100,7 +105,7 @@ function sha256(file) {
 
 async function main() {
   console.log(`Building ${APP_NAME} ${pkg.version} (${PUBLIC ? 'public: shared themes only' : 'every theme in themes\\'})`);
-  if (fs.existsSync(path.join(ROOT, 'personal'))) console.log('   The personal folder is never part of the build.');
+  if (fs.existsSync(path.join(ROOT, 'personal'))) console.log('   Optional local extras are never part of the build.');
 
   step('1/5  Making the app folder with electron-builder (this takes a minute)');
   const builderOut = path.join(DIST, 'builder');
@@ -135,7 +140,6 @@ async function main() {
   fs.mkdirSync(path.join(stage, 'themes'), { recursive: true });
   fs.mkdirSync(path.join(stage, 'mods'), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'mods', 'README.txt'), path.join(stage, 'mods', 'README.txt'));
-  fs.writeFileSync(path.join(stage, 'mods', 'custom.css'), '');
   console.log('   Themes: ' + ([...themes.keys()].join(', ') || '(none)'));
 
   step('3/5  Leak check');

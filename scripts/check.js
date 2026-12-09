@@ -1,6 +1,7 @@
 'use strict';
 /* npm run check: a syntax check (node --check) of every JavaScript file in
-   src\, scripts\ and, when there is one, personal\. */
+   src\, scripts\ and, when present, personal\ (optional local extras, not
+   part of this repository). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');

@@ -8,8 +8,11 @@
    sound the game is about to play and where the player is, and plays the
    theme's file. The position readout (Mods > Position readout) shows the
    player's own region and position in one line; it reads nothing else and
-   sends nothing. The frame-rate limit and the game performance patches
-   (Performance menu) only change how often and how much the page redraws.
+   sends nothing. The game performance patches (Performance menu) only
+   change how much work the page does to show the same thing. The frame-rate
+   limit (Performance menu) paces the game's own loop, which also runs its
+   network and sends the player's position 20 times a second; so it never
+   goes below 20 frames a second.
    Open panels instantly (Performance menu) only shows the game's own menu
    window sooner, with a loading line, while the game waits for the server. */
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('electron');
@@ -40,11 +43,10 @@ const GAME_PERMISSIONS = new Set([
 ]);
 
 // ---------------------------------------------------------------- optional extras
-// When run from a project folder that holds personal\index.js, that file is
-// loaded and given the small API below (host) to add its own menu items,
-// shortcuts, settings and page scripts. The app itself knows nothing about
-// what they are. The public build never contains that folder. Developer
-// tools are only available while extras are loaded.
+// Optional local extras, not part of this repository: when run from a
+// project folder that holds personal\index.js, that file is loaded and given
+// the small API below (host). The app knows nothing about what they are, and
+// the public build never contains that folder.
 const extras = {
   loaded: false,
   menus: new Map(),           // menu label -> [() => menu items]
@@ -146,6 +148,8 @@ const host = {
   allowNavigation(fn) { if (typeof fn === 'function') extras.navigation.push(fn); },
   getMainWindow: () => mainWindow,
   themeState: () => mods.themeState(),
+  // The theme used while none has been chosen yet (normally Original).
+  setDefaultTheme: id => mods.setDefaultTheme(id),
   diagnostics: () => mods.diagnostics(),
   rebuildMenu: () => Menu.setApplicationMenu(buildMenu()),
   restart: () => restart(),
@@ -214,6 +218,7 @@ function openOutside(url) {
   if (u && (u.protocol === 'https:' || u.protocol === 'http:')) shell.openExternal(u.href);
 }
 
+const permissionSessions = new WeakSet();   // sessions given the permission rules
 app.on('web-contents-created', (_event, contents) => {
   mods.track(contents);
 
@@ -244,9 +249,21 @@ app.on('web-contents-created', (_event, contents) => {
   // The page asks to confirm leaving. Closing the window is already the answer.
   contents.on('will-prevent-unload', event => event.preventDefault());
 
-  contents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
-    callback(isGameUrl(details.requestingUrl || wc.getURL()) && GAME_PERMISSIONS.has(permission));
-  });
+  // Permissions: the game's pages get the few it uses, nothing else does.
+  // Checks (what the page is told it already has) follow the same rule.
+  const session = contents.session;
+  if (!permissionSessions.has(session)) {
+    permissionSessions.add(session);
+    session.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const url = (details && details.requestingUrl) || (wc && !wc.isDestroyed() ? wc.getURL() : '');
+      callback(isGameUrl(url) && GAME_PERMISSIONS.has(permission));
+    });
+    session.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+      const url = (details && (details.requestingUrl || details.embeddingOrigin)) || requestingOrigin
+        || (wc && !wc.isDestroyed() ? wc.getURL() : '');
+      return isGameUrl(url) && GAME_PERMISSIONS.has(permission);
+    });
+  }
 });
 
 // ---------------------------------------------------------------- windows
@@ -419,12 +436,20 @@ function refreshRate() {
     return Number.isFinite(hz) && hz >= 20 && hz <= 1000 ? hz : 60;
   } catch { return 60; }
 }
+// Never below 20 a second (mods.MIN_FRAME_CAP): the game's loop also sends
+// the player's position, 20 times a second.
 const capText = n => String(Math.round(n * 100) / 100);
-const frameCapChoices = (hz = refreshRate()) => [1, 2, 3, 4].map(k => capText(hz / k));
-// A saved number that is not one of the choices becomes the nearest one.
+const frameCapChoices = (hz = refreshRate()) => [1, 2, 3, 4].map(k => hz / k).filter(n => n >= mods.MIN_FRAME_CAP).map(capText);
+// A saved number that is not one of the choices becomes the nearest one; one
+// below the lowest limit allowed becomes the default.
+let lowCapNoted = false;
 function fitFrameCap(value, hz = refreshRate()) {
   if (!/^\d/.test(value)) return value;
   const n = Number(value);
+  if (!(n >= mods.MIN_FRAME_CAP)) {
+    if (!lowCapNoted) { lowCapNoted = true; console.log(`settings: frame rate limit ${value} is below ${mods.MIN_FRAME_CAP}; using the default`); }
+    return 'default';
+  }
   return frameCapChoices(hz).reduce((best, c) => (Math.abs(Number(c) - n) < Math.abs(Number(best) - n) ? c : best));
 }
 function frameCapMenu() {
@@ -584,7 +609,11 @@ function buildMenu() {
         { label: 'Theme', submenu: themeMenu() },
         { type: 'separator' },
         { label: 'Edit custom.css', click: editStylesheet },
-        { label: 'Open mods folder', click: () => openFolder(mods.modsDir, () => mods.ensureModsDir()) },
+        {
+          // In the profile folder for the single-file app, or when the app's own folder cannot be written to.
+          label: mods.modsDirIsFallback ? 'Open mods folder (in %APPDATA%)' : 'Open mods folder',
+          click: () => openFolder(mods.modsDir, () => mods.ensureModsDir()),
+        },
       ]),
     },
     {
@@ -627,7 +656,7 @@ if (!app.requestSingleInstanceLock()) {
       positionReadout: settings.positionReadout,
       gamePatches: settings.gamePatches,
       instantPanels: settings.instantPanels,
-      frameCap: /^\d+$/.test(settings.frameCap) ? Number(settings.frameCap) : null,
+      frameCap: /^\d+(\.\d+)?$/.test(settings.frameCap) ? Number(settings.frameCap) : null,
     });
     mods.setThemeListener(themeChanged);
     Menu.setApplicationMenu(buildMenu());

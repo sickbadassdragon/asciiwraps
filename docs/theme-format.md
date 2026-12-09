@@ -70,6 +70,31 @@ this layout will already work.
   a file at `mods\themes\<id>\<same path>`. Their own `mods\custom.css` is
   applied on top of your theme.
 
+## What a theme's stylesheet may load
+
+A theme's `custom.css` may only load files the app answers from disk, so a
+theme never makes the game window contact another site (or ask the game's
+server for something it does not have). Allowed in `url()` and `image-set()`:
+
+- `data:` URLs;
+- references inside the page, such as `url(#filter-id)`;
+- addresses under the two folders a theme's assets are served at, written in
+  full or relative to the page:
+  - `https://asciilands.io/play/theme/...` or `theme/...` for `assets\theme\`
+  - `https://asciilands.io/play/modfonts/...` or `modfonts/...` for
+    `assets\modfonts\`
+
+Anything else is left out when the theme is applied: every `@import`, and
+each whole declaration that names another address (for example
+`background: url(https://example.com/x.png) no-repeat` goes entirely, as does
+a font's `src` that lists any outside file). Each thing left out is noted once
+in the console when the theme loads. This also applies to a theme's
+`custom.css` replaced from `mods\themes\<id>\`. The player's own
+`mods\custom.css` is not limited.
+
+A file under `theme/` or `modfonts/` that the theme does not have gets "not
+found" from the app; the request never reaches the game's server.
+
 ## Sharing a theme
 
 Only share what you are allowed to share. Artwork, music, sounds and fonts

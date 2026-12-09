@@ -6,6 +6,9 @@
    wrapper simply asks for the next frame). V-Sync stays on, so frames still
    arrive in step with the screen; the limit only takes some of them away.
    The game's background calls (its second argument true) always go through.
+   The same loop also runs the game's network and sends the player's
+   position (by time, 20 times a second), so a limit under 20 frames a
+   second would send it less often: such a limit is treated as none.
 
    window.__frameCap.set(fps) sets the limit; set(null) puts the game's own
    loop back. If AsciickerLoop is not found, nothing is changed (one note in
@@ -13,6 +16,7 @@
 (() => {
   if (window.__frameCap) return true;
 
+  const MIN_FPS = 20;
   let original = null;
   let interval = 0;           // ms between frames; 0: no limit
   let next = 0;
@@ -49,7 +53,7 @@
   let timer = null;
   function set(fps) {
     const n = Number(fps);
-    interval = Number.isFinite(n) && n > 0 ? 1000 / n : 0;
+    interval = Number.isFinite(n) && n >= MIN_FPS ? 1000 / n : 0;
     next = 0;
     clearInterval(timer);
     if (!interval) { uninstall(); return true; }

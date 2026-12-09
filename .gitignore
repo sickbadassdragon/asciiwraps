@@ -9,9 +9,9 @@ npm-debug.log*
 personal/
 
 # ---- themes that may not be shared publicly
-# Deepwoken uses artwork, music and sounds from another game, allowed for
-# personal use only. It can sit in themes\ for your own builds, but never in git.
-themes/deepwoken/
+# A theme with files you may not redistribute can sit in themes\ for your own
+# builds; list its folder in .git/info/exclude (local to your clone) so git
+# never shares it.
 # Arcane's two fonts (Alagard, Romulus) have no licence file; see
 # themes/arcane/README.txt for where to get them.
 themes/arcane/assets/modfonts/*.ttf
@@ -20,11 +20,9 @@ themes/*/previews/
 themes/_*/
 themes/*/_*/
 
-# ---- the mods folder is your own: only its README and the empty custom.css
-#      are part of the project
+# ---- the mods folder is your own: only its README is part of the project
 mods/*
 !mods/README.txt
-!mods/custom.css
 
 # ---- app profiles / userData-style folders (logins, caches, settings)
 userData/
