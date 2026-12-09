@@ -16,7 +16,7 @@
                     also make sure every region within N hex rings of <id>
                     is baked: maps not found locally are downloaded, one at
                     a time, into the cache. Sea regions get "sea": true in
-                    index.json and no tile: those the graph names "Open Sea"
+                    index.json and no tile: regions with no map
                     and every region on the shared open-ocean map (the map
                     most "Open Sea" regions use; flat sea bed).
    --all            the same for every region of the world graph.
@@ -208,7 +208,10 @@ async function main() {
   const seaMapUse = {};
   for (const n of graph.nodes) if (isOpenSea(n)) seaMapUse[n.map_rel] = (seaMapUse[n.map_rel] || 0) + 1;
   const seaMap = Object.entries(seaMapUse).sort((a, b) => b[1] - a[1]).map(e => e[0]).find(m => seaMapUse[m] > 1);
-  const isSea = n => isOpenSea(n) || n.map_rel === seaMap;
+  // "Open Sea" regions with a map of their own (or one shared by only a few)
+  // can hold islands, so they are baked like land; only the shared ocean map
+  // and regions with no map at all are plain sea.
+  const isSea = n => !n.map_rel || n.map_rel === seaMap;
 
   // Local maps by file name: --from folders, then the cache.
   const local = new Map();

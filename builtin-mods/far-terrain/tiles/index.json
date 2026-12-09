@@ -2404,18 +2404,28 @@
    "r": -11,
    "cx": -6624,
    "cy": 14022.683,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 660,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-1b6b24aedae3673e68b493d09be760042a331d15.a3d",
+   "mapSha1": "4924efa520c73543a17381eac3bfda780f4d96c8"
   },
   "explore-p1-m12": {
    "q": 1,
    "r": -12,
    "cx": -7360,
    "cy": 15297.473,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 924,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-8e99c5190fe3be94193f3a49117639e4908c3a7e.a3d",
+   "mapSha1": "da4d718ac0d8ece32160ca8118faedd6e64f244f"
   },
   "explore-p1-m13": {
    "q": 1,
@@ -3725,18 +3735,28 @@
    "r": -15,
    "cx": 6624,
    "cy": 19121.841,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 242,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-f2d0ca150279b37cf8b19b449cb960b6414b2d28.a3d",
+   "mapSha1": "5f97af14ca6913ce5f84ac14872e4cb34e18ab0f"
   },
   "explore-p12-m16": {
    "q": 12,
    "r": -16,
    "cx": 5888,
    "cy": 20396.63,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 1118,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-3b608f01b0fe0f1b5a14edceeef9c126bd95a516.a3d",
+   "mapSha1": "8f1a404de44a8b645752d9ecf4cc04eb7030204f"
   },
   "explore-p12-m17": {
    "q": 12,
@@ -3903,9 +3923,14 @@
    "r": -7,
    "cx": 12512,
    "cy": 8923.526,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-0a91e21b4a001e75c3bb5a7ae8aea55fcfa5025d.a3d",
+   "mapSha1": "b68097198c6d4f10fdf4fbaa731ee678f14432fc"
   },
   "explore-p12-m8": {
    "q": 12,
@@ -4408,9 +4433,14 @@
    "r": -8,
    "cx": 13248,
    "cy": 10198.315,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-614478b48cae01ce75e57d94f6f886e3812506fe.a3d",
+   "mapSha1": "8f00246e1051b6de2f3657bed62a1bb55876a0fa"
   },
   "explore-p13-m9": {
    "q": 13,
@@ -4921,9 +4951,14 @@
    "r": -9,
    "cx": 13984,
    "cy": 11473.105,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-614478b48cae01ce75e57d94f6f886e3812506fe.a3d",
+   "mapSha1": "8f00246e1051b6de2f3657bed62a1bb55876a0fa"
   },
   "explore-p14-p0": {
    "q": 14,
@@ -4966,18 +5001,28 @@
    "r": 12,
    "cx": 29440,
    "cy": -15297.473,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 915,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-fb1c4045c39737505d2795e5fae46595d7e01082.a3d",
+   "mapSha1": "9f0732542f8e573292ec1027a0c6c94c28497d10"
   },
   "explore-p14-p13": {
    "q": 14,
    "r": 13,
    "cx": 30176,
    "cy": -16572.262,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 184,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-dadd408d750cdd7748f4e503e2acd57124cc8078.a3d",
+   "mapSha1": "c653acb8cc906ec799dc2131798bd98c6d4467e3"
   },
   "explore-p14-p14": {
    "q": 14,
@@ -5137,45 +5182,70 @@
    "r": -10,
    "cx": 14720,
    "cy": 12747.894,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-0338aa5cc0b6663551c1a9bc58a0eaf85e593450.a3d",
+   "mapSha1": "65d495edfb56af8467476d99b6ff5c01fca7bbc6"
   },
   "explore-p15-m11": {
    "q": 15,
    "r": -11,
    "cx": 13984,
    "cy": 14022.683,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 273,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-37b4e2f4504116203bebfc53b13d66d47c2bf79c.a3d",
+   "mapSha1": "5d4b4d882eb4c1f91e069c9ba014f92d793e3aed"
   },
   "explore-p15-m12": {
    "q": 15,
    "r": -12,
    "cx": 13248,
    "cy": 15297.473,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 551,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-71d7fca92baf6614464c57af607771518ce166e8.a3d",
+   "mapSha1": "bb2ec64630bf122e97603f02ab909c1233fe9c6f"
   },
   "explore-p15-m13": {
    "q": 15,
    "r": -13,
    "cx": 12512,
    "cy": 16572.262,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 375,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-ae0d689a63fa1f61a387c8b674fe306c49e08c36.a3d",
+   "mapSha1": "08278759375667499b9969d99f801bbe2c65e099"
   },
   "explore-p15-m14": {
    "q": 15,
    "r": -14,
    "cx": 11776,
    "cy": 17847.052,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-66af425c1c468bca8ef1ca2f7e16dbd1aa760121.a3d",
+   "mapSha1": "2c0aaee3022c2910e0ae42b1225ec2abf8ea287e"
   },
   "explore-p15-m15": {
    "q": 15,
@@ -5227,9 +5297,14 @@
    "r": -2,
    "cx": 20608,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 388,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-3cde41bbc0414ef666cf114b7c283940c7595880.a3d",
+   "mapSha1": "e905eac5767cb4264716736c583df927c1537716"
   },
   "explore-p15-m20": {
    "q": 15,
@@ -5668,9 +5743,14 @@
    "r": -10,
    "cx": 16192,
    "cy": 12747.894,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 470,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-5123e45cc601d087f44f0a0027afb63812cbb5c3.a3d",
+   "mapSha1": "ace0fe95e2a863f1202956e62a48cf90431357d4"
   },
   "explore-p16-m11": {
    "q": 16,
@@ -5731,9 +5811,14 @@
    "r": -15,
    "cx": 12512,
    "cy": 19121.841,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 228,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-e5947461c01d9af8b0838f7c6584a3f2da86a67d.a3d",
+   "mapSha1": "43f11d6da270159ee795c8f4e69f492e92d30617"
   },
   "explore-p16-m16": {
    "q": 16,
@@ -5776,9 +5861,14 @@
    "r": -2,
    "cx": 22080,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 209,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-a3b53f36d7419e44b3f4b1867a05e2914c052953.a3d",
+   "mapSha1": "3d2ab1c92aa23901bcdf19f0e52ea4603bd31eef"
   },
   "explore-p16-m20": {
    "q": 16,
@@ -6365,9 +6455,14 @@
    "r": -16,
    "cx": 13248,
    "cy": 20396.63,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-21b3c82ce4acb0199cc832147dc51d253febff01.a3d",
+   "mapSha1": "606f4c1fd33647f5db343718acda5b9424119bea"
   },
   "explore-p17-m17": {
    "q": 17,
@@ -6401,9 +6496,14 @@
    "r": -2,
    "cx": 23552,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-e4bc86916e06eda45f110cea03ebc9830f036fc0.a3d",
+   "mapSha1": "6a3eb9d82f5f805a83cd126bf09f42d026597337"
   },
   "explore-p17-m20": {
    "q": 17,
@@ -6482,18 +6582,28 @@
    "r": -28,
    "cx": 4416,
    "cy": 35694.103,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 1012,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-4aa5f8aa68f64b02494edaa44055fc7be006ae16.a3d",
+   "mapSha1": "71877e4d0752088493bd98c93f8943db6624cb92"
   },
   "explore-p17-m29": {
    "q": 17,
    "r": -29,
    "cx": 3680,
    "cy": 36968.892,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 1259,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-c4dd4bafe0dfa0231654ac7a8ba23743087bbc29.a3d",
+   "mapSha1": "729fdc26541f723c50b7cc9cf77e1c663e1994a9"
   },
   "explore-p17-m3": {
    "q": 17,
@@ -7004,9 +7114,14 @@
    "r": -16,
    "cx": 14720,
    "cy": 20396.63,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-51c232e45fc1241fb54d96443646b0c669b7f904.a3d",
+   "mapSha1": "e63f5caa3a27c5c1d7df7f5f20d8e0f6b66c0d96"
   },
   "explore-p18-m17": {
    "q": 18,
@@ -7040,9 +7155,14 @@
    "r": -2,
    "cx": 25024,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-7c2c0b32b4b89819486a99a36ff5f823e957d4df.a3d",
+   "mapSha1": "65d3bfc2a80642978809de611877971b278c5854"
   },
   "explore-p18-m20": {
    "q": 18,
@@ -7422,9 +7542,14 @@
    "r": 19,
    "cx": 40480,
    "cy": -24220.998,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 939,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-56c98a0e494b49b3972f6a0d9d42092628fdf344.a3d",
+   "mapSha1": "8cf138d6e6e9fd6f1822caecdde765bbbe4a4a01"
   },
   "explore-p18-p2": {
    "q": 18,
@@ -7445,9 +7570,14 @@
    "r": 20,
    "cx": 41216,
    "cy": -25495.788,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 356,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-1fad3e2905adbfcd495acb8b66fd05842e20de62.a3d",
+   "mapSha1": "2f90315e53a71d21e214a549748359aca5f3f824"
   },
   "explore-p18-p21": {
    "q": 18,
@@ -7627,9 +7757,14 @@
    "r": -16,
    "cx": 16192,
    "cy": 20396.63,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-218c7d0d7df0e896ddb0439895936772a3e2b16b.a3d",
+   "mapSha1": "2e0904e398b22f45df0e5240f59519a10fdce6ca"
   },
   "explore-p19-m17": {
    "q": 19,
@@ -7663,9 +7798,14 @@
    "r": -2,
    "cx": 26496,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-b4ac1d877888de9092a67f0690e9232f88a5dea3.a3d",
+   "mapSha1": "a58c8d5280d8ed85533735c68edf28be2bd60bc6"
   },
   "explore-p19-m20": {
    "q": 19,
@@ -8612,18 +8752,28 @@
    "r": -16,
    "cx": 17664,
    "cy": 20396.63,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-ea0828ddfeae93856b7c7451220e1648ac8323d1.a3d",
+   "mapSha1": "44d4842524a068d393f172977e7255d8bf67d02a"
   },
   "explore-p20-m17": {
    "q": 20,
    "r": -17,
    "cx": 16928,
    "cy": 21671.42,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-66af425c1c468bca8ef1ca2f7e16dbd1aa760121.a3d",
+   "mapSha1": "2c0aaee3022c2910e0ae42b1225ec2abf8ea287e"
   },
   "explore-p20-m18": {
    "q": 20,
@@ -8648,9 +8798,14 @@
    "r": -2,
    "cx": 27968,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-e4bc86916e06eda45f110cea03ebc9830f036fc0.a3d",
+   "mapSha1": "6a3eb9d82f5f805a83cd126bf09f42d026597337"
   },
   "explore-p20-m20": {
    "q": 20,
@@ -9289,9 +9444,14 @@
    "r": -18,
    "cx": 17664,
    "cy": 22946.209,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-614478b48cae01ce75e57d94f6f886e3812506fe.a3d",
+   "mapSha1": "8f00246e1051b6de2f3657bed62a1bb55876a0fa"
   },
   "explore-p21-m19": {
    "q": 21,
@@ -9307,9 +9467,14 @@
    "r": -2,
    "cx": 29440,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-78533d139efbc58cc8ebe8228743d23cf26db0b8.a3d",
+   "mapSha1": "7066281b3cb7579e937f7d5f89d4421df76b5b47"
   },
   "explore-p21-m20": {
    "q": 21,
@@ -9970,9 +10135,14 @@
    "r": -19,
    "cx": 18400,
    "cy": 24220.998,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 627,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-472005c1c49e0c85b43e23a6b1350e3623302c92.a3d",
+   "mapSha1": "cff49d48f724270b4f3413c1f967a30a06e7e907"
   },
   "explore-p22-m2": {
    "q": 22,
@@ -9993,9 +10163,14 @@
    "r": -20,
    "cx": 17664,
    "cy": 25495.788,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-66af425c1c468bca8ef1ca2f7e16dbd1aa760121.a3d",
+   "mapSha1": "2c0aaee3022c2910e0ae42b1225ec2abf8ea287e"
   },
   "explore-p22-m21": {
    "q": 22,
@@ -10260,9 +10435,14 @@
    "r": 0,
    "cx": 32384,
    "cy": 0,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 869,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-82acc431146b0aa2f5c0f5ec2161a58e75105930.a3d",
+   "mapSha1": "528c8510fc0b71d16b9a72d4ddcd88f6aea9a8d1"
   },
   "explore-p22-p1": {
    "q": 22,
@@ -10417,9 +10597,14 @@
    "r": 2,
    "cx": 33856,
    "cy": -2549.579,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 874,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-6c8ed2b889056b796e4d8683146d2d2ba6bb8107.a3d",
+   "mapSha1": "91f1f6698f3c8519c8011949340d2fc8bfc48f5e"
   },
   "explore-p22-p20": {
    "q": 22,
@@ -10698,9 +10883,14 @@
    "r": -21,
    "cx": 18400,
    "cy": 26770.577,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-21b3c82ce4acb0199cc832147dc51d253febff01.a3d",
+   "mapSha1": "606f4c1fd33647f5db343718acda5b9424119bea"
   },
   "explore-p23-m22": {
    "q": 23,
@@ -10962,18 +11152,28 @@
    "r": 0,
    "cx": 33856,
    "cy": 0,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 869,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-b428bf450cddc4b12423ecf2a4b119d5aa99fa30.a3d",
+   "mapSha1": "23a4a98563137c18cb8aaea8dc69394f215290ff"
   },
   "explore-p23-p1": {
    "q": 23,
    "r": 1,
    "cx": 34592,
    "cy": -1274.789,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 849,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-b4cd2b478a3904a4e88c96b475e81a672616f366.a3d",
+   "mapSha1": "653359f0245b0b561f784617cdf99450140c4221"
   },
   "explore-p23-p10": {
    "q": 23,
@@ -11389,9 +11589,14 @@
    "r": -21,
    "cx": 19872,
    "cy": 26770.577,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 179,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-2e46e4055e015036fef54ee062df5ba24deed73d.a3d",
+   "mapSha1": "38774cf19b55a5f2818c77004381d395a9210791"
   },
   "explore-p24-m22": {
    "q": 24,
@@ -12100,9 +12305,14 @@
    "r": -21,
    "cx": 21344,
    "cy": 26770.577,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 215,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-25e8f387f081d43e48463547377c5af8e28d412f.a3d",
+   "mapSha1": "0ff122a09b4f84c06dd9638ab48c94cb2f335365"
   },
   "explore-p25-m22": {
    "q": 25,
@@ -12127,9 +12337,14 @@
    "r": -24,
    "cx": 19136,
    "cy": 30594.945,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 435,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-a5e864de2dd9dd9aeb0b68785fc2136596a70382.a3d",
+   "mapSha1": "29e9a11d9c761b95d10b245ac0404443aae479a9"
   },
   "explore-p25-m25": {
    "q": 25,
@@ -12749,9 +12964,14 @@
    "r": -18,
    "cx": 25024,
    "cy": 22946.209,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 202,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-de35c3322e92da395cef02912e9decb6acf2980b.a3d",
+   "mapSha1": "23caf22d7004daac18f3aa805172da8c66bf66df"
   },
   "explore-p26-m19": {
    "q": 26,
@@ -12800,9 +13020,14 @@
    "r": -21,
    "cx": 22816,
    "cy": 26770.577,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-218c7d0d7df0e896ddb0439895936772a3e2b16b.a3d",
+   "mapSha1": "2e0904e398b22f45df0e5240f59519a10fdce6ca"
   },
   "explore-p26-m22": {
    "q": 26,
@@ -13500,9 +13725,14 @@
    "r": -19,
    "cx": 25760,
    "cy": 24220.998,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-501aa23fc35091dc6ec6930625aaf176caf67a91.a3d",
+   "mapSha1": "0de8fad832034e2aa386f155c38e83e0aa7ae128"
   },
   "explore-p27-m2": {
    "q": 27,
@@ -13523,18 +13753,28 @@
    "r": -20,
    "cx": 25024,
    "cy": 25495.788,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-f3ad238f4a47fe0a619a71bc331d1d8bf5a6c7f7.a3d",
+   "mapSha1": "dd89f6e1c472b53e0912413dc7943b4acfc5a3a7"
   },
   "explore-p27-m21": {
    "q": 27,
    "r": -21,
    "cx": 24288,
    "cy": 26770.577,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-03362f010c8a3a97d62016bbe4597342831dd100.a3d",
+   "mapSha1": "b28e4a898c304f1aa3740a137b6c2dc587a7319f"
   },
   "explore-p27-m22": {
    "q": 27,
@@ -14238,9 +14478,14 @@
    "r": -19,
    "cx": 27232,
    "cy": 24220.998,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-218c7d0d7df0e896ddb0439895936772a3e2b16b.a3d",
+   "mapSha1": "2e0904e398b22f45df0e5240f59519a10fdce6ca"
   },
   "explore-p28-m2": {
    "q": 28,
@@ -14975,18 +15220,28 @@
    "r": -18,
    "cx": 29440,
    "cy": 22946.209,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 557,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-38f3f958426df6e224402565cabde6179c428059.a3d",
+   "mapSha1": "df65412e46a101e89b2c51883a11db6c1408f0ad"
   },
   "explore-p29-m19": {
    "q": 29,
    "r": -19,
    "cx": 28704,
    "cy": 24220.998,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-03362f010c8a3a97d62016bbe4597342831dd100.a3d",
+   "mapSha1": "b28e4a898c304f1aa3740a137b6c2dc587a7319f"
   },
   "explore-p29-m2": {
    "q": 29,
@@ -15655,18 +15910,28 @@
    "r": -2,
    "cx": 2944,
    "cy": 2549.579,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 179,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-8eb5c6b6fd12f10bc1b489bce202b47df6673f72.a3d",
+   "mapSha1": "fbc09a3606a82c8d921621776178d1c363f40373"
   },
   "explore-p3-m3": {
    "q": 3,
    "r": -3,
    "cx": 2208,
    "cy": 3824.368,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 934,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-b6f5b1ce4074ff14739049580d6461dfae9f5840.a3d",
+   "mapSha1": "146d74bf440d696fcc32d113875f17a7a64624dd"
   },
   "explore-p3-m4": {
    "q": 3,
@@ -15977,36 +16242,56 @@
    "r": -15,
    "cx": 33120,
    "cy": 19121.841,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 194,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-c74f6207737116c98fc6f53723feaf55b6682f92.a3d",
+   "mapSha1": "dbda71681488a3fefef131ff3bef1f7b182e9792"
   },
   "explore-p30-m16": {
    "q": 30,
    "r": -16,
    "cx": 32384,
    "cy": 20396.63,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-f3ad238f4a47fe0a619a71bc331d1d8bf5a6c7f7.a3d",
+   "mapSha1": "dd89f6e1c472b53e0912413dc7943b4acfc5a3a7"
   },
   "explore-p30-m17": {
    "q": 30,
    "r": -17,
    "cx": 31648,
    "cy": 21671.42,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 585,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-b82704ab18a651ed736653c9d27ccc2d432dac0f.a3d",
+   "mapSha1": "c946c5507a47cecfac863f2a7a08956fea198822"
   },
   "explore-p30-m18": {
    "q": 30,
    "r": -18,
    "cx": 30912,
    "cy": 22946.209,
-   "sea": true,
+   "hMin": 151,
+   "hMax": 175,
+   "hexMin": 151,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-03362f010c8a3a97d62016bbe4597342831dd100.a3d",
+   "mapSha1": "b28e4a898c304f1aa3740a137b6c2dc587a7319f"
   },
   "explore-p30-m19": {
    "q": 30,
@@ -16474,18 +16759,28 @@
    "r": 17,
    "cx": 56672,
    "cy": -21671.42,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 938,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-f8a07e99d16855ad11e023b97b178834b9df15c8.a3d",
+   "mapSha1": "c4fbb79f095f860476853c2a28d247037cbdff9a"
   },
   "explore-p30-p18": {
    "q": 30,
    "r": 18,
    "cx": 57408,
    "cy": -22946.209,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 528,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-f03fa5c634f119bcde878e874a1811c61bfe280a.a3d",
+   "mapSha1": "c254005065f8fd1f6d3fe0ce7ffa2b36bfb22e7d"
   },
   "explore-p30-p19": {
    "q": 30,
@@ -17461,18 +17756,28 @@
    "r": -25,
    "cx": 28704,
    "cy": 31869.735,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 462,
+   "hexMin": 175,
+   "hexMax": 462,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-2c8cbab1d5101eb42773ad8986332d0ccad5f559.a3d",
+   "mapSha1": "9f817eda3bb613d32345991fa8ad6a8ba1a5540c"
   },
   "explore-p32-m26": {
    "q": 32,
    "r": -26,
    "cx": 27968,
    "cy": 33144.524,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 1179,
+   "hexMin": 175,
+   "hexMax": 701,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-17f940b9625d95ada05c44f4d4d89fb9c4794a7d.a3d",
+   "mapSha1": "054ccc2c516540456eb37920874f4495932c887f"
   },
   "explore-p32-m27": {
    "q": 32,
@@ -18055,9 +18360,14 @@
    "r": -18,
    "cx": 35328,
    "cy": 22946.209,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 769,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-c69eaec0172fd66a1e661e25289ebd2ee74261a6.a3d",
+   "mapSha1": "05c7521765c14b48d6ff6366ceac01dc0a427c19"
   },
   "explore-p33-m19": {
    "q": 33,
@@ -19073,9 +19383,14 @@
    "r": -9,
    "cx": 43424,
    "cy": 11473.105,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 307,
+   "hexMin": 175,
+   "hexMax": 307,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-675adbaca81d2223de8f1b4f2d49b4494b911fce.a3d",
+   "mapSha1": "ceb383c0cdb345c30b7a346d8b7f513e426e4cba"
   },
   "explore-p34-p0": {
    "q": 34,
@@ -19208,18 +19523,28 @@
    "r": -10,
    "cx": 44160,
    "cy": 12747.894,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 307,
+   "hexMin": 175,
+   "hexMax": 307,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-de3e083a799c14f5bd2a3c88aa9e7f3818c068d9.a3d",
+   "mapSha1": "06d807fa30b5e3e36f4297e4a05666842c34e2b4"
   },
   "explore-p35-m11": {
    "q": 35,
    "r": -11,
    "cx": 43424,
    "cy": 14022.683,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 307,
+   "hexMin": 175,
+   "hexMax": 307,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-fb61f37ce0b57c9214cd5fbcac540a85faa92e19.a3d",
+   "mapSha1": "3cc6a2f5150160000e50cd8fefcf51f9aa683efd"
   },
   "explore-p35-m12": {
    "q": 35,
@@ -20163,9 +20488,14 @@
    "r": -40,
    "cx": 23552,
    "cy": 50991.576,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 778,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-51eb422e86262c4d641237f6a87d283fc867300f.a3d",
+   "mapSha1": "96801057b5922820adbd370e0ca63bbf3fafebc6"
   },
   "explore-p36-m41": {
    "q": 36,
@@ -20915,18 +21245,28 @@
    "r": 4,
    "cx": 57408,
    "cy": -5099.158,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 889,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-464713cf1b4984ae261cb552d969fd913409ff52.a3d",
+   "mapSha1": "ed1703d769605b1ae9e0eec402714d064d33f00b"
   },
   "explore-p37-p5": {
    "q": 37,
    "r": 5,
    "cx": 58144,
    "cy": -6373.947,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 332,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-3f39aea414d183b5b082d32a44ae265d30e4925f.a3d",
+   "mapSha1": "0cbede3739fe0703b561d4cd86092b98289e70ac"
   },
   "explore-p37-p6": {
    "q": 37,
@@ -21563,9 +21903,14 @@
    "r": -10,
    "cx": 50048,
    "cy": 12747.894,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 620,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-708e45a7181ee10f739d3996b1213c6b13e2f789.a3d",
+   "mapSha1": "36cc52e98fde5a167a16ac05599fac4dcf1155d5"
   },
   "explore-p39-m11": {
    "q": 39,
@@ -21945,9 +22290,14 @@
    "r": -45,
    "cx": 24288,
    "cy": 57365.523,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 1054,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-04e38328ba0cb168b3a1aaf4f2ac80ab3bbb9762.a3d",
+   "mapSha1": "7e3f7742d0a983af2b944d69c438c662bf3ebfe1"
   },
   "explore-p39-m46": {
    "q": 39,
@@ -25100,9 +25450,14 @@
    "r": -34,
    "cx": 41216,
    "cy": 43342.839,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 1013,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-0caafa6df34744b32e2c21feef4c0e99d0646bde.a3d",
+   "mapSha1": "83f2544ef6b95897964e2db724c12647dc0912de"
   },
   "explore-p45-m35": {
    "q": 45,
@@ -27375,9 +27730,14 @@
    "r": -13,
    "cx": 71392,
    "cy": 16572.262,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 736,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-28534684a966e4084d60e232116fc007036e2dfb.a3d",
+   "mapSha1": "88d8fb3c4951bc235c5afb7803305757916f1f2f"
   },
   "explore-p55-m14": {
    "q": 55,
@@ -27398,9 +27758,14 @@
    "r": -15,
    "cx": 69920,
    "cy": 19121.841,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 940,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-29f1371d6d2ff2b996ea9b0211d8d660d1d43416.a3d",
+   "mapSha1": "7b233de8641d6aa49daafff533e9d15b93f1ba00"
   },
   "explore-p55-m16": {
    "q": 55,
@@ -27497,18 +27862,28 @@
    "r": -14,
    "cx": 72128,
    "cy": 17847.052,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 329,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-1c5ad0b836ef0d51ba8f0e24e21849b36086135c.a3d",
+   "mapSha1": "1153b523ae6674dbbc304d0aa22acfe869241554"
   },
   "explore-p56-m15": {
    "q": 56,
    "r": -15,
    "cx": 71392,
    "cy": 19121.841,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 940,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-2378c14b09f94ba6a5dd25dc208b7fa66b3abd00.a3d",
+   "mapSha1": "09e53013b2139c2dd13315e3b3b0a1177fd75545"
   },
   "explore-p56-m16": {
    "q": 56,
@@ -28794,18 +29169,28 @@
    "r": 7,
    "cx": 16928,
    "cy": -8923.526,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 439,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-5f1cc2538814485851d048513757168fa8e9807b.a3d",
+   "mapSha1": "a4814f4d65d141bcf058fec97bf62fa8191afc9b"
   },
   "explore-p8-p8": {
    "q": 8,
    "r": 8,
    "cx": 17664,
    "cy": -10198.315,
-   "sea": true,
+   "hMin": 175,
+   "hMax": 426,
+   "hexMin": 175,
+   "hexMax": 175,
    "name": "Open Sea",
-   "biome": "ocean"
+   "biome": "ocean",
+   "map": "expansion-41ac47fcd0741053faad0f5c9b8898ac15aeef6b.a3d",
+   "mapSha1": "547e96b8db300a8dff4d97541e6c0c9145c5d81a"
   },
   "explore-p8-p9": {
    "q": 8,

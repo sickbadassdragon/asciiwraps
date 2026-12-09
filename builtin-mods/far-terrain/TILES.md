@@ -120,25 +120,22 @@ Lakes are ellipses in each map's `.assets.json` (not baked).
 
 ## Sea regions
 
-Regions the world graph names "Open Sea" (`biome` "ocean", map under
-`worlds/hidden/`) are listed with `"sea": true`, q, r, cx, cy and no tile:
-draw open water there. So are the regions on the shared open-ocean map
+Regions on the shared open-ocean map
 (`worlds/hidden/expansion-232f5628….a3d`, used by 1,339 "Open Sea" regions
 and 465 named deep seas such as "Sunlit Sea", "Western Deep", "Emerald Sea",
-"Ice Sea"): flat sea bed, 10.9 m in the wiki for every one of them. Coastal
-seas with their own map ("... Sea", "... Cove") have tiles like any other
-region. Per-region `mapSha1` in index.json is the SHA-1 of the source map.
+"Ice Sea") are listed with `"sea": true`, q, r, cx, cy and no tile: flat sea
+bed, 10.9 m in the wiki for every one of them; draw open water there. Every
+other region, including the 77 "Open Sea" regions with a map of their own or
+one shared by only 2–3 regions (some hold small islands), has a tile like any
+other region. Per-region `mapSha1` in index.json is the SHA-1 of the source map.
 
 ## Coverage
 
-The whole world graph (2,770 regions, baked 2026-12-09): 889 tiles (every
-region with a map of its own except those named "Open Sea"), 1,881 sea
-entries (1,416 "Open Sea" + 465 named seas on the shared ocean map),
-2,770 index entries. Tiles 15.6 MB, index.json 0.55 MB.
-
-Not drawn: two "Open Sea" regions have small islands in their own maps
-(wiki max: explore-p32-m26 42.9 m, explore-p32-m25 28.8 m; three more reach
-19 m, under the 27.5 m sea level).
+The whole world graph (2,770 regions, baked 2026-12-09): 966 tiles (every
+region not on the shared ocean map), 1,804 sea entries (1,339 "Open Sea" +
+465 named seas on the shared ocean map), 2,770 index entries. About 16 MB of
+tiles plus index.json. The open-sea islands are included (explore-p32-m26 up
+to 44 m, explore-p32-m25 up to 29 m).
 
 More: `node scripts/bake-far-terrain.js --around <region-id> --rings N`
 downloads missing maps (sequentially, into
