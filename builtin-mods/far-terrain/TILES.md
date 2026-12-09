@@ -1,0 +1,151 @@
+# Far-terrain tiles (FTT1)
+
+## Changes from the agreed format (read first)
+
+1. **Heights are in game z units, not metres.** `hMin`, `hMax` (header and
+   index.json) and the decoded heights use the unit of the game's own z:
+   `readCameraPoseSafe().z`, `GetTerrainHeightAt(x, y)`, the water levels
+   (`BrowserlandsBaseWaterLevel()`, lake `surface_level`). That unit is the raw
+   map value, **1/16 m**: metres = z / 16 (`index.json` `"zPerMetre": 16`).
+   x and y are metres. Evidence: `GetTerrainHeightAt` casts its ray down from
+   z = 65536; lake surfaces (e.g. 1053) sit just above lake beds (~1001) in
+   the raw map; the client puts name labels at `posZ + 120` and checks fishing
+   depth against `water - 24`. The wiki's metre heights are matched by raw / 16
+   (see Checks).
+2. **`readCameraPoseSafe()` x, y are region-local, not world.** They are metres
+   from the centre of the region the player is in (`ak_wsState.currentZoneId`),
+   x east, y north, the same numbers as the map's local coordinates. The tile
+   header and index.json give each region's centre in *world* coordinates;
+   world = centre of the current region + pose (see Coordinates).
+3. **Tiles are deflated** (zlib, `DecompressionStream('deflate')`), whole file,
+   still named `<region-id>.bin`. A file starting with `FTT1` is uncompressed
+   (the baker writes those with `--raw`); anything else is inflated first.
+   index.json says `"compression": "deflate"`. 2.9x smaller (3.1 MB instead
+   of 8.9 MB for 107 tiles).
+4. index.json has extra fields (ignore them if not needed): top level
+   `compression`, `zUnit`, `zPerMetre`, `colour`; per region `hexMin`,
+   `hexMax` (height range inside the hex only), `name`, `biome`, `map` (the
+   source map file).
+
+## Files
+
+- `tiles/<region-id>.bin`: one tile per region with a map (107 now).
+- `tiles/index.json`: every baked region, plus open-sea regions with
+  `"sea": true` and no `.bin`.
+- Made by `scripts/bake-far-terrain.js`, checked by
+  `scripts/check-far-terrain.js` (both not shipped).
+
+## Tile layout (after inflating), little-endian
+
+| offset | type | field |
+|---|---|---|
+| 0 | char[4] | `FTT1` |
+| 4 | u16 | N = 129 |
+| 6 | u16 | reserved, 0 |
+| 8 | f32 | centreX: world X of the region centre (m) |
+| 12 | f32 | centreY: world Y of the region centre (m) |
+| 16 | f32 | hMin (game z units) |
+| 20 | f32 | hMax (game z units) |
+| 24 | u16[N·N] | heights, row-major |
+| 24 + 2N² | u8[N·N·3] | sRGB colour, same order |
+
+Total 24 + 5·N² = 83,229 bytes. Point (i, j), i = column, j = row, 0..128:
+local x = −1024 + 16·i, local y = −1024 + 16·j (row 0 is the **south** edge,
+y grows north). Height = hMin + value / 65535 · (hMax − hMin). The f32 range in
+the header is what the values were quantised against (step (hMax − hMin) /
+65535, at most 0.16 game units = 1 cm in the current tiles).
+
+Heights are the true terrain height at each point (the map's 2 m height grid;
+16 m points fall exactly on its corners, so no averaging). Colour is the
+dominant material of the 16 m cell centred on the point (mode over its 256
+1 m cells, clipped at the square's edge), coloured as below.
+
+## Coordinates
+
+Pointy-top hexes, axial (q, r) as in `world_graph.v1.json` `coord`, inradius
+736 m, region id `explore-<p|m>q-<p|m>r` (p = +, m = −):
+
+    centreX = 1472 · (q + r/2)
+    centreY = −1472 · (√3/2) · r   (= −1274.7895 · r)
+
+Each map is the 2048 × 2048 m square around its centre (local −1024..1024),
+the hex plus 288 m beyond its flat sides. For a tile T while the player is in
+region C at pose (px, py, pz):
+
+    position of tile point (i, j) relative to the player, in metres:
+      dx = (T.cx − C.cx) − 1024 + 16·i − px
+      dy = (T.cy − C.cy) − 1024 + 16·j − py
+    in C's local frame (the frame of readCameraPoseSafe):
+      x = T.cx − C.cx − 1024 + 16·i,  y = T.cy − C.cy − 1024 + 16·j
+    height in the same unit as pz: z = hMin + v/65535·(hMax − hMin)
+
+Checked: the lakes' `world_center` in the maps' `.assets.json` equals centre
++ local `center` (explore-p19-m12: 19136 − 466.84 = 18669.16), lake centres
+are the local coordinates the client compares with `GetCameraPosX/Y`, and the
+lake beds lie at those local map coordinates. East-west neighbours are 92 grid
+steps apart (exact), other neighbours 46 steps in x and 79.67 in y (not on the
+grid).
+
+**Draw each tile only inside its own hex** (plus a small skirt). Neighbouring
+maps agree at the shared hex side (heights within 0.15 m at p95) but their
+outer margins drift apart (p95 2 m, single points up to tens of metres) and
+the materials differ there too.
+
+## Colour
+
+Source: the region map itself. After the 65,536 patches every `.a3d` carries
+its material table, 256 materials × 4 elevation sets × 16 shades × 8 bytes
+(fg r, g, b, glyph, bg r, g, b, flags), 131,072 bytes + 8: the table the
+engine uploads as `u_mat` (browserlands/gpu-glyphs.js: "Material: 4 x 16
+shade cells of 8 bytes"). The tables differ between maps (5 variants among the
+first 83), so each tile uses its own map's table. The tile colour is the **bg
+colour at elevation set 3, shade 15**: the full-light ground colour, the one
+the engine itself uses as a material's reference colour
+(`meadowPalette(matBg(mat, 3, 15))`). It is not the a3d-materials.js false
+colour and not the minimap.
+
+In the game the shade index is the sample's diffuse light / 17 and the table
+steps down in about four levels (rock: 202 → 152 → 101 → 51 grey; temperate
+green 12: (48,162,0) → (0,108,0) → (0,54,0)), then the light map (sun, fog)
+is applied. So treat the tile colour as albedo and light it; drawn unlit it
+looks brighter than the game's ground on slopes facing away from the sun.
+
+Water is not in the tiles: sea and river beds show their bed material (mostly
+4, a sandy brown) at their bed height (about 151 = 9.4 m). The game draws
+water at the zone's water level, which the server sends per zone; comparing
+the minimaps' water with the map heights puts the sea surface at about
+**440 game units (27.5 m)** in every region checked (p18-m11, p18-m12,
+p19-m12, p19-m13, p21-m10). The minimap's water colour is (64, 116, 150).
+Lakes are ellipses in each map's `.assets.json` (not baked).
+
+## Sea regions
+
+Regions the world graph names "Open Sea" (`biome` "ocean", map under
+`worlds/hidden/`) are listed with `"sea": true`, q, r, cx, cy and no tile:
+draw open water there. Coastal seas with land ("... Sea", "... Cove") have
+maps and tiles like any other region.
+
+## Coverage
+
+All 83 maps downloaded earlier, plus every region within 3 rings of the
+user's home region explore-p19-m12 (Hollowmere Redleaf Woods): 37 regions,
+36 baked, 1 open sea (explore-p16-m10). 107 tiles, 108 index entries.
+
+More: `node scripts/bake-far-terrain.js --around <region-id> --rings N`
+downloads missing maps (sequentially, into
+`%LOCALAPPDATA%\asciiwraps-bake-cache\`, with the world graph) and re-bakes;
+`--from <dir>` adds folders of maps already downloaded. index.json is merged,
+so the set only grows.
+
+## Checks (scripts/check-far-terrain.js)
+
+- Wiki heights (`wiki.asciilands.io/terrain/terrain.json`, metres, per hex):
+  baked hex min/max / 16 against all 107: median difference 0.22 m (min) and
+  0.14 m (max), p90 1.2 / 1.5 m (the wiki samples a 16 m raster).
+  explore-p19-m12 27.7–118.2 (wiki 27.6–118.1), explore-p20-m12 77.1–391.3
+  (wiki 77–390).
+- Seams: within 32 m of each shared hex side, 38,062 points, |dh| median
+  0.01 m, p95 0.15 m, p99 0.41 m.
+- Wiki world relief (16 m/px; pixel = ((X + 23104)/16, (59664 − Y)/16)):
+  rendered mosaics of the home area and the Briar Bracken Dunes desert edge
+  line up with it (coasts, ridges, rivers, sand/forest edges).
