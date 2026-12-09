@@ -99,6 +99,7 @@
 
   // The order of the type headings; anything else goes last.
   const TYPES = ['Game Optimization', 'Interface', 'Utility', 'Other'];
+  const openMods = new Set();   // mods whose frame is open
 
   function modItem(m) {
     const badge = m.verified
@@ -117,11 +118,10 @@
       asks.append(el('li', { text: 'No network access (unsigned mods never get any)' }));
       for (const addr of m.network) asks.append(el('li', {}, 'Network (ignored, unsigned): ', el('code', { text: addr })));
     }
-    const switchId = 'mod-on-' + m.id;
-    const toggle = el('input', { type: 'checkbox', id: switchId, checked: m.enabled, 'data-focus': 'mod:' + m.id });
-    toggle.setAttribute('role', 'switch');
-    toggle.addEventListener('change', async () => {
-      const want = toggle.checked;
+    const toggle = el('button', { type: 'button', class: 'mod-toggle', text: m.enabled ? 'Disable' : 'Enable', 'data-focus': 'mod:' + m.id });
+    toggle.setAttribute('aria-label', (m.enabled ? 'Disable ' : 'Enable ') + m.name);
+    toggle.addEventListener('click', async () => {
+      const want = !m.enabled;
       toggle.disabled = true;
       try { showApplies(await api.setModEnabled(m.id, want), want ? `${m.name} is on.` : `${m.name} is off.`); }
       finally { await refresh(); }
@@ -133,23 +133,39 @@
       try { showApplies(await api.removeMod(m.id), `${m.name} was removed.`); }
       finally { await refresh(); }
     });
-    return el('li', { class: 'mod' },
+    // A frame per mod: name, type and tags, and Enable/Disable. The arrow
+    // opens the rest; which frames are open survives a re-render.
+    const bodyId = 'mod-body-' + m.id;
+    const open = openMods.has(m.id);
+    const arrow = el('button', { type: 'button', class: 'mod-arrow', text: open ? '▼' : '▶', 'data-focus': 'arrow:' + m.id });
+    arrow.setAttribute('aria-expanded', String(open));
+    arrow.setAttribute('aria-controls', bodyId);
+    arrow.setAttribute('aria-label', (open ? 'Hide details of ' : 'Show details of ') + m.name);
+    arrow.addEventListener('click', () => {
+      if (openMods.has(m.id)) openMods.delete(m.id); else openMods.add(m.id);
+      renderConfigure();
+    });
+    const meta = [m.version && 'Version ' + m.version, m.author && 'by ' + m.author].filter(Boolean).join(' ');
+    const body = el('div', { class: 'mod-body', id: bodyId },
+      m.description && el('p', { class: 'mod-desc', text: m.description }),
+      m.details && el('p', { class: 'mod-details', text: m.details }),
+      asks,
+      m.modifiedBuiltin && el('p', { class: 'mod-note', text: 'Its files differ from the copy that came with the app, so app updates leave it as it is.' }),
+      m.problem && el('p', { class: 'mod-problem', text: 'Not running: ' + m.problem }),
+      el('div', { class: 'mod-controls' }, el('span', { class: 'mod-meta', text: meta }), remove));
+    body.hidden = !open;
+    return el('li', { class: 'mod' + (m.enabled ? '' : ' off') + (open ? ' open' : '') },
       el('div', { class: 'mod-head' },
+        arrow,
         el('span', { class: 'mod-name', text: m.name }),
-        el('span', { class: 'mod-meta', text: [m.version && 'version ' + m.version, m.author && 'by ' + m.author].filter(Boolean).join(' ') }),
         el('span', { class: 'badge type', text: m.type || 'Other', title: 'Type' }),
         badge,
-        m.experimental && el('span', { class: 'badge experimental', text: 'Experimental', title: 'Not measured in the world yet; off unless you turn it on' }),
-        m.builtin && el('span', { class: 'badge builtin', text: 'Built in', title: 'Comes with the app' }),
-        m.running && el('span', { class: 'badge running', text: 'Running' })),
-      m.description && el('p', { class: 'mod-desc', text: m.description }),
-      m.details && el('details', { class: 'mod-details' }, el('summary', { text: 'Details' }), el('p', { text: m.details })),
-      asks,
-      m.modifiedBuiltin && el('p', { class: 'mod-note', text: 'Its files differ from the copy that came with the app, so app updates leave it as it is. Remove it to stop using it.' }),
-      m.problem && el('p', { class: 'mod-problem', text: 'Not running: ' + m.problem }),
-      el('div', { class: 'mod-controls' },
-        el('label', { class: 'switch', for: switchId }, toggle, el('span', { class: 'track' }), el('span', { text: m.enabled ? 'On' : 'Off' })),
-        remove));
+        m.experimental && el('span', { class: 'badge experimental', text: 'Experimental' }),
+        m.builtin && el('span', { class: 'badge builtin', text: 'Built in' }),
+        m.problem && el('span', { class: 'badge unsigned', text: 'Not running' }),
+        el('span', { class: 'mod-spacer' }),
+        toggle),
+      body);
   }
 
   function renderConfigure() {
