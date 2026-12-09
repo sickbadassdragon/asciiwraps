@@ -214,7 +214,8 @@ function applyCss(contents) {
 // A registry of scripts put into the game page: the frame-rate limit, the
 // game performance patches and any registered by optional extras.
 //   { id, main?, isolated?, world?, stopMain?, stopIsolated?, offMain?, css?, enabled() }
-// main runs in the page's own world, isolated in its own world (world id).
+// main runs in the page's own world, isolated in its own world (world id);
+// isolated may be an array of scripts, run in order as separate scripts.
 // They run at every new page and again when update(id) is called while on;
 // once switched off, the stop code runs (if it ever ran) and its css goes.
 // offMain runs (page's own world) on a new page where the entry is off and
@@ -249,7 +250,9 @@ function applyInjection(contents, entry) {
     const code = typeof entry.main === 'function' ? entry.main() : entry.main;
     const iso = typeof entry.isolated === 'function' ? entry.isolated() : entry.isolated;
     if (code) jobs.push(contents.executeJavaScript(code));
-    if (iso) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, [{ code: iso }]));
+    // An array runs as separate scripts, one after the other (script mods:
+    // the prelude has finished before the mod's own file is even parsed).
+    if (iso && iso.length) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, (Array.isArray(iso) ? iso : [iso]).map(text => ({ code: text }))));
     if (entry.css && !state.cssKey) {
       jobs.push(contents.insertCSS(typeof entry.css === 'function' ? entry.css() : entry.css, { cssOrigin: entry.cssOrigin || 'author' })
         .then(key => { state.cssKey = key; }));
@@ -290,21 +293,37 @@ const readScript = name => {
   try { return fs.readFileSync(path.join(__dirname, name), 'utf8'); }
   catch (err) { console.error('mods: file missing:', name, err.message); return ''; }
 };
+// The reader also runs while any script mod is on (setStateFeed), even with
+// the readout hidden and Mods > Enable mods off: a script mod's state feed
+// (scriptmod-runtime.js) is read from the same attribute.
 let positionReadout = false;
+let stateFeed = false;
+addInjection({
+  id: 'position-reader',
+  gameOnly: false,
+  always: true,
+  main: readScript('position-reader.js'),
+  stopMain: 'window.__positionReader?.stop(); true',
+  enabled: () => (enabled && positionReadout) || stateFeed,
+});
 addInjection({
   id: 'position-readout',
   gameOnly: false,
   world: 1209,
-  main: readScript('position-reader.js'),
   isolated: readScript('position-readout.js'),
-  stopMain: 'window.__positionReader?.stop(); true',
   stopIsolated: 'globalThis.__positionReadout?.stop(); true',
   enabled: () => positionReadout,
 });
 
 function setPositionReadout(value) {
   positionReadout = !!value;
-  return updateInjection('position-readout');
+  return Promise.all([updateInjection('position-reader'), updateInjection('position-readout')]);
+}
+// scriptmods.js: true while at least one script mod runs.
+function setStateFeed(value) {
+  if (stateFeed === !!value) return Promise.resolve();
+  stateFeed = !!value;
+  return updateInjection('position-reader');
 }
 
 // ---------------------------------------------------------------- frame-rate limit
@@ -1241,7 +1260,7 @@ const diagnostics = () => ({
 module.exports = {
   registerSchemes, serveThemeAudio,
   init, track, attach, setEnabled, served, modsDir, themesDir, bundledThemesDir, soundsDir, cssFile, ensureModsDir, ensureSoundsDir, recolorState,
-  themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout,
+  themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout, setStateFeed,
   packState, setSoundPack, rescan,
   setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
   setDefaultTheme, MIN_FRAME_CAP,

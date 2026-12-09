@@ -48,26 +48,22 @@ function listFiles(dir, prefix = '') {
   return out;
 }
 
-// zipFolder('dist/stage/Asciilands Desktop', 'dist/x.zip'): entries are
-// "Asciilands Desktop/...".
-function zipFolder(folder, outFile) {
-  const top = path.basename(folder) + '/';
-  const entries = [{ rel: '', full: folder, dir: true }, ...listFiles(folder)];
+// Writes items ({ name, dir, mtime, read() -> Buffer }) to outFile.
+function writeZip(outFile, items) {
   const fd = fs.openSync(outFile, 'w');
   let offset = 0;
   const central = [];
   const write = buf => { fs.writeSync(fd, buf); offset += buf.length; };
   try {
-    for (const entry of entries) {
-      const name = Buffer.from(top + entry.rel, 'utf8');
-      const stat = fs.statSync(entry.full);
-      const { time, date } = dosTime(stat.mtime);
+    for (const entry of items) {
+      const name = Buffer.from(entry.name, 'utf8');
+      const { time, date } = dosTime(entry.mtime || new Date());
       let data = Buffer.alloc(0), method = 0, crc = 0, size = 0;
       if (!entry.dir) {
-        const raw = fs.readFileSync(entry.full);
+        const raw = entry.read();
         size = raw.length;
         crc = crc32(raw);
-        if (STORE_TYPES.has(path.extname(entry.full).toLowerCase()) || !raw.length) { data = raw; method = 0; }
+        if (STORE_TYPES.has(path.extname(entry.name).toLowerCase()) || !raw.length) { data = raw; method = 0; }
         else {
           const packed = zlib.deflateRawSync(raw, { level: 6 });
           if (packed.length < raw.length) { data = packed; method = 8; } else { data = raw; method = 0; }
@@ -120,7 +116,26 @@ function zipFolder(folder, outFile) {
   } finally {
     fs.closeSync(fd);
   }
-  return { files: entries.filter(e => !e.dir).length, bytes: offset };
+  return { files: items.filter(e => !e.dir).length, bytes: offset };
 }
 
-module.exports = { zipFolder };
+// zipFolder('dist/stage/Asciilands Desktop', 'dist/x.zip'): entries are
+// "Asciilands Desktop/...".
+function zipFolder(folder, outFile) {
+  const top = path.basename(folder) + '/';
+  const entries = [{ rel: '', full: folder, dir: true }, ...listFiles(folder)];
+  return writeZip(outFile, entries.map(entry => ({
+    name: top + entry.rel,
+    dir: entry.dir,
+    mtime: fs.statSync(entry.full).mtime,
+    read: () => fs.readFileSync(entry.full),
+  })));
+}
+
+// zipEntries([{ name, data }], 'x.zip'): files at the top level, as given.
+function zipEntries(entries, outFile) {
+  const now = new Date();
+  return writeZip(outFile, entries.map(e => ({ name: e.name, dir: false, mtime: now, read: () => Buffer.from(e.data) })));
+}
+
+module.exports = { zipFolder, zipEntries };

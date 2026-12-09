@@ -3,8 +3,11 @@
    src\, scripts\ and, when present, personal\ (optional local extras, not
    part of this repository), then the install tests (scripts/install-tests.js:
    the zip reader and its refusals, sound pack detection, sounds.json "order"
-   and the sound pack layering) and the recolour tests (scripts/recolor-tests.js:
-   palette.json's colour map, and the theme creator's copy of the recolour). */
+   and the sound pack layering), the recolour tests (scripts/recolor-tests.js:
+   palette.json's colour map, and the theme creator's copy of the recolour)
+   and the script mod tests (scripts/scriptmod-tests.js: the .asciimod format
+   and its signature, the broker's address policy, the backstop's list and
+   the leak check's private-key rule). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -47,7 +50,9 @@ try {
   console.log(`install tests: ${install.passed} passed, ${install.failed} failed`);
   const recolour = await require('./recolor-tests.js').run();
   console.log(`recolour tests: ${recolour.passed} passed, ${recolour.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed ? 1 : 0);
+  const scriptMods = await require('./scriptmod-tests.js').run();
+  console.log(`script mod tests: ${scriptMods.passed} passed, ${scriptMods.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);

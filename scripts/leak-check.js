@@ -11,6 +11,11 @@
 
    A match fails unless it is on the allowlist: known, harmless uses.
 
+   One rule needs no local file and has no allowlist: in app mode, any file
+   (text or not) whose bytes hold "PRIVATE KEY" fails the check, so a
+   signing key (scripts/sign-mod.js) can never be shipped. In repo mode the
+   same goes for a PEM private key block.
+
    Usage: node scripts/leak-check.js "<folder with Asciilands Desktop.exe>"
           node scripts/leak-check.js --repo          (npm run leak-check:repo) */
 const fs = require('fs');
@@ -32,6 +37,15 @@ const termPattern = term => {
 const PATTERNS = TERMS.map(term => ({ term, re: termPattern(term) }));
 const ALLOW = config.allow || [];
 const allowed = (where, line) => ALLOW.find(a => a.file.test(where) && (typeof a.line === 'string' ? line.includes(a.line) : a.line.test(line)));
+
+// Written in two parts, so this file itself never holds the phrase.
+const KEY_PHRASE = Buffer.from('PRIVATE' + ' KEY');
+const PEM_KEY = new RegExp('-----BEGIN [A-Z0-9 ]*' + 'PRIVATE' + ' KEY-----');
+function scanKey(where, bytes, findings, pemOnly) {
+  if (!bytes) return;
+  const hit = pemOnly ? PEM_KEY.test(bytes.toString('latin1')) : bytes.indexOf(KEY_PHRASE) >= 0;
+  if (hit) findings.push({ where, term: 'private key', match: pemOnly ? 'a PEM private key' : 'PRIVATE KEY', context: '(contents not shown)', allowed: null });
+}
 
 const TEXT_TYPES = new Set(['.js', '.cjs', '.mjs', '.json', '.css', '.txt', '.md', '.html', '.htm', '.yml', '.yaml', '.xml', '.bat', '.cmd', '.ps1', '.svg', '']);
 
@@ -140,12 +154,14 @@ function check(appDir, projectRoot = path.join(__dirname, '..')) {
         scanned++;
         scanName(where, findings);
         if (entry.unpacked || !entry.read) continue;
+        scanKey(where, entry.read, findings, false);
         if (TEXT_TYPES.has(path.extname(entry.rel).toLowerCase())) scanText(where, entry.read.toString('utf8'), findings);
       }
       continue;
     }
     scanned++;
     scanName(relPosix, findings);
+    scanKey(relPosix, fs.readFileSync(full), findings, false);
     if (TEXT_TYPES.has(path.extname(relPosix).toLowerCase())) scanText(relPosix, fs.readFileSync(full, 'utf8'), findings);
   }
   return { findings, scanned };
@@ -170,6 +186,7 @@ function checkRepo(projectRoot = path.join(__dirname, '..')) {
     if (!stat.isFile()) continue;
     scanned++;
     scanName(rel, findings);
+    if (stat.size < 64 * 1024 * 1024) scanKey(rel, fs.readFileSync(full), findings, true);
     const base = path.basename(rel);
     const ext = path.extname(rel).toLowerCase();
     if (TEXT_TYPES.has(ext) || (base.startsWith('.') && !path.extname(base.slice(1)))) {

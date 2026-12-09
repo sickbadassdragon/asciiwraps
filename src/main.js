@@ -14,7 +14,10 @@
    network and sends the player's position 20 times a second; so it never
    goes below 20 frames a second.
    Open panels instantly (Performance menu) only shows the game's own menu
-   window sooner, with a loading line, while the game waits for the server. */
+   window sooner, with a loading line, while the game waits for the server.
+   Script mods (Mods > Script mods, scriptmods.js) run only when the player
+   has switched them on and approved them, each in its own isolated world;
+   signed ones reach the network only through the broker (mod-broker.js). */
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
@@ -34,6 +37,8 @@ const paths = require('./paths.js');
 require('./migrate.js').run();
 const mods = require('./mods.js');
 const installer = require('./pack-install.js');
+const scriptmods = require('./scriptmods.js');
+const broker = require('./mod-broker.js');
 const { version } = require('../package.json');
 
 const GAME_URL = 'https://asciilands.io/play/';
@@ -226,6 +231,30 @@ function openOutside(url) {
   const u = parse(url);
   if (u && (u.protocol === 'https:' || u.protocol === 'http:')) shell.openExternal(u.href);
 }
+// A link the page itself opens. While a script mod runs in the game window,
+// the player sees the address first: a mod could otherwise send data out by
+// opening the default browser at an address of its choosing.
+let askingLink = false;
+async function openOutsideFrom(contents, url) {
+  const u = parse(url);
+  if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return;
+  if (!mainWindow || contents !== mainWindow.webContents || !scriptmods.anyRunning()) return openOutside(url);
+  if (askingLink) return;
+  askingLink = true;
+  try {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      title: 'Asciilands',
+      message: 'Open this link in your browser?',
+      detail: `${u.href.length > 500 ? u.href.slice(0, 497) + '...' : u.href}\n\nA script mod is on, so links the page opens are shown to you first.`,
+      buttons: ['Open', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0) openOutside(u.href);
+  } finally { askingLink = false; }
+}
 
 const permissionSessions = new WeakSet();   // sessions given the permission rules
 app.on('web-contents-created', (_event, contents) => {
@@ -242,7 +271,7 @@ app.on('web-contents-created', (_event, contents) => {
         },
       };
     }
-    openOutside(url);
+    openOutsideFrom(contents, url);
     return { action: 'deny' };
   });
 
@@ -250,7 +279,7 @@ app.on('web-contents-created', (_event, contents) => {
   const guard = (event, url) => {
     if (isGameUrl(url) || isDiscord(url) || extraAllows(url)) return;
     event.preventDefault();
-    openOutside(url);
+    openOutsideFrom(contents, url);
   };
   contents.on('will-navigate', guard);
   contents.on('will-redirect', guard);
@@ -295,7 +324,9 @@ function createMainWindow() {
       // Only the app's own Ctrl+Shift shortcuts (see watchShortcuts) and
       // dropped files (see watchDrops).
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(',')],
+      // and the installed script mods' ids and worlds (scriptmods.js), for
+      // their bridges.
+      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(','), scriptmods.preloadArgument()],
     },
   });
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
@@ -327,6 +358,7 @@ function createMainWindow() {
   });
 
   mods.attach(mainWindow.webContents);
+  broker.installBackstop(mainWindow.webContents);
   watchShortcuts(mainWindow.webContents);
   watchDrops(mainWindow.webContents);
   mainWindow.loadURL(GAME_URL);
@@ -361,8 +393,8 @@ function watchShortcuts(contents) {
 
 // Files dropped onto the game window (preload.js sends their paths). Only
 // the main window's own page is listened to, and only paths of .theme,
-// .asciisound and .zip files or of folders are taken (installablePath);
-// nothing is installed without asking (installSources).
+// .asciisound, .zip and .asciimod files or of folders are taken
+// (installablePath); nothing is installed without asking (installSources).
 function watchDrops(contents) {
   const id = contents.id;
   ipcMain.removeAllListeners('asciiwraps-install');
@@ -370,9 +402,9 @@ function watchDrops(contents) {
     if (event.sender.id !== id || !mainWindow || mainWindow.webContents.id !== id) return;
     if (event.senderFrame && event.senderFrame !== mainWindow.webContents.mainFrame) return;
     if (!Array.isArray(list)) return;
-    const wanted = list.slice(0, 8).filter(installer.installablePath);
+    const wanted = list.slice(0, 8).filter(p => installer.installablePath(p) || scriptmods.installablePath(p));
     if (wanted.length) installSources(wanted);
-    else notify('Only .theme, .asciisound and .zip files (or a folder holding a theme or sound pack) can be installed.');
+    else notify('Only .theme, .asciisound, .zip and .asciimod files (or a folder holding a theme or sound pack) can be installed.');
   });
 }
 
@@ -390,9 +422,9 @@ function installSources(sources) {
 
 async function pickAndInstall() {
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-    title: 'Install theme or sound pack',
+    title: 'Install theme, sound pack or script mod',
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Themes and sound packs', extensions: ['theme', 'asciisound', 'zip'] }],
+    filters: [{ name: 'Themes, sound packs and script mods', extensions: ['theme', 'asciisound', 'zip', 'asciimod'] }],
   });
   if (!canceled && filePaths.length) installSources(filePaths);
 }
@@ -404,6 +436,7 @@ function notify(message, detail = '', type = 'info') {
 const listed = (items, most = 6) => (items.length > most ? [...items.slice(0, most), `...and ${items.length - most} more`] : items);
 
 async function installOne(source) {
+  if (path.extname(source).toLowerCase() === scriptmods.EXTENSION) return installScriptMod(source);
   const fileName = path.basename(source);
   let plan;
   try { plan = await installer.inspect(source); }
@@ -471,6 +504,85 @@ async function installOne(source) {
   if (ask.response !== 0) return;
   if (plan.kind === 'theme') await mods.setTheme(plan.id);
   else await chooseSoundPack(plan.id);
+}
+
+// An .asciimod: scriptmods.js reads and checks it (signature included); the
+// player sees whether it is Verified or Unsigned and what it asks for, and
+// decides. Installing never turns it on; that is asked separately.
+async function installScriptMod(source) {
+  const fileName = path.basename(source);
+  let plan;
+  try { plan = await scriptmods.inspect(source); }
+  catch (err) {
+    if (!(err instanceof scriptmods.ModError)) console.error('install:', err && err.stack || err);
+    return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning');
+  }
+  mainWindow?.focus();
+  if (!(await scriptmods.confirmInstall(mainWindow, plan))) return;
+  let result;
+  try { result = await scriptmods.install(plan); }
+  catch (err) {
+    if (!(err instanceof scriptmods.ModError)) console.error('install:', err && err.stack || err);
+    return notify(`${plan.name} was not installed.`, String(err && err.message || err)
+      + (plan.exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning');
+  }
+  Menu.setApplicationMenu(buildMenu());
+  const ask = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: 'Asciilands',
+    message: `${plan.name} is installed. Turn it on now?`,
+    detail: result.replaced ? 'It replaced the copy installed before, which is now off until you approve this one.' : '',
+    buttons: ['Turn on...', 'Not now'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (ask.response === 0) await switchScriptMod(plan.id, true);
+}
+
+// Mods > Script mods: switching one on asks first (scriptmods.approvalDialog).
+async function switchScriptMod(id, on) {
+  const result = await scriptmods.setEnabled(id, on, { confirm: true, parent: mainWindow });
+  Menu.setApplicationMenu(buildMenu());
+  if (!result.ok) {
+    if (!result.cancelled) notify('The script mod was not turned on.', result.error || '', 'warning');
+    return;
+  }
+  await afterScriptModChange(result.applies);
+}
+async function afterScriptModChange(applies) {
+  if (applies === 'restart') return askRestart();
+  if (applies !== 'reload' || !mainWindow) return;
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: 'Asciilands',
+    message: 'Reload the game to apply this?',
+    detail: 'Script mods start and stop when the game page loads. Reloading takes you back to the title screen.',
+    buttons: ['Reload', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response === 0) mainWindow?.webContents.reload();
+}
+async function toggleAllowUnsigned(item) {
+  const result = await scriptmods.setAllowUnsigned(item.checked, mainWindow);
+  Menu.setApplicationMenu(buildMenu());
+  if (result.ok && !item.checked) await afterScriptModChange(result.applies);
+}
+function scriptModMenu() {
+  const label = text => text.replace(/&/g, '&&');
+  const items = scriptmods.list().map(m => ({
+    label: label(`${m.name} ${m.version} (${m.verified ? 'Verified' : 'Unsigned'})${m.problem ? ': ' + m.problem : ''}`),
+    type: 'checkbox',
+    checked: m.enabled,
+    click: item => switchScriptMod(m.id, item.checked),
+  }));
+  return [
+    ...(items.length ? items : [{ label: 'No script mods installed', enabled: false }]),
+    { type: 'separator' },
+    { label: 'Allow unsigned mods', type: 'checkbox', checked: scriptmods.getAllowUnsigned(), click: toggleAllowUnsigned },
+    { label: 'Open script mods folder', click: () => openFolder(paths.scriptModsDir) },
+  ];
 }
 
 // The application menu as a popup at the mouse. Chromium lets go of a captured
@@ -666,6 +778,7 @@ let askingReload = false;
 // on; its title music stays loaded until a reload, so that is offered too.
 async function themeChanged({ needsReload, music }) {
   Menu.setApplicationMenu(buildMenu());
+  scriptmods.themeChanged();
   if (!needsReload || !mainWindow || askingReload) return;
   askingReload = true;
   const { response } = await dialog.showMessageBox(mainWindow, {
@@ -758,8 +871,9 @@ function buildMenu() {
         },
         { label: 'Theme', submenu: themeMenu() },
         { label: 'Sound pack', submenu: soundPackMenu() },
+        { label: 'Script mods', submenu: scriptModMenu() },
         { type: 'separator' },
-        { label: 'Install theme or sound pack...', click: pickAndInstall },
+        { label: 'Install theme, sound pack or script mod...', click: pickAndInstall },
         // Web pages, opened in the default browser.
         { label: 'Open theme creator', click: () => openOutside(THEME_CREATOR_URL) },
         { label: 'Open sound editor', click: () => openOutside(SOUND_EDITOR_URL) },
@@ -812,6 +926,8 @@ if (!app.requestSingleInstanceLock()) {
       soundPack: settings.soundPack,
     });
     mods.setThemeListener(themeChanged);
+    scriptmods.init({ mods, getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null) });
+    scriptmods.onChange(() => Menu.setApplicationMenu(buildMenu()));
     Menu.setApplicationMenu(buildMenu());
     createMainWindow();
   });

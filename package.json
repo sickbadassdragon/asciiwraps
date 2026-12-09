@@ -12,7 +12,8 @@
     "build": "node scripts/build.js",
     "build:public": "node scripts/build.js --public",
     "leak-check": "node scripts/leak-check.js",
-    "leak-check:repo": "node scripts/leak-check.js --repo"
+    "leak-check:repo": "node scripts/leak-check.js --repo",
+    "sign-mod": "node scripts/sign-mod.js"
   },
   "dependencies": {
     "css-tree": "3.2.1"
