@@ -9,7 +9,9 @@
    and its signature, the broker's address policy, the backstop's list and
    the leak check's private-key rule) and the recommended settings tests
    (scripts/recommend-tests.js: the preset, glyph density and resolution
-   rules, and the GPU type). */
+   rules, and the GPU type) and the uninstaller tests
+   (scripts/uninstall-tests.js: checkTarget's refusals, shipped-files.json
+   and the .bat text). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -56,7 +58,9 @@ try {
   console.log(`script mod tests: ${scriptMods.passed} passed, ${scriptMods.failed} failed`);
   const recommended = require('./recommend-tests.js').run();
   console.log(`recommended settings tests: ${recommended.passed} passed, ${recommended.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || recommended.failed ? 1 : 0);
+  const uninstall = require('./uninstall-tests.js').run();
+  console.log(`uninstaller tests: ${uninstall.passed} passed, ${uninstall.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || recommended.failed || uninstall.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);
