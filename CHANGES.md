@@ -514,14 +514,13 @@ instantly** switch that was off turns it off when it is first put in the mods fo
   answered by closing the window.
 - **Google sign-in (`browserlands/account-entry.js`, "google-signin", built in and always on, not a
   mod):** Google refuses to sign in inside an embedded browser ("This browser or app may not be
-  secure"), so Google sign-in happens in the player's normal browser. The game's sign-in for frames
-  (itch.io) shows a code in the game and asks for it in a tab, which only lets that tab work out a
-  secret (the "handoff") the game window already has. So the game starts the Google sign-in itself
-  with that handoff, the app opens Google's page in the browser, and once the player has signed in
-  there the game continues by itself, with no code. The browser ends on the game's "You're signed
-  in" page. This needs the game's server not to tie a sign-in to a cookie in the browser that
-  started it: if the start reply sets one (Cloudflare's own cookies aside), or the start fails, the
-  app opens nothing and the game falls back to the code tab with a new code (`src/google-signin.js`).
+  secure"), so Google sign-in happens in the player’s normal browser, through the game’s own
+  sign-in for frames (itch.io): its `/play/browserlands/signin.html` asks for a code shown in the
+  game, signs in, and the game continues by itself. The sign-in dialog then shows only that: the
+  steps, the code in large semi-bold type with a Copy button, an "Open sign-in page" button that is
+  greyed out for its first 3 seconds so it is read before it is pressed, and a way back to the
+  other sign-in options. The app opens that page in the normal browser. The code can’t be
+  skipped: the game’s server ties a sign-in to a cookie in the browser that started it (tested).
   Every other sign-in, and everything the game sends, is unchanged.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.

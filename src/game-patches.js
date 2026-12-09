@@ -79,44 +79,62 @@ function applyAll(patches, text) {
 // game work in the app at all, rather than making it faster.
 //   google-signin (browserlands/account-entry.js): Google refuses to sign in
 //   inside an embedded browser ("This browser or app may not be secure"). The
-//   game already has a sign-in for frames (itch.io), which Google sign-in now
-//   takes. Instead of opening the frame sign-in's code tab, the game starts
-//   the Google sign-in itself with the ticket's handoff (what that tab would
-//   work out from the code) and opens the address it gets; main.js opens it in
-//   the player's normal browser, and the game collects the sign-in as it does
-//   for that tab. If the app sees that this can't work (see google-signin.js),
-//   or the start fails, the game falls back to the code tab, with a new
-//   ticket. Nothing else about signing in changes.
-const lines = (...l) => l.join('\n');
+//   game already has a sign-in for frames (itch.io): its own signin.html, in
+//   another tab, asks for a code shown in the game and then signs in; the game
+//   waits for it. For Google the app takes that path (edit 1). Instead of
+//   opening that tab at once and showing the code in one line, the dialog
+//   shows the steps, the code in large type with a Copy button, and an "Open
+//   sign-in page" button that is greyed out for 3 seconds so it is not clicked
+//   before the steps are read (edit 2). main.js opens that page in the
+//   player's normal browser. Nothing else about signing in changes. (The
+//   game's server ties a sign-in to a cookie in the browser that started it,
+//   so the code can't be skipped from the app's side.)
+const lines = (...l) => l.join(String.fromCharCode(10));
 const GS_FIND = 'if(window.BROWSERLANDS_RUNTIME?.activity)framed=false;';
-const GS_DIRECT_FIND = '          const ticket = await prepared\n';
-const GS_DIRECT_REPLACE = GS_DIRECT_FIND + lines(
-  "          if(provider==='google'&&window.__asciiwrapsGoogleDirect!==false){",
-  "            const status=document.getElementById('discord-signin-status');",
-  '            const codeFlow=async()=>{',
-  '              window.__asciiwrapsGoogleFallback=null;',
-  '              const fresh=await (portalPreparation||preparePortal());portalPreparation=preparePortal();',
-  "              const url=new URL('browserlands/signin.html',location.href);",
-  '              url.hash=new URLSearchParams({nonce:fresh.nonce,proof:fresh.proof,api:auth.apiUrl(),join:String(join),provider});',
-  "              window.open(url.href,'_blank','noopener');",
-  '              collectFromTab(fresh.handoff,provider);',
-  "              status.textContent='Your code: '+fresh.code+'. Enter it in the new tab.';",
-  '            };',
-  '            try{',
-  "              const response=await fetch(auth.apiUrl()+'/v1/auth/google/start',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({return_to:location.origin+'/play/browserlands/signin',join:null,handoff:ticket.handoff})});",
-  '              const payload=await response.json();',
-  "              if(!response.ok||!payload.ok||typeof payload.url!=='string')throw new Error('start');",
-  "              window.__asciiwrapsGoogleFallback=()=>{window.__asciiwrapsGoogleDirect=false;codeFlow().catch(()=>{status.textContent='Could not connect to Google. Try again.';});};",
-  '              collectFromTab(ticket.handoff,provider);',
-  "              status.textContent='Finish signing in with Google in your browser. The game continues by itself.';",
-  "              window.open(payload.url,'_blank','noopener');",
-  '              return;',
-  '            }catch{}',
-  '            await codeFlow();',
+const GS_PANEL_FIND = "          window.open(url.href,'_blank','noopener')\n";
+const GS_PANEL_CSS = [
+  '#asciiwraps-google{margin:.6em 0 1em;text-align:left;line-height:1.45}',
+  '#account-signin-dialog.aw-google :is(#account-signin-detail,#account-signin-benefits,#discord-join-choice,#account-signin-confirm,#account-signin-google,#account-signin-perks){display:none!important}',
+  '#asciiwraps-google .aw-copy{font-size:1.05em;padding:.45em .9em}',
+  '#asciiwraps-google .aw-back{display:block;margin:.7em auto 0;background:none;border:0;text-decoration:underline;cursor:pointer;opacity:.8}',
+  '#asciiwraps-google>p{margin:0 0 .7em;opacity:.85}',
+  '#asciiwraps-google ol{margin:0 0 .9em;padding-left:1.4em}',
+  '#asciiwraps-google li{margin:.45em 0}',
+  '#asciiwraps-google .aw-code-row{display:flex;align-items:center;gap:.8em;margin:.45em 0 .2em}',
+  '#asciiwraps-google .aw-code{font-size:2.6em;font-weight:600;letter-spacing:.12em;font-variant-numeric:tabular-nums;line-height:1.1;user-select:all}',
+  '#asciiwraps-google .aw-open{display:block;width:100%;font-size:1.1em;padding:.6em}',
+  '#asciiwraps-google .aw-open:disabled{opacity:.45;cursor:not-allowed}',
+].join('');
+const GS_PANEL_REPLACE = lines(
+  "          if(provider==='google'){",
+  '            direct.hidden=true;statusLine().textContent=\'\';',
+  "            document.getElementById('asciiwraps-google')?.remove();",
+  "            if(!document.getElementById('asciiwraps-google-style')){const css=document.createElement('style');css.id='asciiwraps-google-style';css.textContent=" + JSON.stringify(GS_PANEL_CSS) + ';document.head.append(css);}',
+  "            const panel=document.createElement('section');panel.id='asciiwraps-google';",
+  "            const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};",
+  "            document.getElementById('account-signin-title').textContent='Sign in with Google';dialog.classList.add('aw-google');",
+  "            panel.append(el('p','Google doesn’t allow signing in inside the app, so you sign in in your normal browser.'));",
+  "            const steps=el('ol');",
+  "            steps.append(el('li','Press \"Open sign-in page\" below. It opens in your browser.'));",
+  "            const codeStep=el('li','Enter this code there:'),row=el('div',null,'aw-code-row'),codeText=el('span',ticket.code.slice(0,3)+' '+ticket.code.slice(3),'aw-code'),copy=el('button','Copy code','aw-copy');",
+  "            copy.type='button';codeText.setAttribute('aria-label','Code '+ticket.code.split('').join(' '));",
+  "            copy.onclick=async()=>{try{await navigator.clipboard.writeText(ticket.code);copy.textContent='Copied';}catch{const r=document.createRange();r.selectNodeContents(codeText);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);copy.textContent='Press Ctrl+C';}setTimeout(()=>{copy.textContent='Copy code';},2000);};",
+  "            row.append(codeText,copy);codeStep.append(row);steps.append(codeStep);",
+  "            steps.append(el('li','Sign in with Google there. The game continues by itself once you’re done.'));",
+  "            const open=el('button','','primary aw-open');open.type='button';open.disabled=true;",
+  "            let wait=3;const label=()=>{open.textContent=wait>0?'Open sign-in page ('+wait+')':'Open sign-in page';};label();",
+  "            const timer=setInterval(()=>{wait--;label();if(wait<=0){clearInterval(timer);open.disabled=false;}},1000);",
+  "            open.onclick=()=>{window.open(url.href,'_blank','noopener');open.textContent='Open sign-in page again';statusLine().textContent='Waiting for you to sign in in your browser...';};",
+  "            const back=el('button','Back to other sign-in options','aw-back');back.type='button';",
+  "            const done=()=>{clearInterval(timer);panel.remove();dialog.classList.remove('aw-google');};",
+  "            back.onclick=()=>{collecting=null;done();statusLine().textContent='';document.getElementById('account-signin-title').textContent='Keep your adventure';};",
+  "            panel.append(steps,open,back);(document.getElementById('account-signin-terms')||statusLine()).before(panel);",
+  "            dialog.addEventListener('close',done,{once:true});",
+  '            collectFromTab(ticket.handoff,provider);',
   '            return;',
   '          }',
   '',
-);
+) + GS_PANEL_FIND;
 const BUILTIN_PATCHES = [
   {
     id: 'google-signin',
@@ -124,7 +142,7 @@ const BUILTIN_PATCHES = [
     // In file order.
     edits: [
       { find: GS_FIND, replace: GS_FIND + "if(provider==='google')framed=true;" },
-      { find: GS_DIRECT_FIND, replace: GS_DIRECT_REPLACE },
+      { find: GS_PANEL_FIND, replace: GS_PANEL_REPLACE },
     ],
   },
 ];

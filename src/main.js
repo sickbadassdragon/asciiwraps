@@ -49,7 +49,6 @@ const scriptmods = require('./scriptmods.js');
 const broker = require('./mod-broker.js');
 const recommend = require('./recommend.js');
 const uninstall = require('./uninstall.js');
-const googleSignIn = require('./google-signin.js').create();
 const { pathToFileURL } = require('url');
 const { version } = require('../package.json');
 
@@ -289,17 +288,6 @@ app.on('web-contents-created', (_event, contents) => {
   // The game's sign-in-with-a-code page goes to the normal browser.
   contents.setWindowOpenHandler(({ url }) => {
     if (isBrowserSignIn(url)) { openOutside(url); return { action: 'deny' }; }
-    // Google sign-in started by the game itself (google-signin.js): Google's
-    // page opens in the normal browser, or the game switches to the code.
-    if (mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents) {
-      const google = googleSignIn.decide(url);
-      if (google === 'browser') { openOutside(url); return { action: 'deny' }; }
-      if (google === 'fallback') {
-        console.log('google sign-in: the game server ties sign-in to a browser cookie; using the code instead');
-        contents.executeJavaScript('window.__asciiwrapsGoogleFallback && window.__asciiwrapsGoogleFallback(); true').catch(() => {});
-        return { action: 'deny' };
-      }
-    }
     if (isGameUrl(url) || isDiscordLogin(url)) {
       return {
         action: 'allow',
@@ -356,25 +344,6 @@ function showWindow(win, { maximize = false } = {}) {
 }
 const focusWindow = win => { if (!QUIET) liveWindow(win)?.focus(); };
 
-// The response to the game's own Google sign-in start, from the game window:
-// whether it set a cookie that would tie the sign-in to this app's browser
-// (google-signin.js). Read only; nothing is changed. One listener per session.
-const googleWatched = new WeakSet();
-function watchGoogleStart(ses) {
-  if (googleWatched.has(ses)) return;
-  googleWatched.add(ses);
-  ses.webRequest.onHeadersReceived({ urls: ['https://*.asciilands.io/v1/auth/google/start*'] }, (details, callback) => {
-    try {
-      if (mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id && googleSignIn.isStart(details.url)
-        && details.method === 'POST') {
-        const state = googleSignIn.started(details.responseHeaders);
-        if (state.cookies.length) console.log('google sign-in: start set cookie(s):', state.cookies.join(', '));
-      }
-    } catch (err) { console.error('google sign-in:', err && err.message); }
-    callback({});
-  });
-}
-
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1600,
@@ -400,7 +369,6 @@ function createMainWindow() {
     },
   });
   if (QUIET) mainWindow.webContents.setAudioMuted(true);
-  watchGoogleStart(mainWindow.webContents.session);
   mainWindow.once('ready-to-show', () => showWindow(mainWindow, { maximize: true }));
   mainWindow.on('closed', () => {
     mainWindow = null;
