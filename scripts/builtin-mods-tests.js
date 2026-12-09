@@ -157,9 +157,9 @@ function run() {
   });
 
   const experimental = mods.filter(m => m.info.manifest.experimental);
-  test('experimental mods: the nine planned changes, on by default, each with its own off key and notes', () => {
+  test('experimental mods: the nine planned fixes and lake-mesh-memo, on by default, each with its own off key and notes', () => {
     const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'gc-savings',
-      'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
+      'lake-mesh-memo', 'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
     assert(JSON.stringify(experimental.map(m => m.id)) === JSON.stringify(want), 'experimental: ' + experimental.map(m => m.id).join(','));
     for (const { id, info: { manifest: mf, patches: list } } of experimental) {
       assert(mf.defaultEnabled === true, `${id}: not on by default`);
@@ -338,6 +338,100 @@ function experimentalEquivalence(test) {
       assert(a.dst.every((v, i) => v === b.dst[i]), 'samples differ');
       if (a.sun) assert(a.sun.every((v, i) => v === b.sun[i]), 'sun bytes differ');
       if (a.invd) assert(a.invd.every((v, i) => v === b.invd[i]), 'fog depth differs');
+    }
+  });
+
+  test('lake-mesh-memo: a reused mesh pass leaves the engine\'s memory exactly as the pass itself would', () => {
+    const { MEMO } = src('lake-mesh-memo');
+    const F = { scissor: 8, terrainTris: 25, invd: 29 }, DRAW_WORDS = 29;
+    const make = () => new Function('F', 'DRAW_WORDS', 'window', `${MEMO}\nreturn { memo: asciiwrapsMemo, lookup: asciiwrapsMemoLookup, store: asciiwrapsMemoStore, apply: asciiwrapsMemoApply };`)(F, DRAW_WORDS, {});
+    // A model of the engine's memory: one frame record, a draw list, two mesh
+    // records, and for each of two renders (main: 0, lake: 1) samples, sun
+    // bytes and fog depth.
+    const W = 12, H = 9, N = W * H, DRAWS = 5;
+    const heap = new ArrayBuffer(1 << 16), u32 = new Uint32Array(heap), i32 = new Int32Array(heap), u8 = new Uint8Array(heap);
+    const FRAME = 64, DRAW = 256, MESH = [1024, 1100], SAMPLES = [4096, 8192], SUN = [12288, 12800], INVD = [16384, 20480];
+    const f = FRAME >> 2, drawBase = DRAW >> 2;
+    // What the pass reads back: any function of everything it reads will do.
+    // The real one is the GPU's; this one mixes every input word into every output word.
+    const passModel = (samples, sun, refl, count, s) => {
+      let k = 2166136261;
+      const mix = v => { k = Math.imul(k ^ v, 16777619) >>> 0; };
+      for (let i = 0; i < 31; i++) mix(u32[f + i]);
+      for (let d = 0; d < count; d++) { for (let i = 0; i < DRAW_WORDS; i++) mix(u32[drawBase + d * DRAW_WORDS + i]); const data = u32[drawBase + d * DRAW_WORDS]; if (data) mix(u32[(data >> 2) + 6]); }
+      const rw = s[2] - s[0], rh = s[3] - s[1], read = new Uint32Array(W * H * 4);
+      for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+        const at = (y + s[1]) * W + s[0] + x, o = (y * rw + x) * 4;
+        read[o] = Math.imul(k ^ u32[(samples >> 2) + at * 2], 2654435761) >>> 0;
+        read[o + 1] = Math.imul(k ^ u32[(samples >> 2) + at * 2 + 1], 2246822519) >>> 0;
+        read[o + 2] = sun && !refl ? (u8[sun + at] ^ k) & 255 : 0;
+        read[o + 3] = (k + at) >>> 0;
+      }
+      return read;
+    };
+    // The game's pass: draw, read back, copy (the copy loop as in gpu-renderer.js).
+    const gamePass = (samples, sun, refl, count, onRead) => {
+      const s = [Math.max(0, i32[f + 8]), Math.max(0, i32[f + 9]), Math.min(W, i32[f + 10]), Math.min(H, i32[f + 11])];
+      if (s[2] <= s[0] || s[3] <= s[1]) return 0;
+      const rw = s[2] - s[0], rh = s[3] - s[1], read = passModel(samples, sun, refl, count, s);
+      if (onRead) onRead(read, rw * rh * 4);
+      const dst = new Uint32Array(heap, samples, N * 2), sunDst = sun ? new Uint8Array(heap, sun, N) : null;
+      const invdPtr = refl ? 0 : u32[f + F.invd], invdDst = invdPtr ? new Uint32Array(heap, invdPtr, N) : null;
+      for (let y = 0; y < rh; y++) {
+        let from = y * rw * 4, at = (y + s[1]) * W + s[0];
+        for (let x = 0; x < rw; x++, from += 4, at++) {
+          dst[at * 2] = read[from]; dst[at * 2 + 1] = read[from + 1];
+          if (sunDst && !refl) sunDst[at] = read[from + 2];
+          if (invdDst) invdDst[at] = read[from + 3];
+        }
+      }
+      return 1;
+    };
+    for (const verify of [false, true]) {
+      const m = make();
+      m.memo.stats.verify = verify;
+      let reused = 0, ran = 0;
+      const scene = { terrain: [0, 0], sunOn: true };
+      const fill = (at, n) => { for (let i = 0; i < n; i++) u32[(at >> 2) + i] = (rnd() * 4294967296) >>> 0; };
+      fill(DRAW, DRAWS * DRAW_WORDS); fill(MESH[0], 8); fill(MESH[1], 8);
+      for (let d = 0; d < DRAWS; d++) u32[drawBase + d * DRAW_WORDS] = d === 2 ? 0 : MESH[d & 1];
+      // What the engine has in its samples before the mesh pass (its terrain), per render.
+      const terrain = [0, 1].map(() => new Uint32Array(N * 2).map(() => (rnd() * 4294967296) >>> 0));
+      const sunIn = [0, 1].map(() => new Uint8Array(N).map(() => rnd() * 256));
+      for (let frame = 0; frame < 3000; frame++) {
+        // Now and then something the pass reads changes.
+        const r = rnd();
+        if (r < 0.02) u32[drawBase + Math.floor(rnd() * DRAWS * DRAW_WORDS)] ^= 1 << Math.floor(rnd() * 20) + 3;   // a draw's matrix (not its mesh pointer's low bits)
+        else if (r < 0.04) u32[(MESH[Math.floor(rnd() * 2)] >> 2) + 6]++;                                           // a mesh rebuilt: new serial
+        else if (r < 0.06) terrain[Math.floor(rnd() * 2)][Math.floor(rnd() * N * 2)] ^= 1 << Math.floor(rnd() * 32); // one terrain sample
+        else if (r < 0.08) sunIn[Math.floor(rnd() * 2)][Math.floor(rnd() * N)] ^= 1 << Math.floor(rnd() * 8);        // one sun byte
+        else if (r < 0.09) scene.sunOn = !scene.sunOn;
+        else if (r < 0.10) scene.terrain[0] = scene.terrain[0] ? 0 : 3;                                             // GPU terrain on or off
+        else if (r < 0.11) u32[f + 12] ^= 0x100;                                                                    // the water level
+        for (let d = 0; d < DRAWS; d++) if (d !== 2) u32[drawBase + d * DRAW_WORDS] = MESH[d & 1];
+        // Four passes a frame, as with a lake in view: main, its reflection, lake, its reflection.
+        for (const [which, refl] of [[0, false], [0, true], [1, false], [1, true]]) {
+          const samples = SAMPLES[which], sun = scene.sunOn ? SUN[which] : 0, count = which ? DRAWS : DRAWS - 1;
+          for (let i = 0; i < 32; i++) u32[f + i] = 0;
+          i32[f] = W; i32[f + 1] = H; u32[f + 2] = samples; u32[f + 3] = sun; i32[f + 4] = refl ? 1 : 0; i32[f + 6] = count; u32[f + 7] = DRAW;
+          i32[f + 8] = which ? 2 : -1; i32[f + 9] = which ? 1 : 0; i32[f + 10] = which ? W - 1 : W + 3; i32[f + 11] = H;
+          u32[f + 13] = 0x3f000000 + (frame >> 9); i32[f + F.terrainTris] = scene.terrain[which]; u32[f + F.invd] = refl ? 0 : INVD[which];
+          // The engine writes its own samples before each pass (a reflection pass starts from the mesh pass's result here).
+          if (!refl) { new Uint32Array(heap, samples, N * 2).set(terrain[which]); new Uint8Array(heap, SUN[which], N).set(sunIn[which]); new Uint32Array(heap, INVD[which], N).fill(0); }
+          const before = u8.slice();
+          gamePass(samples, sun, refl, count, null);
+          const want = u8.slice();
+          u8.set(before);
+          const kept = m.lookup(u32, u8, f, W, H, samples, sun, refl, count, drawBase);
+          if (kept && m.apply(kept, heap, u32, i32, f, W, H, samples, sun, refl)) reused++;
+          else { ran++; gamePass(samples, sun, refl, count, m.store); }
+          assert(!verify || !kept, 'a pass was skipped in verify mode');
+          for (let i = 0; i < u8.length; i++) if (u8[i] !== want[i]) throw new Error(`frame ${frame} render ${which}${refl ? ' reflection' : ''}: memory differs at ${i}`);
+        }
+      }
+      const st = m.memo.stats;
+      if (verify) { assert(st.verified > 3000 && st.mismatches === 0, `verify: ${st.verified} compared, ${st.mismatches} differ`); assert(reused === 0, 'reused in verify mode'); }
+      else { assert(reused > 3000 && reused === st.hits, `only ${reused} passes reused (${ran} ran)`); assert(m.memo.slots.length <= 4, 'more than four results kept'); }
     }
   });
 

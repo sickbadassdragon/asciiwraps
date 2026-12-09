@@ -183,6 +183,30 @@ the game's own JavaScript loops, and are upper bounds.
 
 ---
 
+### 10. Lake in view: mesh passes reused while nothing changes
+- **Built as:** `lake-mesh-memo` ("Lake mesh passes reused while still"). In
+  `browserlands/gpu-renderer.js` `pass()`: before the upload, the frame record, the draw list with
+  each mesh's serial, the starting samples and the sun bytes are compared with the last call for the
+  same sample buffer; when all are the same, the kept result is written back and the upload, draws
+  and `readPixels` are skipped. Passes with GPU terrain are never reused; up to 4 results are kept.
+  `window.__asciiwrapsMeshMemo` counts hits and misses; with `verify = true` nothing is skipped and
+  every would-be reuse is drawn for real and compared. **Left out:** the terrain walk and the cell
+  fitting of the lake render (in index.wasm), which are the larger part.
+- **Problem:** the building lag is the lake, not the number of pieces. With a lake in view the
+  engine (wasm func 277) renders the world a second time at the lake's level (phase 4 of
+  `AK_RenderPhaseMs`, labelled "lakes" in the game's debug panel), full screen as soon as a lake
+  cell shows a reflection, which buildings beside the lake cause, and without any of the
+  still-camera caches of the main render. Per frame: terrain walk ~9-10 ms, two mesh passes ~8 ms,
+  cell fitting ~7.7 ms.
+- **Why it helps:** removes two blocking readbacks a frame while standing still. Nothing while
+  moving (0.02 ms added a pass).
+- **Measured in the world** (9 Dec 2026, Ultra, 4K, standing still facing a lake with buildings):
+  39.7 fps (25.2 ms a frame, lake stage 15.2 ms) with the mod off, **45.8 fps** (21.8 ms, lake stage
+  12.0 ms) with it on; 2 reuses a frame. Verify mode for 10 s: 688 passes compared, 0 differences.
+  For comparison, Water reflections off (a visual choice, not part of the mod): 52.3 fps.
+- **Evidence:** cause and cost split measured (CPU profile in the game, decompiled engine); reuse
+  exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
+
 ## Checked and dropped
 
 - **Turning water reflections off automatically when no water is nearby.** The game's engine
