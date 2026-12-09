@@ -222,17 +222,33 @@ the game's own JavaScript loops, and are upper bounds.
   Worker through a new signed **data folder** (format 2 `"data"`; served at
   `asciiwraps-theme://mod/<id>/<folder>/<file>`, only to the game page, only while the mod's game code
   runs, from the bytes checked against the signature). One mesh per region (about 163,000 triangles
-  for 36 regions, 0.1 to 0.2 s in the worker), kept for the last three regions. **Left out:**
-  buildings, trees, lakes and rivers of the far regions; with the camera still, the far land appears
-  once the camera moves (the engine reuses its still frame); nothing without the GPU mesh pass.
+  for 36 regions, 0.1 to 0.2 s in the worker), kept for the last three regions. The shader is
+  compiled (in parallel where the driver has `KHR_parallel_shader_compile`) and each land uploaded in
+  idle callbacks, not in a frame. **Camera still:** the engine keeps its last frame and runs no mesh
+  pass (index.wasm `f329`: while its kept-frame flag at 1368500 is set it compares the 216-byte frame
+  description and reuses the frame), and `lake-mesh-memo` hands lake passes their kept results without
+  drawing, so land that became ready after the telescope went up stayed away until the camera moved.
+  A second patch, `far-terrain-still` (beside `sync()` in gpu-renderer.js), adds
+  `window.__asciiwrapsFarTerrainRedraw()`: `AK_SetGpuTerrain` with the value the renderer already set
+  (it only clears that flag) and the memo's kept results emptied. page.js calls it once each time a
+  land is ready with the telescope up (after its idle upload) and when the mod stops, never per
+  frame. **Left out:** buildings, trees, lakes and rivers of the far regions; nothing without the GPU
+  mesh pass.
 - **Problem:** with the telescope up, the world stops at the edge of the player's region and the
   rest is sky.
 - **Measured in the world** (9 Dec 2026, region 19,-12, 1024×640 window, telescope up, camera
   turning, the mod switched on and off every 30 frames, 260 frames each): GPU mesh pass 3.9 ms a
   frame on against 3.6 ms off (readback 3.6 against 3.4 ms), frame interval the same (16.7 ms
-  median); the page script's own work: median 0 ms, 95th percentile 0.1 ms a pass. The first
-  telescope frame takes about 17 ms (shader compile, upload, calibration). Telescope down: one DOM
-  property check a pass.
+  median); the page script's own work: median 0 ms, 95th percentile 0.1 ms a pass. Telescope down:
+  one DOM property check a pass.
+- **Camera still** (9 Dec 2026, same place, 120 Hz screen, telescope raised with no camera movement,
+  two runs each): before the fix the far land never came (drawn only after a nudge at 1.5 s, the
+  first draw call 2.7 to 3.2 ms for compile and upload); now it shows 0.2 s after the telescope goes
+  up (worker 0.1 s, idle upload, one fresh frame), every `draw()` call at most 0.7 ms (the first one
+  starts the worker), and the one fresh frame costs one 16.7 ms frame, as a single camera move does.
+  Still with the telescope up for 5 s: 8.3 ms a frame median (p95 8.4, max 8.5) before and after;
+  lake passes are memo hits again (1202 of 1202), now with the far land in them. Calibration stays in
+  the first telescope frame (it needs the frame's own GPU terrain points).
 - **Evidence:** measured (above); projection checked against the engine's own GPU terrain points
   (86% within 1 m of `GetTerrainHeightAt`).
 

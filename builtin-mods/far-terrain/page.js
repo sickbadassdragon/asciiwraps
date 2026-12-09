@@ -20,6 +20,17 @@
      reads the projection from the pass's own frame record (see projection()),
      sets a few uniforms and makes one draw call. With the telescope down it
      returns at once: a check of one DOM property.
+   - Idle time, not frames: the shader is compiled and linked when the
+     browser is idle after the first mesh pass (in parallel where the driver
+     offers KHR_parallel_shader_compile), and each finished land is uploaded
+     when idle after the worker sends it. The first telescope frame then only
+     calibrates (below) and draws.
+   - Camera still: the engine keeps its last frame and runs no mesh pass, and
+     lake-mesh-memo hands lake passes their kept results, so land that became
+     ready after the telescope went up would wait for the camera to move.
+     Once per finished land (and when the mod stops) with the telescope up,
+     window.__asciiwrapsFarTerrainRedraw (patches.json "far-terrain-still")
+     asks the engine for one fresh frame and empties the memo. Never per frame.
 
    The projection: the engine gives the GPU pass each building's own matrix
    (the camera's projection times the building's placement), not the camera's.
@@ -40,8 +51,9 @@
 
   const TILE_BASE = 'asciiwraps-theme://mod/far-terrain/tiles/';
   const K_DEFAULT = 116;
-  const stats = { draws: 0, builds: 0, buildMs: 0, tris: 0, regions: 0, k: K_DEFAULT, calibrated: false, skipped: 0, zone: '' };
-  const state = { mask: null, worker: null, asked: '', ready: null, readyFor: '', gl: null, glData: null, k: K_DEFAULT, calibratedFor: '', telescopeWas: false };
+  const stats = { draws: 0, builds: 0, buildMs: 0, tris: 0, regions: 0, k: K_DEFAULT, calibrated: false, skipped: 0, zone: '', redraws: 0, idleUploads: 0 };
+  const state = { mask: null, worker: null, asked: '', ready: null, readyFor: '', gl: null, depth: null, glData: null, glFailed: false,
+    idle: false, wantRedraw: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
@@ -172,6 +184,8 @@
         state.ready = m.vertices && m.count ? m : null;
         state.readyFor = m.zone;
         stats.builds++; stats.buildMs = Math.round(m.ms); stats.tris = m.count / 3; stats.regions = m.regions;
+        // Upload when idle, then (telescope up) one fresh frame so it shows with the camera still.
+        if (state.ready) { state.wantRedraw = true; idle(); }
       } else if (m.type === 'error') { api.error = 'worker: ' + m.message; state.readyFor = m.zone; state.ready = null; }
     };
     w.onerror = e => { api.error = 'worker: ' + (e.message || 'failed'); };
@@ -295,18 +309,26 @@ void main(){
  o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(dif<<16u)|(0x09u<<24u),floatBitsToUint(v_h),uint(v_lit),floatBitsToUint(gl_FragCoord.w));
  gl_FragDepth=depthAt(v_h,p.y);}`;
 
+  // Starts the compile and link; finishGl checks them and sets up the rest (it waits if they are not done).
   function setupGl(gl, depth) {
-    const g = { prog: null, u: {}, vao: gl.createVertexArray(), vbuf: gl.createBuffer(), ibuf: gl.createBuffer(), count: 0, zone: '', depth };
-    const prog = gl.createProgram();
+    const g = { prog: gl.createProgram(), sh: [], ready: false, u: {}, vao: gl.createVertexArray(), vbuf: gl.createBuffer(), ibuf: gl.createBuffer(), count: 0, zone: '', depth,
+      par: gl.getExtension('KHR_parallel_shader_compile') };
     for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(depth)]]) {
       const sh = gl.createShader(type);
       gl.shaderSource(sh, src); gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw Error('far-terrain shader: ' + gl.getShaderInfoLog(sh));
-      gl.attachShader(prog, sh); gl.deleteShader(sh);
+      gl.attachShader(g.prog, sh); g.sh.push(sh);
     }
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw Error('far-terrain link: ' + gl.getProgramInfoLog(prog));
-    g.prog = prog;
+    gl.linkProgram(g.prog);
+    return g;
+  }
+  function finishGl(gl, g) {
+    const prog = g.prog;
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      const log = g.sh.map(sh => gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(sh)).join(' ');
+      throw Error(log.trim() ? 'far-terrain shader: ' + log : 'far-terrain link: ' + gl.getProgramInfoLog(prog));
+    }
+    for (const sh of g.sh) gl.deleteShader(sh);
+    g.sh = [];
     for (const name of ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_light', 'u_sun', 'u_flip']) g.u[name] = gl.getUniformLocation(prog, name);
     gl.bindVertexArray(g.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, g.vbuf);
@@ -317,7 +339,7 @@ void main(){
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.ibuf);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    return g;
+    g.ready = true;
   }
   function upload(gl, g, data) {
     gl.bindVertexArray(null);
@@ -327,11 +349,57 @@ void main(){
     gl.bindVertexArray(g.vao);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    g.count = data.count; g.zone = data.zone;
+    g.count = data.count; g.zone = data.zone; g.uploaded = data;
+  }
+  // The program, ready to draw with (made now if idle time has not done it yet), or null after a failure.
+  function program(gl) {
+    if (state.glFailed) return null;
+    try {
+      if (!state.glData) state.glData = setupGl(gl, state.depth);
+      if (!state.glData.ready) finishGl(gl, state.glData);
+      return state.glData;
+    } catch (e) { state.glFailed = true; api.error = String(e && e.message || e); return null; }
+  }
+
+  // ---------------------------------------------------------------- idle time
+  // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
+  function noteGl(gl, depth) {
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { const g = state.glData; state.gl.deleteBuffer(g.vbuf); state.gl.deleteBuffer(g.ibuf); state.gl.deleteVertexArray(g.vao); state.gl.deleteProgram(g.prog); } catch {} }
+    state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
+    idle();
+  }
+  function idle() {
+    if (state.idle) return;
+    state.idle = true;
+    const run = () => { state.idle = false; try { warm(); } catch (e) { api.error = String(e && e.message || e); } };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 250 }); else setTimeout(run, 50);
+  }
+  // One idle step: start the compile; once the driver says it is done (asked again at a later idle moment, so
+  // nothing waits), check it and set up the buffers; upload a finished land; then the one fresh frame.
+  function warm() {
+    const gl = state.gl;
+    if (!gl || gl.isContextLost() || state.glFailed) return;
+    if (!state.glData) { state.glData = setupGl(gl, state.depth); idle(); return; }
+    const g = state.glData;
+    if (!g.ready) {
+      if (g.par && !gl.getProgramParameter(g.prog, g.par.COMPLETION_STATUS_KHR)) { idle(); return; }
+      if (!program(gl)) return;
+    }
+    const data = state.ready;
+    if (data && g.uploaded !== data) { upload(gl, g, data); stats.idleUploads++; }
+    if (state.wantRedraw) {
+      state.wantRedraw = false;
+      if (data && telescopeUp()) redraw();
+    }
+  }
+  // One fresh frame from the engine (camera still), see the top. Never per frame.
+  function redraw() {
+    if (typeof window.__asciiwrapsFarTerrainRedraw === 'function' && window.__asciiwrapsFarTerrainRedraw()) stats.redraws++;
   }
 
   // ---------------------------------------------------------------- draw
   function draw(gl, framePtr, depth) {
+    if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
     const up = telescopeUp();
     if (!up) { if (state.telescopeWas) { state.telescopeWas = false; } return; }
     if (!state.telescopeWas) state.telescopeWas = true;
@@ -349,9 +417,9 @@ void main(){
     if (state.calibratedFor !== key && calibrate(i32, u32, f32, f)) state.calibratedFor = key;
     const p = projection(i32, u32, f32, f, state.k);
     if (!p) { stats.skipped++; return; }
-    if (state.gl !== gl || !state.glData || state.glData.depth !== depth) { state.gl = gl; state.glData = setupGl(gl, depth); }
-    const g = state.glData;
-    if (g.zone !== data.zone || g.count !== data.count || g.uploaded !== data) { upload(gl, g, data); g.uploaded = data; }
+    const g = program(gl);
+    if (!g) return;
+    if (g.uploaded !== data) upload(gl, g, data);
     gl.useProgram(g.prog);
     gl.uniform2f(g.u.u_size, w, h);
     gl.uniform2f(g.u.u_ofs, f32[f + 20], f32[f + 21]);
@@ -368,10 +436,13 @@ void main(){
   }
   function stop() {
     if (state.worker) { try { state.worker.terminate(); } catch {} }
-    state.worker = null; state.asked = ''; state.ready = null; state.readyFor = '';
+    const shown = !!state.ready && telescopeUp();
+    state.worker = null; state.asked = ''; state.ready = null; state.readyFor = ''; state.wantRedraw = false;
     const gl = state.gl, g = state.glData;
     if (gl && g && !gl.isContextLost()) { try { gl.deleteBuffer(g.vbuf); gl.deleteBuffer(g.ibuf); gl.deleteVertexArray(g.vao); gl.deleteProgram(g.prog); } catch {} }
-    state.gl = null; state.glData = null;
+    state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
+    // The far land goes at once, also with the camera still.
+    if (shown) redraw();
   }
 
   const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, error: '' };
