@@ -15,9 +15,13 @@
    goes below 20 frames a second.
    Open panels instantly (Performance menu) only shows the game's own menu
    window sooner, with a loading line, while the game waits for the server.
-   Script mods (Mods > Script mods, scriptmods.js) run only when the player
-   has switched them on and approved them, each in its own isolated world;
-   signed ones reach the network only through the broker (mod-broker.js). */
+   Script mods (scriptmods.js) run only when the player has switched them on
+   and approved them, each in its own isolated world; signed ones reach the
+   network only through the broker (mod-broker.js).
+   The app starts with the launcher (launcher/): Play, Configure themes and
+   mods, Recommended settings (recommend.js: the game's own video settings,
+   written only when the player presses Apply) and Uninstall. The Configure
+   screen is also reachable from the game (Mods > Configure themes and mods). */
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
@@ -39,6 +43,9 @@ const mods = require('./mods.js');
 const installer = require('./pack-install.js');
 const scriptmods = require('./scriptmods.js');
 const broker = require('./mod-broker.js');
+const recommend = require('./recommend.js');
+const uninstall = require('./uninstall.js');
+const { pathToFileURL } = require('url');
 const { version } = require('../package.json');
 
 const GAME_URL = 'https://asciilands.io/play/';
@@ -330,7 +337,12 @@ function createMainWindow() {
     },
   });
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    // Closing the game quits, as before: a Configure window opened from it
+    // goes with it.
+    if (configureWindow && !configureWindow.isDestroyed()) configureWindow.close();
+  });
   // On a screen with another refresh rate, a number limit moves to the
   // nearest one that divides it.
   let lastHz = 0;
@@ -362,6 +374,233 @@ function createMainWindow() {
   watchShortcuts(mainWindow.webContents);
   watchDrops(mainWindow.webContents);
   mainWindow.loadURL(GAME_URL);
+  launcherChanged();
+}
+
+// ---------------------------------------------------------------- launcher
+// launcher/launcher.html, a local page with its own preload
+// (launcher-preload.js) that can only make the calls handled below. Two
+// windows show it: the launcher at start (Play, Configure, Recommended
+// settings, Uninstall), and the Configure window opened from the game. Each
+// is sandboxed, has no menu, and cannot navigate or open windows.
+const LAUNCHER_PAGE = path.join(__dirname, 'launcher', 'launcher.html');
+const LAUNCHER_URL = pathToFileURL(LAUNCHER_PAGE).href.toLowerCase();
+let launcherWindow = null;
+let configureWindow = null;
+
+function createLauncherWindow(mode) {
+  const configure = mode === 'configure';
+  const win = new BrowserWindow({
+    width: configure ? 900 : 860,
+    height: configure ? 760 : 640,
+    minWidth: 600,
+    minHeight: 460,
+    show: false,
+    backgroundColor: '#0d0f0d',
+    title: configure ? 'Configure themes and mods' : 'Asciilands Desktop',
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      devTools: allowDevTools,
+      spellcheck: false,
+      // Its own in-memory session: the launcher sees none of the game's
+      // cookies or storage.
+      partition: 'asciiwraps-launcher',
+      preload: path.join(__dirname, 'launcher', 'launcher-preload.js'),
+    },
+  });
+  win.setMenu(null);
+  const contents = win.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const block = event => event.preventDefault();
+  contents.on('will-navigate', block);
+  contents.on('will-redirect', block);
+  contents.on('will-attach-webview', block);
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => {
+    if (launcherWindow === win) launcherWindow = null;
+    if (configureWindow === win) configureWindow = null;
+  });
+  win.loadFile(LAUNCHER_PAGE, { query: { window: configure ? 'configure' : 'launcher' } });
+  if (configure) configureWindow = win; else launcherWindow = win;
+  return win;
+}
+
+// Mods > Configure themes and mods...
+function openConfigureWindow() {
+  if (configureWindow && !configureWindow.isDestroyed()) {
+    if (configureWindow.isMinimized()) configureWindow.restore();
+    configureWindow.focus();
+    return;
+  }
+  createLauncherWindow('configure');
+}
+
+const liveWindow = w => (w && !w.isDestroyed() ? w : null);
+const launcherWindows = () => [launcherWindow, configureWindow].filter(liveWindow);
+
+// The window a launcher call came from, or null: only the launcher page's
+// own main frame, in one of the two launcher windows.
+function launcherSender(event) {
+  const contents = event.sender;
+  const win = launcherWindows().find(w => w.webContents === contents);
+  if (!win) return null;
+  if (event.senderFrame && event.senderFrame !== contents.mainFrame) return null;
+  if (contents.getURL().split(/[?#]/)[0].toLowerCase() !== LAUNCHER_URL) return null;
+  return win;
+}
+
+// Tells every launcher window to read the state again.
+function launcherChanged() {
+  for (const w of launcherWindows()) w.webContents.send('launcher:changed');
+}
+
+function launcherState(win) {
+  const themes = mods.themeState();
+  const packs = mods.packState();
+  return {
+    mode: win === configureWindow ? 'configure' : 'launcher',
+    version,
+    gameOpen: !!liveWindow(mainWindow),
+    modsEnabled: settings.mods,
+    themes: { active: themes.active || null, list: themes.list.map(t => ({ id: t.id, name: t.name })) },
+    packs: { active: packs.active || null, chosen: packs.chosen || null, list: packs.list.map(p => ({ id: p.id, name: p.name })) },
+    scriptMods: scriptmods.list(),
+    allowUnsigned: scriptmods.getAllowUnsigned(),
+  };
+}
+
+// Recommended settings. The proposal is kept here; Apply writes what was
+// proposed (never values from the page), and Undo puts back exactly what
+// Apply found.
+let proposal = null;                // { values, reasons }
+let lastApplied = null;             // { key: value before, or null: it was not set }
+
+async function hardwareInput(win) {
+  let info = null;
+  try { info = await app.getGPUInfo('complete'); } catch (err) { console.warn('recommend: no GPU info:', err.message); }
+  const display = liveWindow(win) ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  // display.size is in DIPs; recommend.physical() turns it back into pixels.
+  const { width, height } = display.size;
+  const scaleFactor = display.scaleFactor || 1;
+  return {
+    cores: os.cpus().length,
+    memBytes: os.totalmem(),
+    gpu: recommend.classifyGpu(info),
+    display: { width, height, scaleFactor },
+  };
+}
+const shownRows = list => list.map(r => ({
+  ...r, beforeText: recommend.describe(r.key, r.before), afterText: recommend.describe(r.key, r.after),
+}));
+
+async function proposeSettings(win) {
+  proposal = null;
+  const input = await hardwareInput(win);
+  const rec = recommend.recommend(input);
+  let before;
+  try { before = await recommend.readStorage(); }
+  catch (err) { return { ok: false, error: String(err && err.message || err), hardware: rec.hardware }; }
+  proposal = { values: rec.values, reasons: rec.reasons };
+  console.log(`recommend: ${rec.hardware}: ${rec.summary}`);
+  return { ok: true, hardware: rec.hardware, summary: rec.summary, rows: shownRows(recommend.rows(rec, before)), canUndo: !!lastApplied };
+}
+
+async function applySettings() {
+  if (!proposal) return { ok: false, error: 'Nothing to apply. Open Recommended settings again.' };
+  try {
+    const now = await recommend.readStorage();
+    const changes = {};
+    for (const [key, value] of Object.entries(proposal.values)) if (now[key] !== value) changes[key] = value;
+    if (!Object.keys(changes).length) return { ok: true, rows: [], gameOpen: !!liveWindow(mainWindow) };
+    const { before, after } = await recommend.writeStorage(changes);
+    lastApplied = before;
+    console.log('recommend: applied', JSON.stringify(after), 'was', JSON.stringify(before));
+    const list = recommend.KEYS.filter(([key]) => Object.hasOwn(changes, key)).map(([key, label]) => ({
+      key, label, before: before[key], after: after[key], why: proposal.reasons[key], changes: true,
+    }));
+    return { ok: true, rows: shownRows(list), gameOpen: !!liveWindow(mainWindow) };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+
+async function undoSettings() {
+  if (!lastApplied) return { ok: false, error: 'There is nothing to undo.' };
+  try {
+    await recommend.writeStorage(lastApplied);
+    console.log('recommend: undone, restored', JSON.stringify(lastApplied));
+    lastApplied = null;
+    return { ok: true, gameOpen: !!liveWindow(mainWindow) };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+
+// A theme or pack chosen in a launcher window: its reload question goes there.
+let reloadAskParent = null;
+async function fromLauncher(win, fn) {
+  reloadAskParent = win;
+  try { return await fn(); } finally { reloadAskParent = null; }
+}
+
+function registerLauncherIpc() {
+  const handle = (channel, fn) => ipcMain.handle('launcher:' + channel, async (event, ...args) => {
+    const win = launcherSender(event);
+    if (!win) throw new Error('Not allowed.');
+    return fn(win, ...args);
+  });
+  const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 200;
+  handle('state', win => launcherState(win));
+  handle('play', win => {
+    if (win !== launcherWindow) return { ok: false };
+    if (!liveWindow(mainWindow)) createMainWindow();
+    win.close();
+    return { ok: true };
+  });
+  handle('setTheme', (win, id) => {
+    if (id !== null && !(isId(id) && mods.themeState().list.some(t => t.id === id))) return { ok: false, error: 'No such theme.' };
+    return fromLauncher(win, () => mods.setTheme(id)).then(() => ({ ok: true }));
+  });
+  handle('setSoundPack', (win, id) => {
+    if (id !== null && !(isId(id) && mods.packState().list.some(p => p.id === id))) return { ok: false, error: 'No such sound pack.' };
+    return fromLauncher(win, () => chooseSoundPack(id)).then(() => { launcherChanged(); return { ok: true }; });
+  });
+  handle('setModEnabled', async (win, id, on) => {
+    if (!isId(id)) return { ok: false, error: 'No such mod.' };
+    const result = await scriptmods.setEnabled(id, on === true, { confirm: true, parent: win });
+    Menu.setApplicationMenu(buildMenu());
+    return result;
+  });
+  handle('removeMod', async (win, id) => {
+    const mod = isId(id) && scriptmods.list().find(m => m.id === id);
+    if (!mod) return { ok: false, error: 'No such mod.' };
+    const { response } = await box(win, {
+      type: 'warning',
+      title: 'Script mod',
+      message: `Remove the script mod "${mod.name}"?`,
+      detail: `Its files are deleted from ${path.join(paths.scriptModsDir, mod.id)}. You can install it again from its .asciimod file, and approve it again.`,
+      buttons: ['Remove', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response !== 0) return { ok: false, cancelled: true };
+    return scriptmods.remove(id);
+  });
+  handle('setAllowUnsigned', (win, on) => scriptmods.setAllowUnsigned(on === true, win));
+  handle('addFiles', async win => { await pickAndInstall(win); launcherChanged(); return { ok: true }; });
+  handle('reloadGame', () => {
+    if (!liveWindow(mainWindow)) return { ok: false };
+    mainWindow.webContents.reload();
+    return { ok: true };
+  });
+  handle('restartApp', () => { restart(); return { ok: true }; });
+  handle('uninstall', async win => { await uninstall.start(win); return { ok: true }; });
+  handle('proposeSettings', win => proposeSettings(win));
+  handle('applySettings', () => applySettings());
+  handle('undoSettings', () => undoSettings());
 }
 
 // The app's own shortcuts. In the world the game takes Alt (free cursor) and
@@ -403,49 +642,58 @@ function watchDrops(contents) {
     if (event.senderFrame && event.senderFrame !== mainWindow.webContents.mainFrame) return;
     if (!Array.isArray(list)) return;
     const wanted = list.slice(0, 8).filter(p => installer.installablePath(p) || scriptmods.installablePath(p));
-    if (wanted.length) installSources(wanted);
+    if (wanted.length) installSources(wanted, mainWindow);
     else notify('Only .theme, .asciisound, .zip and .asciimod files (or a folder holding a theme or sound pack) can be installed.');
   });
 }
 
 // ---------------------------------------------------------------- installing
-// Mods > Install theme or sound pack..., and files dropped onto the window.
-// pack-install.js reads and checks everything first; the player sees what
-// it is and where it goes, and decides. One install at a time.
+// Mods > Install theme or sound pack..., Add files... in the Configure
+// screen, and files dropped onto the window. pack-install.js reads and
+// checks everything first; the player sees what it is and where it goes,
+// and decides. One install at a time. Every dialog is parented to the
+// window the request came from (parent).
 let installQueue = Promise.resolve();
-function installSources(sources) {
+function installSources(sources, parent = mainWindow) {
   installQueue = installQueue
-    .then(async () => { for (const source of sources) await installOne(source); })
+    .then(async () => { for (const source of sources) await installOne(source, parent); })
     .catch(err => console.error('install failed:', err && err.stack || err));
   return installQueue;
 }
 
-async function pickAndInstall() {
-  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+async function pickAndInstall(parent = mainWindow) {
+  const options = {
     title: 'Install theme, sound pack or script mod',
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'Themes, sound packs and script mods', extensions: ['theme', 'asciisound', 'zip', 'asciimod'] }],
-  });
-  if (!canceled && filePaths.length) installSources(filePaths);
+  };
+  const owner = liveWindow(parent);
+  const { canceled, filePaths } = await (owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options));
+  if (!canceled && filePaths.length) await installSources(filePaths, parent);
 }
 
-function notify(message, detail = '', type = 'info') {
-  return dialog.showMessageBox(mainWindow, { type, title: 'Asciilands', message, detail, noLink: true });
+// A message box over parent while it is open, else on its own.
+function box(parent, options) {
+  const owner = liveWindow(parent);
+  return owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options);
+}
+function notify(message, detail = '', type = 'info', parent = mainWindow) {
+  return box(parent, { type, title: 'Asciilands', message, detail, noLink: true });
 }
 
 const listed = (items, most = 6) => (items.length > most ? [...items.slice(0, most), `...and ${items.length - most} more`] : items);
 
-async function installOne(source) {
-  if (path.extname(source).toLowerCase() === scriptmods.EXTENSION) return installScriptMod(source);
+async function installOne(source, parent = mainWindow) {
+  if (path.extname(source).toLowerCase() === scriptmods.EXTENSION) return installScriptMod(source, parent);
   const fileName = path.basename(source);
   let plan;
   try { plan = await installer.inspect(source); }
   catch (err) {
     if (!(err instanceof installer.InstallError)) console.error('install:', err && err.stack || err);
-    return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning');
+    return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning', parent);
   }
-  const parent = plan.kind === 'theme' ? paths.themesInstallDir() : mods.soundsDir;
-  const target = path.join(parent, plan.id);
+  const folder = plan.kind === 'theme' ? paths.themesInstallDir() : mods.soundsDir;
+  const target = path.join(folder, plan.id);
   const exists = fs.existsSync(target);
   const kind = plan.label.toLowerCase();
   const skipped = plan.skipped.filter(s => !s.quiet);
@@ -459,8 +707,8 @@ async function installOne(source) {
     exists && `\nA ${kind} with the id "${plan.id}" is already installed there. Replace puts this one in its place.`,
     skipped.length && `\nNot installed (types that are never installed):\n  ${listed(skipped.map(s => s.name)).join('\n  ')}`,
   ].filter(Boolean).join('\n');
-  mainWindow?.focus();
-  const { response } = await dialog.showMessageBox(mainWindow, {
+  liveWindow(parent)?.focus();
+  const { response } = await box(parent, {
     type: 'question',
     title: 'Asciilands',
     message: `${exists ? 'Replace' : 'Install'} the ${kind} "${plan.name}"?`,
@@ -475,23 +723,24 @@ async function installOne(source) {
   let result;
   try {
     if (plan.kind === 'pack') mods.ensureSoundsDir();
-    result = await installer.install(plan, parent);
+    result = await installer.install(plan, folder);
   } catch (err) {
     if (!(err instanceof installer.InstallError)) console.error('install:', err && err.stack || err);
     return notify(`${plan.name} was not installed.`, String(err && err.message || err)
-      + (exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning');
+      + (exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning', parent);
   }
   for (const w of result.warnings) console.warn(`install: ${plan.kind} ${plan.id}: ${w}`);
   await mods.rescan();
   Menu.setApplicationMenu(buildMenu());
+  launcherChanged();
 
   const notes = [
     skipped.length && `Not installed: ${listed(skipped.map(s => s.name), 4).join(', ')}.`,
     result.warnings.length && `Things to know (${result.warnings.length}):\n  ${listed(result.warnings, 5).join('\n  ')}`,
   ].filter(Boolean).join('\n\n');
   const on = plan.kind === 'theme' ? mods.themeState().active === plan.id : mods.packState().active === plan.id;
-  if (on) return notify(`${plan.name} is installed, and in use.`, notes);
-  const ask = await dialog.showMessageBox(mainWindow, {
+  if (on) return notify(`${plan.name} is installed, and in use.`, notes, 'info', parent);
+  const ask = await box(parent, {
     type: 'question',
     title: 'Asciilands',
     message: `${plan.name} is installed. Switch to it now?`,
@@ -502,32 +751,36 @@ async function installOne(source) {
     noLink: true,
   });
   if (ask.response !== 0) return;
-  if (plan.kind === 'theme') await mods.setTheme(plan.id);
-  else await chooseSoundPack(plan.id);
+  reloadAskParent = parent;
+  try {
+    if (plan.kind === 'theme') await mods.setTheme(plan.id);
+    else await chooseSoundPack(plan.id);
+  } finally { reloadAskParent = null; }
+  launcherChanged();
 }
 
 // An .asciimod: scriptmods.js reads and checks it (signature included); the
 // player sees whether it is Verified or Unsigned and what it asks for, and
 // decides. Installing never turns it on; that is asked separately.
-async function installScriptMod(source) {
+async function installScriptMod(source, parent = mainWindow) {
   const fileName = path.basename(source);
   let plan;
   try { plan = await scriptmods.inspect(source); }
   catch (err) {
     if (!(err instanceof scriptmods.ModError)) console.error('install:', err && err.stack || err);
-    return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning');
+    return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning', parent);
   }
-  mainWindow?.focus();
-  if (!(await scriptmods.confirmInstall(mainWindow, plan))) return;
+  liveWindow(parent)?.focus();
+  if (!(await scriptmods.confirmInstall(liveWindow(parent), plan))) return;
   let result;
   try { result = await scriptmods.install(plan); }
   catch (err) {
     if (!(err instanceof scriptmods.ModError)) console.error('install:', err && err.stack || err);
     return notify(`${plan.name} was not installed.`, String(err && err.message || err)
-      + (plan.exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning');
+      + (plan.exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning', parent);
   }
   Menu.setApplicationMenu(buildMenu());
-  const ask = await dialog.showMessageBox(mainWindow, {
+  const ask = await box(parent, {
     type: 'question',
     title: 'Asciilands',
     message: `${plan.name} is installed. Turn it on now?`,
@@ -537,23 +790,24 @@ async function installScriptMod(source) {
     cancelId: 1,
     noLink: true,
   });
-  if (ask.response === 0) await switchScriptMod(plan.id, true);
+  if (ask.response === 0) await switchScriptMod(plan.id, true, parent);
 }
 
-// Mods > Script mods: switching one on asks first (scriptmods.approvalDialog).
-async function switchScriptMod(id, on) {
-  const result = await scriptmods.setEnabled(id, on, { confirm: true, parent: mainWindow });
+// After installing: switching it on asks first (scriptmods.approvalDialog).
+// The Configure screen switches mods itself and shows what applies when.
+async function switchScriptMod(id, on, parent = mainWindow) {
+  const result = await scriptmods.setEnabled(id, on, { confirm: true, parent: liveWindow(parent) });
   Menu.setApplicationMenu(buildMenu());
   if (!result.ok) {
-    if (!result.cancelled) notify('The script mod was not turned on.', result.error || '', 'warning');
+    if (!result.cancelled) notify('The script mod was not turned on.', result.error || '', 'warning', parent);
     return;
   }
-  await afterScriptModChange(result.applies);
+  await afterScriptModChange(result.applies, parent);
 }
-async function afterScriptModChange(applies) {
-  if (applies === 'restart') return askRestart();
+async function afterScriptModChange(applies, parent = mainWindow) {
+  if (applies === 'restart') return askRestart(parent);
   if (applies !== 'reload' || !mainWindow) return;
-  const { response } = await dialog.showMessageBox(mainWindow, {
+  const { response } = await box(parent, {
     type: 'question',
     title: 'Asciilands',
     message: 'Reload the game to apply this?',
@@ -564,27 +818,6 @@ async function afterScriptModChange(applies) {
   });
   if (response === 0) mainWindow?.webContents.reload();
 }
-async function toggleAllowUnsigned(item) {
-  const result = await scriptmods.setAllowUnsigned(item.checked, mainWindow);
-  Menu.setApplicationMenu(buildMenu());
-  if (result.ok && !item.checked) await afterScriptModChange(result.applies);
-}
-function scriptModMenu() {
-  const label = text => text.replace(/&/g, '&&');
-  const items = scriptmods.list().map(m => ({
-    label: label(`${m.name} ${m.version} (${m.verified ? 'Verified' : 'Unsigned'})${m.problem ? ': ' + m.problem : ''}`),
-    type: 'checkbox',
-    checked: m.enabled,
-    click: item => switchScriptMod(m.id, item.checked),
-  }));
-  return [
-    ...(items.length ? items : [{ label: 'No script mods installed', enabled: false }]),
-    { type: 'separator' },
-    { label: 'Allow unsigned mods', type: 'checkbox', checked: scriptmods.getAllowUnsigned(), click: toggleAllowUnsigned },
-    { label: 'Open script mods folder', click: () => openFolder(paths.scriptModsDir) },
-  ];
-}
-
 // The application menu as a popup at the mouse. Chromium lets go of a captured
 // mouse when a native menu opens; nothing on the page is touched, and nothing
 // happens when the menu closes.
@@ -627,8 +860,8 @@ function openFolder(dir, make) {
   }
 }
 
-async function askRestart() {
-  const { response } = await dialog.showMessageBox(mainWindow, {
+async function askRestart(parent = mainWindow) {
+  const { response } = await box(parent, {
     type: 'question',
     title: 'Asciilands',
     message: 'This takes effect after a restart.',
@@ -779,9 +1012,10 @@ let askingReload = false;
 async function themeChanged({ needsReload, music }) {
   Menu.setApplicationMenu(buildMenu());
   scriptmods.themeChanged();
+  launcherChanged();
   if (!needsReload || !mainWindow || askingReload) return;
   askingReload = true;
-  const { response } = await dialog.showMessageBox(mainWindow, {
+  const { response } = await box(reloadAskParent || mainWindow, {
     type: 'question',
     title: 'Asciilands',
     message: music ? 'Reload now to switch the game\'s own music?' : 'Reload now to apply this theme\'s images?',
@@ -871,9 +1105,10 @@ function buildMenu() {
         },
         { label: 'Theme', submenu: themeMenu() },
         { label: 'Sound pack', submenu: soundPackMenu() },
-        { label: 'Script mods', submenu: scriptModMenu() },
+        // Script mods, the full theme and pack lists, and Add files.
+        { label: 'Configure themes and mods...', click: () => openConfigureWindow() },
         { type: 'separator' },
-        { label: 'Install theme, sound pack or script mod...', click: pickAndInstall },
+        { label: 'Install theme, sound pack or script mod...', click: () => pickAndInstall(mainWindow) },
         // Web pages, opened in the default browser.
         { label: 'Open theme creator', click: () => openOutside(THEME_CREATOR_URL) },
         { label: 'Open sound editor', click: () => openOutside(SOUND_EDITOR_URL) },
@@ -906,9 +1141,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    const win = liveWindow(mainWindow) || liveWindow(configureWindow) || liveWindow(launcherWindow);
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
   });
   app.whenReady().then(() => {
     // Logged once, to see whether something (a screen reader, an
@@ -927,9 +1163,12 @@ if (!app.requestSingleInstanceLock()) {
     });
     mods.setThemeListener(themeChanged);
     scriptmods.init({ mods, getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null) });
-    scriptmods.onChange(() => Menu.setApplicationMenu(buildMenu()));
+    scriptmods.onChange(() => { Menu.setApplicationMenu(buildMenu()); launcherChanged(); });
     Menu.setApplicationMenu(buildMenu());
-    createMainWindow();
+    registerLauncherIpc();
+    // The launcher first; Play opens the game. Closing the launcher without
+    // Play leaves no window, so the app quits (window-all-closed).
+    createLauncherWindow('launcher');
   });
   app.on('window-all-closed', () => app.quit());
 }

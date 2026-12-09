@@ -8,8 +8,11 @@
    about to play and which region, town or fight the player is in (the game's
    own read-only music state), and plays the theme's file for it. Nothing here
    sends input to the game, acts for the player, writes the game's settings or
-   storage, or reads anything else. The file watcher exists so an edit shows
-   up without restarting.
+   storage, or reads anything else. (The one thing in the app that writes the
+   game's settings is Recommended settings, recommend.js: the game's own video
+   settings in its localStorage, only when the player presses Apply or Undo
+   in the launcher.) The file watcher exists so an edit shows up without
+   restarting.
 
    Files come from folders read as one (themes.js): the themes shipped with
    the app and the installed themes (userData\themes), one folder per theme,

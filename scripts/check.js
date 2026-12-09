@@ -7,7 +7,9 @@
    palette.json's colour map, and the theme creator's copy of the recolour)
    and the script mod tests (scripts/scriptmod-tests.js: the .asciimod format
    and its signature, the broker's address policy, the backstop's list and
-   the leak check's private-key rule). */
+   the leak check's private-key rule) and the recommended settings tests
+   (scripts/recommend-tests.js: the preset, glyph density and resolution
+   rules, and the GPU type). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -52,7 +54,9 @@ try {
   console.log(`recolour tests: ${recolour.passed} passed, ${recolour.failed} failed`);
   const scriptMods = await require('./scriptmod-tests.js').run();
   console.log(`script mod tests: ${scriptMods.passed} passed, ${scriptMods.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed ? 1 : 0);
+  const recommended = require('./recommend-tests.js').run();
+  console.log(`recommended settings tests: ${recommended.passed} passed, ${recommended.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || recommended.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);
