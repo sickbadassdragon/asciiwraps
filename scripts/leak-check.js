@@ -3,7 +3,7 @@
    this repository) ends up in the packaged app or in the repository.
 
    App mode reads every file the app adds to Electron (the app archive, the
-   themes and mods folders, any other file that is not part of Electron
+   shipped themes in resources\themes, any other file that is not part of Electron
    itself) and looks, case-insensitively, for a list of terms. Electron's own
    files are skipped: they are the same for every Electron app.
    Repo mode (--repo) reads every file git would share: the tracked files and

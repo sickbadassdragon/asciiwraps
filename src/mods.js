@@ -11,12 +11,13 @@
    storage, or reads anything else. The file watcher exists so an edit shows
    up without restarting.
 
-   Files come from two folders read as one (themes.js): themes\ beside the
-   app, one folder per theme, and the editable mods\ folder, whose files take
-   the place of a theme's at the same relative path. The active theme is laid
-   under the player's own custom.css, palette and assets. A third folder,
-   sounds\, holds sound packs (sound-packs.js); the chosen one is laid over
-   the theme's sounds and music.
+   Files come from folders read as one (themes.js): the themes shipped with
+   the app and the installed themes (userData\themes), one folder per theme,
+   and the editable mods folder (userData\mods), whose files take the place
+   of a theme's at the same relative path. The active theme is laid under the
+   player's own custom.css, palette and assets. The sounds folder
+   (userData\sounds) holds sound packs (sound-packs.js); the chosen one is
+   laid over the theme's sounds and music.
 
    Page scripts (frame-rate limit, game performance patches, instant panels,
    and any registered by optional extras) go through one small registry: each is put
@@ -51,12 +52,14 @@ const sha1 = text => crypto.createHash('sha1').update(text).digest('hex');
 // (null) unless optional local extras name another (setDefaultTheme).
 let defaultTheme = null;
 const modsDir = paths.modsDir;
-const themesDir = paths.themesDir;
+const themesDir = paths.themesDir;                 // installed themes
+const bundledThemesDir = paths.bundledThemesDir;   // shipped with the app, read-only
 const soundsDir = paths.soundsDir;
 const cssFile = path.join(modsDir, 'custom.css');
 // The mods folder's README, kept in the app as the copy to restore it from.
 const templateDir = path.join(__dirname, '..', 'mods');
-const store = { themes: themesDir, over: modsDir };
+// Lowest first: an installed theme replaces a bundled one with the same id.
+const store = { themes: [bundledThemesDir, themesDir], over: modsDir };
 const keepAsset = rel => SAFE_PATH.test(rel) && !!TYPES[path.extname(rel).toLowerCase()];
 
 let enabled = true;
@@ -1031,7 +1034,7 @@ function attach(contents) {
 
 // ---------------------------------------------------------------- lifecycle
 // The editable folder, made on first use with a short guide and an empty
-// stylesheet if it is not there (it normally comes with the app).
+// stylesheet if it is not there.
 function ensureModsDir() {
   const fresh = !fs.existsSync(modsDir);
   fs.mkdirSync(modsDir, { recursive: true });
@@ -1132,7 +1135,12 @@ function setSoundPack(id) {
 const watchers = new Map();         // folder -> fs.FSWatcher
 const parentWatchers = new Map();   // folder -> watcher of its parent, until it appears
 let reloadTimer = null;
-const watched = () => [{ dir: modsDir, themes: false }, { dir: themesDir, themes: true }];
+// The bundled themes only change in a project folder (run from source); the
+// released app's copy is read-only, so it is not watched there.
+const watched = () => [
+  { dir: modsDir, themes: false }, { dir: themesDir, themes: true },
+  ...(app.isPackaged ? [] : [{ dir: bundledThemesDir, themes: true }]),
+];
 // Which changed names count, per folder (the sounds folder has its own rule).
 const relevantIn = (dir, inThemes) => (dir === soundsDir
   ? name => soundPacks.isRelevant(name, null)
@@ -1232,10 +1240,10 @@ const diagnostics = () => ({
 
 module.exports = {
   registerSchemes, serveThemeAudio,
-  init, track, attach, setEnabled, served, modsDir, themesDir, soundsDir, cssFile, ensureModsDir, ensureSoundsDir, recolorState,
+  init, track, attach, setEnabled, served, modsDir, themesDir, bundledThemesDir, soundsDir, cssFile, ensureModsDir, ensureSoundsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout,
   packState, setSoundPack, rescan,
   setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
-  setDefaultTheme, modsDirIsFallback: paths.modsDirIsFallback, soundsDirIsFallback: paths.soundsDirIsFallback, MIN_FRAME_CAP,
+  setDefaultTheme, MIN_FRAME_CAP,
   diagnostics,
 };

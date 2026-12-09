@@ -16,7 +16,7 @@ the app is called **Asciilands Desktop**.
 - Install a `.theme` or `.asciisound` file from the Mods menu or by dropping it onto the window;
   make your own with the [theme creator](https://sickbadassdragon.github.io/asciiwraps/theme/) and
   [sound editor](https://sickbadassdragon.github.io/asciiwraps/sound/)
-- `mods\custom.css` for your own tweaks, applied as soon as you save
+- `custom.css` in your mods folder for your own tweaks, applied as soon as you save
 - Position readout under the minimap
 - Frame rate cap in even steps of your refresh rate (never below 20 fps: the game's loop also sends
   your position, 20 times a second)
@@ -50,20 +50,23 @@ Troubleshooting:
 
 > [!TIP]
 > **Prefer the prebuilt app?** From [Releases](../../releases), download either
-> `Asciilands-Desktop.exe` (one file, nothing to extract; its mods folder is in
-> `%APPDATA%\Asciilands Desktop\mods`) or the zip (extract it and run `Asciilands Desktop.exe`;
-> `themes\` and `mods\` sit beside it). Windows may show "Windows protected your PC" because the app isn't
-> code-signed: choose **More info > Run anyway**.
+> `Asciilands-Desktop.exe` (one file, nothing to extract) or the zip (extract it and run
+> `Asciilands Desktop.exe`). Your themes, mods and sound packs live in `%APPDATA%\Asciilands Desktop`.
+> Windows may show "Windows protected your PC" because the app isn't code-signed: choose **More info > Run anyway**.
 
 ## Using the app
 
 ```
-Asciilands Desktop\
-  Asciilands Desktop.exe
+%APPDATA%\Asciilands Desktop\
   themes\        installed themes, one folder each
   sounds\        installed sound packs, one folder each
-  mods\          your custom.css and file overrides (not in the zip, so updates keep them)
+  mods\          your custom.css and file overrides
+  settings.json  settings (logins and caches are here too)
 ```
+
+The themes that come with the app are in its own `resources\themes\` folder; an installed theme
+with the same id takes their place. Versions up to 1.2 kept `themes\`, `mods\` and `sounds\`
+beside the exe: on first start the app copies them here once (the originals are left alone).
 
 - **Theme:** Alt > Mods > Theme. **Original** is the unmodified game.
 - **Sound pack:** Alt > Mods > Sound pack. Its sounds replace the theme's for the sounds it lists;
@@ -76,12 +79,11 @@ Asciilands Desktop\
 - **Turning things off:** Alt > Mods > Enable mods turns off the theme, your CSS and file overrides,
   theme audio, the sound pack and the position readout. The frame rate cap, the game performance patches and
   "Open panels instantly" have their own switches in the Performance menu.
-- **Mods and sounds folders:** `mods\` and `sounds\` beside the exe when the app can write there;
-  otherwise (a read-only folder, or the single-file app) `%APPDATA%\Asciilands Desktop\mods` and
-  `\sounds`. The Mods menu opens the ones in use.
-- **Logins and settings** are kept in `%APPDATA%\Asciilands Desktop`, not in the app folder.
-- **Updating:** extract the new zip over the old folder. Your `mods\` files and sound packs are kept
-  (the zip only has `mods\README.txt` and `sounds\README.txt`).
+- **Mods and sounds folders:** Alt > Mods > Open mods folder (or Sound pack > Open sounds folder)
+  opens them.
+- **Logins and settings** are kept in `%APPDATA%\Asciilands Desktop` too, not in the app folder.
+- **Updating:** extract the new zip over the old folder. Nothing of yours is in it, so everything
+  is kept.
 - **Uninstalling:** delete the folder, and `%APPDATA%\Asciilands Desktop` too if you want your
   login and settings gone.
 
@@ -89,7 +91,7 @@ Asciilands Desktop\
 
 | Command | What it does |
 |---|---|
-| `play.bat` (or `npm start`) | Run from source, using the repo's `themes\` and `mods\` |
+| `play.bat` (or `npm start`) | Run from source: the repo's `themes\` are the bundled themes; your data is in the profile folder (`--user-data-dir=<folder>` for a test profile) |
 | `npm run check` | Syntax-check every script, then run the install tests |
 | `npm run leak-check:repo` | Check every file git would share against the optional local term list (passes without one) |
 | `build.bat` | Build a release zip (both leak checks included) |

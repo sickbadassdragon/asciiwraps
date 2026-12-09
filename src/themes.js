@@ -1,13 +1,17 @@
 'use strict';
-/* Themes and the two folders a look is read from. Only files are read and
+/* Themes and the folders a look is read from. Only files are read and
    written here; mods.js applies the result. Kept free of Electron so it can be
    checked with plain node.
 
-   Two folders beside the app (paths.js finds them):
-     themes\   one folder per theme, as it was installed:
-                 themes\<id>\theme.json, custom.css, palette.json,
+   The themes folders (paths.js finds them), lowest first:
+     bundled   the themes shipped with the app (read-only)
+     installed the player's installed themes (userData\themes)
+   each one folder per theme, as it was installed:
+                 <id>\theme.json, custom.css, palette.json,
                  sounds.json, music.json, assets\..., licences\...
-     mods\     the player's own layer and overrides:
+   An installed theme takes the place of a bundled one with the same id
+   (the whole folder: none of the bundled theme's files are used).
+   Then the mods folder (userData\mods), the player's own layer and overrides:
                  custom.css, palette.json, assets\   on top of any theme
                  active-theme.json                   which theme is on
                  themes\<id>\<same path>             replaces that file of a theme
@@ -15,11 +19,11 @@
 
    Relative paths below always use "/" and look like the mods folder's
    layout: "custom.css", "assets/...", "themes/<id>/custom.css". A path under
-   themes/ is answered by the mods folder first, then by the themes folder;
-   any other path only by the mods folder.
+   themes/ is answered by the mods folder first, then by the themes folders
+   (installed before bundled); any other path only by the mods folder.
 
-   store = { themes: <themes folder>, over: <mods folder> } (either may be
-   missing on disk). */
+   store = { themes: <themes folder> or [<themes folders>, lowest first],
+             over: <mods folder> } (any may be missing on disk). */
 const fs = require('fs');
 const path = require('path');
 
@@ -45,17 +49,27 @@ function readJson(file) {
 const parts = rel => String(rel).split('/').filter(Boolean);
 const safeRel = rel => !parts(rel).includes('..');
 
-// Absolute candidates for a relative path, lowest first (the themes folder,
+// Absolute candidates for a relative path, lowest first (the themes folders,
 // then the mods folder, which wins).
 function roots(store, rel) {
   const p = parts(rel);
   const out = [];
-  if (p[0] === 'themes' && store.themes) out.push(path.join(store.themes, ...p.slice(1)));
+  if (p[0] === 'themes') {
+    const dirs = [].concat(store.themes || []).filter(Boolean);
+    if (p.length === 1) out.push(...dirs);
+    else {
+      // Only the top-most themes folder that has this theme answers for it.
+      let top = null;
+      for (const dir of dirs) if (isDir(path.join(dir, p[1]))) top = dir;
+      if (top) out.push(path.join(top, ...p.slice(1)));
+    }
+  }
   if (store.over) out.push(path.join(store.over, ...p));
   return out;
 }
 
-// The file that answers a relative path: the mods folder's, else the theme's.
+// The file that answers a relative path: the mods folder's, else the
+// installed theme's, else the bundled one's.
 function resolve(store, rel) {
   if (!safeRel(rel)) return null;
   const candidates = roots(store, rel);
@@ -67,7 +81,7 @@ function names(dir) {
   try { return fs.readdirSync(dir); } catch { return []; }
 }
 
-// Every file under a relative folder, from both folders, as
+// Every file under a relative folder, from every folder, as
 // relative-inside-the-folder -> file. The mods folder's file wins.
 function listTree(store, relDir, keep = () => true) {
   const map = new Map();
@@ -180,7 +194,7 @@ function imagesDiffer(before, after) {
 }
 
 // ---------------------------------------------------------------- change detection
-// Which files can change the look or sound. Anything else in the two folders
+// Which files can change the look or sound. Anything else in these folders
 // (READMEs, licences, backups, saved copies of things) is ignored by the
 // watcher. rel: a path relative to the folder that changed, with "/".
 const RELEVANT_TOP = new Set(['custom.css', 'palette.json', ACTIVE_FILE]);

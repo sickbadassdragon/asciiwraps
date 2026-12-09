@@ -1,5 +1,5 @@
 'use strict';
-/* Sound packs: the sounds folder beside the app (paths.js finds it), one
+/* Sound packs: the sounds folder (userData\sounds; paths.js finds it), one
    folder per pack, read here; mods.js lays the active one over the theme's
    audio. Kept free of Electron so it can be checked with plain node.
 

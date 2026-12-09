@@ -4,8 +4,8 @@ ASCIILANDS DESKTOP: MODS FOLDER
 This folder is yours. The app reads it on every start and whenever you save
 a file in it, and never overwrites what you put here.
 
-Beside it, the themes folder holds the installed themes, one folder each
-(themes\<id>\). This folder lies on top of them:
+The themes come with the app or are installed into the themes folder beside
+this one, one folder each (themes\<id>\). This folder lies on top of them:
 
   - custom.css, palette.json and assets\ directly in this folder are your own
     layer: they apply on top of whichever theme is on, and win over it.
@@ -25,11 +25,9 @@ the easiest fix is a rule in custom.css here, which wins over the theme's.
 Changes show up as soon as you save a file. Replaced images need a reload
 (Ctrl+Shift+R).
 
-Where this folder is: "mods" beside "Asciilands Desktop.exe", when the app
-can write there. If it cannot (a read-only folder), %APPDATA%\Asciilands
-Desktop\mods is used instead. Alt > Mods > Open mods folder always opens the
-one in use. A new version of the app is extracted over the old folder and
-only brings this README, so everything else here stays.
+Where this folder is: %APPDATA%\Asciilands Desktop\mods, beside the
+installed themes (themes) and sound packs (sounds). Alt > Mods > Open mods
+folder opens it. A new version of the app never changes anything here.
 
 In the world the game keeps Alt for itself (hold Alt to free the mouse), so
 Ctrl+Shift+M opens the app's whole menu where the mouse is. The game never
@@ -206,9 +204,8 @@ and asks first; an installed one with the same id can be replaced. Only
 pictures, fonts, sounds, stylesheets and text files are installed; anything
 else is left out and listed. Then it offers to switch to it.
 
-Themes go to the themes folder, packs to the sounds folder. In the
-single-file app (and when the themes folder cannot be written to), themes go
-to themes\<id>\ in this folder instead.
+Themes go to the themes folder, packs to the sounds folder, both beside
+this one in %APPDATA%\Asciilands Desktop.
 
 Make your own with Alt > Mods > Open theme creator or Open sound editor
 (web pages, in your browser).

@@ -6,17 +6,21 @@
      node scripts/build.js --copy-to-documents   also copy the zip to Documents
 
    1. electron-builder makes the app folder (no installer, nothing signed).
-      Only package.json, src\ and mods\README.txt go into the app; never the
+      Only package.json, src\ and mods\README.txt (the copy the app writes
+      into the player's mods folder) go into the app; never the
       optional local extras, and never web\ (the editors' web pages).
    2. The release folder is put together:
         Asciilands Desktop\Asciilands Desktop.exe (+ Electron's files)
-        Asciilands Desktop\themes\   the chosen themes
-        Asciilands Desktop\mods\     README.txt only. No custom.css: a new
-                                     version is extracted over the old
-                                     folder, and the player's own must stay.
-                                     (Mods > Edit custom.css makes one.)
-        Asciilands Desktop\sounds\   README.txt only: sound packs are
-                                     installed by the player.
+        Asciilands Desktop\resources\themes\   the chosen themes (read-only;
+                                     the player's own themes, mods and sound
+                                     packs live in %APPDATA%\Asciilands Desktop)
+        Asciilands Desktop\resources\shipped-files.json
+                                     every file and folder of the release,
+                                     for the uninstaller (only these are
+                                     removed from the app's folder):
+                                     { "version": 1, "app": "...",
+                                       "files": [relative, "/", sorted],
+                                       "dirs": [relative, deepest first] }
    3. The leak check reads it; any problem stops the build.
    4. It is zipped to dist\Asciilands-Desktop-<version>-win-x64.zip (with
       --public) or ...-win-x64-local.zip (without: may hold themes that are
@@ -105,6 +109,32 @@ function sha256(file) {
   return hash.digest('hex');
 }
 
+// resources\shipped-files.json: every file in the release folder (itself
+// included) and every folder, relative, with "/". The uninstaller removes
+// exactly these from the app's folder and leaves anything else there.
+const SHIPPED_LIST = 'resources/shipped-files.json';
+function writeShippedList(stage) {
+  const files = [SHIPPED_LIST];
+  const dirs = [];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix + entry.name;
+      if (entry.isDirectory()) { dirs.push(rel); walk(path.join(dir, entry.name), rel + '/'); }
+      else if (rel !== SHIPPED_LIST) files.push(rel);
+    }
+  };
+  walk(stage, '');
+  const depth = rel => rel.split('/').length;
+  const list = {
+    version: 1,
+    app: APP_NAME,
+    files: [...new Set(files)].sort(),
+    dirs: dirs.sort().sort((a, b) => depth(b) - depth(a)),
+  };
+  fs.writeFileSync(path.join(stage, ...SHIPPED_LIST.split('/')), JSON.stringify(list, null, 2) + '\n');
+  return list;
+}
+
 async function main() {
   console.log(`Building ${APP_NAME} ${pkg.version} (${PUBLIC ? 'public: shared themes only' : 'every theme in themes\\'})`);
   if (fs.existsSync(path.join(ROOT, 'personal'))) console.log('   Optional local extras are never part of the build.');
@@ -129,7 +159,7 @@ async function main() {
   const themes = chooseThemes();
   for (const [id, files] of themes) {
     const from = path.join(ROOT, 'themes', id);
-    const to = path.join(stage, 'themes', id);
+    const to = path.join(stage, 'resources', 'themes', id);
     if (!files) copyTree(from, to, keepThemeFile);
     else {
       for (const rel of files) {
@@ -139,13 +169,11 @@ async function main() {
       }
     }
   }
-  fs.mkdirSync(path.join(stage, 'themes'), { recursive: true });
-  fs.mkdirSync(path.join(stage, 'mods'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'mods', 'README.txt'), path.join(stage, 'mods', 'README.txt'));
-  // No packs: the player installs them. The README is the one the app writes.
-  fs.mkdirSync(path.join(stage, 'sounds'), { recursive: true });
-  fs.writeFileSync(path.join(stage, 'sounds', 'README.txt'), require('../src/sound-packs.js').README.replace(/\r?\n/g, '\r\n'));
+  fs.mkdirSync(path.join(stage, 'resources', 'themes'), { recursive: true });
+  // No mods\ or sounds\ beside the exe: the app makes them in userData.
   console.log('   Themes: ' + ([...themes.keys()].join(', ') || '(none)'));
+  const shipped = writeShippedList(stage);
+  console.log(`   shipped-files.json: ${shipped.files.length} files, ${shipped.dirs.length} folders`);
 
   step('3/5  Leak check');
   const result = leakCheck.report(leakCheck.check(stage, ROOT));

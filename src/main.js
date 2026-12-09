@@ -28,8 +28,11 @@ const { spawn } = require('child_process');
   if (arg) app.setPath('userData', path.resolve(arg.slice('--user-data-dir='.length)));
 }
 
-const mods = require('./mods.js');
 const paths = require('./paths.js');
+// Data kept beside the exe by older versions is copied into userData once,
+// before mods.js reads the folders.
+require('./migrate.js').run();
+const mods = require('./mods.js');
 const installer = require('./pack-install.js');
 const { version } = require('../package.json');
 
@@ -128,7 +131,10 @@ const host = {
   appVersion: version,
   gameUrl: GAME_URL,
   isGameUrl: url => isGameUrl(url),
-  paths: { appRoot: paths.appRoot, themes: paths.themesDir, mods: paths.modsDir, sounds: paths.soundsDir, userData: app.getPath('userData') },
+  paths: {
+    appRoot: paths.appRoot, themes: paths.themesDir, bundledThemes: paths.bundledThemesDir, mods: paths.modsDir,
+    sounds: paths.soundsDir, scriptMods: paths.scriptModsDir, userData: app.getPath('userData'),
+  },
   defineSetting(key, value) {
     if (Object.hasOwn(defaults, key)) throw new Error('setting ' + key + ' belongs to the app');
     extras.settings[key] = value;
@@ -640,10 +646,7 @@ function soundPackMenu() {
       label: label(pack.name), type: 'radio', checked: pack.id === active, click: () => chooseSoundPack(pack.id),
     })),
     { type: 'separator' },
-    {
-      label: mods.soundsDirIsFallback ? 'Open sounds folder (in %APPDATA%)' : 'Open sounds folder',
-      click: () => openFolder(mods.soundsDir, () => mods.ensureSoundsDir()),
-    },
+    { label: 'Open sounds folder', click: () => openFolder(mods.soundsDir, () => mods.ensureSoundsDir()) },
   ];
 }
 
@@ -762,11 +765,7 @@ function buildMenu() {
         { label: 'Open sound editor', click: () => openOutside(SOUND_EDITOR_URL) },
         { type: 'separator' },
         { label: 'Edit custom.css', click: editStylesheet },
-        {
-          // In the profile folder for the single-file app, or when the app's own folder cannot be written to.
-          label: mods.modsDirIsFallback ? 'Open mods folder (in %APPDATA%)' : 'Open mods folder',
-          click: () => openFolder(mods.modsDir, () => mods.ensureModsDir()),
-        },
+        { label: 'Open mods folder', click: () => openFolder(mods.modsDir, () => mods.ensureModsDir()) },
       ]),
     },
     {
