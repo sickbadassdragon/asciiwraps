@@ -9,25 +9,41 @@
 <script src="launcher.js" defer></script>
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <h1><span class="logo" aria-hidden="true">@</span> Asciilands <span class="sub">Desktop</span></h1>
-    <p class="unofficial">Unofficial — not made by the Asciilands developers</p>
-  </div>
-  <p class="version" id="version"></p>
-</header>
+<h1 class="visually-hidden">Asciilands Desktop</h1>
 
 <main id="main" tabindex="-1">
   <!-- Home: the launcher's four buttons -->
   <section id="view-home" class="view" aria-labelledby="home-title">
     <h2 id="home-title" class="visually-hidden">Start</h2>
-    <div class="actions">
-      <button type="button" id="btn-play" class="primary big" data-launcher-only>Play</button>
-      <button type="button" id="btn-configure" class="big">Configure themes and mods</button>
-      <button type="button" id="btn-recommend" class="big">Recommended settings</button>
-      <button type="button" id="btn-uninstall" class="quiet" data-launcher-only>Uninstall</button>
+    <div class="home">
+      <div class="art sunken" aria-hidden="true">
+<pre class="scene">      *             .              *
+  .           /\               .
+         /\  /  \   /\      *         .
+        /  \/    \_/  \
+   /\  /    \  ^^      \     /\
+  /  \/  ^^  \      ^   \___/  \___
+ /    \       \  ^^              \  \
+ ^ ^ ^  ^ ^  ^  ^ ^ ^  ^  ^ ^ ^  ^ ^ ^
+ ^^^ ^^^ ^^ ^^^ ^ ^^^ ^^ ^^^ ^^ ^^^ ^^
+ ,.,.,.,.,.,.,.,.,.,@,.,.,.,.,.,.,.,.,.
+ .,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,  </pre>
+        <div class="wordmark">ASCIILANDS</div>
+        <div class="edition">Desktop</div>
+      </div>
+      <fieldset class="group menu">
+        <legend>Start</legend>
+        <button type="button" id="btn-play" class="primary" data-launcher-only>Play</button>
+        <button type="button" id="btn-configure">Themes and mods…</button>
+        <button type="button" id="btn-recommend">Recommended settings…</button>
+        <button type="button" id="btn-uninstall" data-launcher-only>Uninstall…</button>
+        <p class="hint" data-launcher-only>Play opens the game.</p>
+      </fieldset>
     </div>
-    <p class="hint" data-launcher-only>Play opens the game. Closing this window without Play quits.</p>
+    <div class="home-foot">
+      <span class="foot-text"><span class="unofficial">Unofficial — not made by the Asciilands developers.</span> <span id="version"></span></span>
+      <button type="button" id="btn-exit" data-launcher-only>Exit</button>
+    </div>
   </section>
 
   <!-- Configure themes and mods -->

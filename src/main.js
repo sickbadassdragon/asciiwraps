@@ -429,12 +429,12 @@ let configureWindow = null;
 function createLauncherWindow(mode) {
   const configure = mode === 'configure';
   const win = new BrowserWindow({
-    width: configure ? 900 : 860,
-    height: configure ? 760 : 640,
+    width: configure ? 900 : 760,
+    height: configure ? 760 : 540,
     minWidth: 600,
     minHeight: 460,
     show: false,
-    backgroundColor: '#0d0f0d',
+    backgroundColor: '#d4d0c8',
     title: configure ? 'Configure themes and mods' : 'Asciilands Desktop',
     webPreferences: {
       nodeIntegration: false,

@@ -317,6 +317,7 @@
   $('btn-configure').addEventListener('click', () => show('configure'));
   $('btn-recommend').addEventListener('click', () => show('recommend'));
   $('btn-uninstall').addEventListener('click', () => api.uninstall());
+  $('btn-exit').addEventListener('click', () => window.close());
 
   // The Configure window opened from the game has no Play or Uninstall.
   if (mode === 'configure') for (const node of document.querySelectorAll('[data-launcher-only]')) node.hidden = true;

@@ -90,8 +90,9 @@ An installed theme with the same id as one that comes with the app takes its pla
 app copies them here once, never replacing a file that is already here. The old folders are left
 alone; delete them yourself when you like.
 
-**The launcher** opens first: **Play** opens the game, **Configure themes and mods**,
-**Recommended settings** and **Uninstall** are below. Closing it without Play quits.
+**The launcher** opens first: **Play** opens the game, **Themes and mods** (Configure themes and mods),
+**Recommended settings** and **Uninstall** are below, in the style of a classic game launcher. **Exit**, or
+closing it without Play, quits.
 
 **Configure themes and mods** (in the launcher, or Alt > Mods > Configure themes and mods... from
 the game) picks the theme and the sound pack, switches script mods on and off, removes them, adds
