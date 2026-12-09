@@ -181,11 +181,14 @@ function cleanHeaders(headers) {
 //     www., with wss: for the game's own servers)
 //   static.cloudflareinsights.com (script), cloudflareinsights.com (beacon)
 //   discord.com (the sign-in page, as a top-level navigation)
+//   accounts.google.com, accounts.youtube.com, gds.google.com (Google
+//     sign-in, also only as a top-level navigation; the backstop stops
+//     filtering once the window has left the game page)
 // The game's CSP also lists *.discordsays.com (Discord Activities); that is
 // left out on purpose, since an Activity proxy can forward to any server.
 const BACKSTOP_ANY = /(^|\.)asciilands\.(io|com)$/;
 const BACKSTOP_HOSTS = new Set(['cloudflareinsights.com', 'static.cloudflareinsights.com']);
-const BACKSTOP_SIGN_IN = /(^|\.)(discord\.com|discordapp\.com)$/;
+const BACKSTOP_SIGN_IN = /(^|\.)(discord\.com|discordapp\.com)$|^(accounts\.google\.com|accounts\.youtube\.com|gds\.google\.com)$/;
 function backstopAllows(urlText, resourceType, method) {
   let u;
   try { u = new URL(urlText); } catch { return false; }
