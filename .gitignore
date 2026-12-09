@@ -55,3 +55,7 @@ recolor-cache/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---- installed sound packs are your own: only their README is part of the project
+sounds/*
+!sounds/README.txt

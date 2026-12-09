@@ -10,8 +10,10 @@ themes\
   my-theme\
     theme.json        the manifest (below)
     custom.css        the stylesheet
-    palette.json      optional: recolours the game's green panels
+    palette.json      optional: recolours the game's own colours
     sounds.json       optional: replaces game sounds with the theme's files
+                      (format in the mods folder's README; a sound pack,
+                      docs/sound-pack-format.md, uses the same)
     music.json        optional: the theme's own music
     assets\           optional: images, fonts and sounds
       theme\...       files only the theme's CSS and sound lists use
@@ -50,20 +52,58 @@ Every file is optional. A folder with just a `custom.css` is already a theme.
 
 Unknown fields are ignored, so later versions can add more.
 
-## Packaging (planned)
+## The .theme file
 
-A later version of the app will be able to install a theme from a single
-`<id>.theme` file. That file will simply be a zip of the theme folder's
-contents (with `theme.json` at the top level), so any folder that follows
-this layout will already work.
+A theme is shared as one `<id>.theme` file: a zip of the theme folder's
+contents, with `theme.json` at the top. The theme creator
+(**Mods > Open theme creator**) makes one; any zip tool can too.
+
+To install one, use **Mods > Install theme or sound pack...** or drop the
+file onto the game window. A plain `.zip` works as well, with `theme.json`
+at its top or inside its one top-level folder, and so does a dropped theme
+folder. Before anything is written the app shows the theme's name, author,
+version, size and the folder it goes to (`themes\<id>\`); if that theme is
+already installed you can replace it or cancel. Afterwards it offers to
+switch to it.
+
+The id comes from `theme.json`'s `"id"`, else the top-level folder's name,
+else the file's name. `theme.json` is required for installing.
+
+Installing is careful:
+
+- Only these file types are written: css, json, txt, md, png, jpg, jpeg,
+  gif, webp, avif, woff, woff2, ttf, otf, ogg, mp3, wav, m4a, aac, opus,
+  flac, webm. Anything else (scripts, web pages, SVG, programs) is left out
+  and listed.
+- The whole file is refused if it is encrypted, uses compression other than
+  stored or deflate, is zip64, holds more than 2,000 entries or more than
+  300 MB unpacked, or has a file name that is absolute, contains `..`, a
+  drive letter, a backslash or a colon, or appears twice.
+- It is unpacked into a temporary folder first and only moved into place
+  when everything has worked; a theme it replaces is kept until then.
+- The checks the app makes when it uses a theme run once more, and what
+  they find (for example a stylesheet rule that loads an outside file) is
+  shown after installing.
+
+In the single-file app, whose own folder is temporary, themes install into
+`mods\themes\<id>\` instead (see the mods folder's README).
 
 ## How a theme is applied
 
 - `custom.css` is added to the page. Plain rules compete with the game's own
   on equal terms; rules marked `!important` win over everything the game has.
   Put variable overrides under `html:root`, not plain `:root`.
-- `palette.json` moves the game's own panel colours to a new hue. See the
-  mods folder's README for its fields.
+- `palette.json` changes the game's own colours, which a stylesheet alone
+  cannot reach (the game marks most of them `!important`). Two parts, used
+  alone or together; see the mods folder's README for every field:
+  - the hue fields (`panelHue` and others) move the game's green panels to
+    a new hue;
+  - `"colors"` swaps single game colours, for example
+    `{ "colors": { "#111c16": "#3a1460" } }`. Keys match by RGB, ignoring
+    alpha, and keep the game's alpha unless the value gives its own. Swaps
+    are made before the hue rule, and a swapped colour is not moved again.
+    A palette with only `"colors"` changes nothing else; `"hue": false`
+    turns the hue part off explicitly.
 - Files under `assets\` are served in place of the game's files at the same
   path. Only images, fonts and sounds can be replaced, never scripts or data.
 - Players can override any file of your theme without editing it, by putting

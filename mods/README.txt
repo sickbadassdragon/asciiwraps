@@ -119,6 +119,28 @@ panelHue is 0-360 on the colour wheel (130 is the game's own green). Set
 palette. It is rebuilt from the game's current styles when they change, and
 kept between starts.
 
+"colors" swaps single game colours for others, on their own or together with
+the hue fields above:
+
+  { "colors": { "#111c16": "#3a1460", "#59664a": "rgba(208, 92, 255, 0.8)" } }
+
+Each key is a colour the game's stylesheets use; each value is what to show
+instead. Both may be written as #rgb, #rgba, #rrggbb, #rrggbbaa, rgb(...) or
+rgba(...) (commas or spaces), or a colour name such as "black".
+  - Keys match by red, green and blue only: "#111c16" also changes the
+    game's rgba(17, 28, 22, 0.92). The game's own transparency is kept unless
+    the value gives its own (#rrggbbaa, rgba(...)).
+  - Swaps are made first. A swapped colour is not moved to the new hue again;
+    every other colour still is, when the hue fields are used.
+  - With only "colors" (no hue fields), nothing else changes. "hue": false
+    turns the hue part off even when its fields are there; "hue": true turns
+    it on with the default fields.
+  - Fully transparent colours are never swapped. Entries that cannot be read
+    are skipped with a warning in the log; at most 1000 are used.
+  - Only colours written in the game's stylesheets change, not those its
+    scripts set on single elements or draw on the canvas.
+The theme creator's Colours tab (Game colours) writes this for you.
+
 
 assets\
 -------
@@ -148,13 +170,48 @@ theme's look without its audio.
 
   sounds.json   { "volume": 1, "sounds": { "ui_tick": "click.mp3",
                   "wood": { "files": ["a.mp3", "b.mp3"], "volume": 0.8 },
+                  "quill_stroke": { "files": ["1.mp3", "2.mp3", "3.mp3"],
+                                    "order": "sequence" },
                   "beast_*": "roar.mp3", "denied": false } }
   music.json    { "volume": 1, "gap": [20, 60], "menu": ["title.m4a"],
                   "fallback": ["wander.m4a"], "town": ["town.m4a"],
                   "biomes": { "forest": ["forest.m4a"] } }
 
+An entry with several files plays one each time. "order" picks which:
+"random" (the default) is any file but the one played last; "sequence"
+plays them in the order listed, round and round, for each sound id.
+
 To change one of these, put a complete copy of the theme's file at
 themes\<id>\sounds.json or music.json here; it replaces the theme's own.
+
+
+Sound packs
+-----------
+A sound pack replaces sounds (and, if it has music.json, the music) on top
+of whichever theme is on, or with no theme. Packs live in the "sounds"
+folder beside this one, one folder each. Alt > Mods > Sound pack picks one;
+"None" turns it off. For every sound id the pack lists, its sound plays
+instead of the theme's; the rest stay the theme's (or the game's).
+Alt > Mods > Theme sounds and music switches off only the theme's audio.
+The format is in docs/sound-pack-format.md at
+https://github.com/sickbadassdragon/asciiwraps
+
+
+Installing themes and sound packs
+---------------------------------
+Alt > Mods > Install theme or sound pack... opens a .theme, .asciisound or
+.zip file. You can also drop one (or a theme or pack folder) onto the game
+window. The app shows the name, author, version, size and where it will go,
+and asks first; an installed one with the same id can be replaced. Only
+pictures, fonts, sounds, stylesheets and text files are installed; anything
+else is left out and listed. Then it offers to switch to it.
+
+Themes go to the themes folder, packs to the sounds folder. In the
+single-file app (and when the themes folder cannot be written to), themes go
+to themes\<id>\ in this folder instead.
+
+Make your own with Alt > Mods > Open theme creator or Open sound editor
+(web pages, in your browser).
 
 
 Position readout
@@ -175,8 +232,9 @@ To move or restyle it, add rules to custom.css, for example:
 Turning it all off
 ------------------
 Alt > Mods > Enable mods turns off the theme and your own files together
-(and the theme's audio and the position readout). Alt > Mods > Theme >
-Original turns off just the theme. Alt > Mods > Theme sounds and music turns
-off just the theme's audio. The frame rate limit, the game performance
+(and the theme's audio, the sound pack and the position readout).
+Alt > Mods > Theme > Original turns off just the theme. Alt > Mods > Theme
+sounds and music turns off just the theme's audio, and Alt > Mods > Sound
+pack > None just the sound pack. The frame rate limit, the game performance
 patches and Open panels instantly have their own switches in the
 Performance menu.

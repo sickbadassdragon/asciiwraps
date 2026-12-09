@@ -12,6 +12,10 @@ the app is called **Asciilands Desktop**.
 
 - Its own window with F11 full screen, running on your dedicated GPU
 - Themes for the menus and HUD (fonts, colours, images, sounds, music) that switch live
+- Sound packs that replace game sounds and music, on top of any theme
+- Install a `.theme` or `.asciisound` file from the Mods menu or by dropping it onto the window;
+  make your own with the [theme creator](https://sickbadassdragon.github.io/asciiwraps/theme/) and
+  [sound editor](https://sickbadassdragon.github.io/asciiwraps/sound/)
 - `mods\custom.css` for your own tweaks, applied as soon as you save
 - Position readout under the minimap
 - Frame rate cap in even steps of your refresh rate (never below 20 fps: the game's loop also sends
@@ -57,20 +61,27 @@ Troubleshooting:
 Asciilands Desktop\
   Asciilands Desktop.exe
   themes\        installed themes, one folder each
+  sounds\        installed sound packs, one folder each
   mods\          your custom.css and file overrides (not in the zip, so updates keep them)
 ```
 
 - **Theme:** Alt > Mods > Theme. **Original** is the unmodified game.
+- **Sound pack:** Alt > Mods > Sound pack. Its sounds replace the theme's for the sounds it lists;
+  **None** turns it off.
+- **Installing:** Alt > Mods > Install theme or sound pack..., or drop a `.theme`, `.asciisound` or
+  `.zip` file (or a theme or pack folder) onto the game window. The app shows what it is and where it
+  goes, and asks first. Only pictures, fonts, sounds, stylesheets and text are installed.
 - **Your CSS:** Alt > Mods > Edit custom.css. It applies on top of any theme.
 - **Overriding a theme's file:** put a file at `mods\themes\<theme>\<same path>`.
 - **Turning things off:** Alt > Mods > Enable mods turns off the theme, your CSS and file overrides,
-  theme audio and the position readout. The frame rate cap, the game performance patches and
+  theme audio, the sound pack and the position readout. The frame rate cap, the game performance patches and
   "Open panels instantly" have their own switches in the Performance menu.
-- **Mods folder:** `mods\` beside the exe when the app can write there; otherwise (a read-only
-  folder) `%APPDATA%\Asciilands Desktop\mods`. Alt > Mods > Open mods folder opens the one in use.
+- **Mods and sounds folders:** `mods\` and `sounds\` beside the exe when the app can write there;
+  otherwise (a read-only folder, or the single-file app) `%APPDATA%\Asciilands Desktop\mods` and
+  `\sounds`. The Mods menu opens the ones in use.
 - **Logins and settings** are kept in `%APPDATA%\Asciilands Desktop`, not in the app folder.
-- **Updating:** extract the new zip over the old folder. Your `mods\` files are kept (the zip only
-  has `mods\README.txt`).
+- **Updating:** extract the new zip over the old folder. Your `mods\` files and sound packs are kept
+  (the zip only has `mods\README.txt` and `sounds\README.txt`).
 - **Uninstalling:** delete the folder, and `%APPDATA%\Asciilands Desktop` too if you want your
   login and settings gone.
 
@@ -79,7 +90,7 @@ Asciilands Desktop\
 | Command | What it does |
 |---|---|
 | `play.bat` (or `npm start`) | Run from source, using the repo's `themes\` and `mods\` |
-| `npm run check` | Syntax-check every script |
+| `npm run check` | Syntax-check every script, then run the install tests |
 | `npm run leak-check:repo` | Check every file git would share against the optional local term list (passes without one) |
 | `build.bat` | Build a release zip (both leak checks included) |
 
@@ -88,12 +99,16 @@ Asciilands Desktop\
 | `src\main.js` | window, menus, settings |
 | `src\mods.js`, `src\themes.js` | theme loading, file overrides, live reload |
 | `src\recolor*.js` | palette recolouring (worker thread, disk cache) |
-| `src\theme-audio*.js` | theme sounds and music |
+| `src\theme-audio*.js`, `src\sound-packs.js` | theme sounds and music, sound packs |
+| `src\pack-install.js` | installing `.theme` / `.asciisound` files (its own zip reader) |
 | `src\game-patches.js`, `src\page\` | game performance patches and page scripts |
 | `scripts\` | build, zip, checks |
 
-Theme format: [docs/theme-format.md](docs/theme-format.md). Only include assets you're allowed to share,
-with their licences in the theme's `licences\` folder.
+Playing in the browser instead? [docs/browser-settings.md](docs/browser-settings.md) lists the in-game and browser settings that help most.
+
+Theme format: [docs/theme-format.md](docs/theme-format.md). Sound pack format:
+[docs/sound-pack-format.md](docs/sound-pack-format.md). Only include assets you're allowed to share,
+with their licences in the theme's or pack's `licences\` folder.
 
 ## Licence
 

@@ -5,13 +5,16 @@
      Asciilands Desktop\Asciilands Desktop.exe
      Asciilands Desktop\themes\     one folder per theme
      Asciilands Desktop\mods\       your own custom.css, palette.json, assets
-   Run from source (play.bat / npm start): the project's own themes\ and mods\.
+     Asciilands Desktop\sounds\     one folder per sound pack
+   Run from source (play.bat / npm start): the project's own themes\, mods\
+   and sounds\.
 
-   The mods folder beside the app is used only when the app can write there
-   (it must, to save the theme choice and custom.css). If it cannot (a
-   folder without write access, a read-only copy), %APPDATA%\Asciilands
-   Desktop\mods is used instead; Mods > Open mods folder opens the one in use.
-   For testing, ASCIILANDS_THEMES_DIR and ASCIILANDS_MODS_DIR point
+   The mods and sounds folders beside the app are used only when the app can
+   write there (it must, to save the theme choice and custom.css, and to
+   install sound packs). If it cannot (a folder without write access, a
+   read-only copy), %APPDATA%\Asciilands Desktop\mods (\sounds) is used
+   instead; the Mods menu opens the one in use. For testing,
+   ASCIILANDS_THEMES_DIR, ASCIILANDS_MODS_DIR and ASCIILANDS_SOUNDS_DIR point
    elsewhere. Logins and settings are never here: they stay in the Electron
    profile (%APPDATA%\Asciilands Desktop). */
 const { app } = require('electron');
@@ -51,5 +54,31 @@ function modsDir() {
   return { dir, fallback: true };
 }
 
+// Sound packs, one folder each (sounds\<id>\): beside the app like the mods
+// folder, by the same rules.
+function soundsDir() {
+  if (process.env.ASCIILANDS_SOUNDS_DIR) return { dir: path.resolve(process.env.ASCIILANDS_SOUNDS_DIR), fallback: false };
+  if (process.env.PORTABLE_EXECUTABLE_DIR) return { dir: path.join(app.getPath('userData'), 'sounds'), fallback: true };
+  const beside = path.join(appRoot, 'sounds');
+  if (isDir(beside) ? writable(beside) : writable(appRoot)) return { dir: beside, fallback: false };
+  return { dir: path.join(app.getPath('userData'), 'sounds'), fallback: true };
+}
+
+// Where an installed theme goes: the themes folder when the app can write
+// there, else (the single-file app, whose own folder is temporary, or a
+// read-only folder) the mods folder's themes\, which is read as a themes
+// folder of its own.
+function themesInstallDir(themes, modsDirPath) {
+  if (process.env.ASCIILANDS_THEMES_DIR) return themes;
+  if (!process.env.PORTABLE_EXECUTABLE_DIR && (isDir(themes) ? writable(themes) : writable(appRoot))) return themes;
+  return path.join(modsDirPath, 'themes');
+}
+
 const mods = modsDir();
-module.exports = { appRoot, themesDir: themesDir(), modsDir: mods.dir, modsDirIsFallback: mods.fallback };
+const sounds = soundsDir();
+const themes = themesDir();
+module.exports = {
+  appRoot, themesDir: themes, modsDir: mods.dir, modsDirIsFallback: mods.fallback,
+  soundsDir: sounds.dir, soundsDirIsFallback: sounds.fallback,
+  themesInstallDir: () => themesInstallDir(themes, mods.dir),
+};

@@ -1,7 +1,10 @@
 'use strict';
 /* npm run check: a syntax check (node --check) of every JavaScript file in
    src\, scripts\ and, when present, personal\ (optional local extras, not
-   part of this repository). */
+   part of this repository), then the install tests (scripts/install-tests.js:
+   the zip reader and its refusals, sound pack detection, sounds.json "order"
+   and the sound pack layering) and the recolour tests (scripts/recolor-tests.js:
+   palette.json's colour map, and the theme creator's copy of the recolour). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -29,4 +32,23 @@ for (const file of files) {
   }
 }
 console.log(`${files.length - failed} of ${files.length} files OK`);
-process.exit(failed ? 1 : 0);
+
+// The sound editor's event list (web/sound/catalog.js) must match the app's catalog.
+try {
+  execFileSync(process.execPath, [path.join(__dirname, 'build-web-catalog.js'), '--check'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  console.log('web sound catalog: up to date');
+} catch (err) {
+  failed++;
+  console.error('FAIL web/sound/catalog.js is out of date: run node scripts/build-web-catalog.js\n' + String(err.stderr || ''));
+}
+
+(async () => {
+  const install = await require('./install-tests.js').run();
+  console.log(`install tests: ${install.passed} passed, ${install.failed} failed`);
+  const recolour = await require('./recolor-tests.js').run();
+  console.log(`recolour tests: ${recolour.passed} passed, ${recolour.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed ? 1 : 0);
+})().catch(err => {
+  console.error('tests could not run:', err && err.stack || err);
+  process.exit(1);
+});

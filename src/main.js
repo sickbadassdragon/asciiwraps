@@ -30,6 +30,7 @@ const { spawn } = require('child_process');
 
 const mods = require('./mods.js');
 const paths = require('./paths.js');
+const installer = require('./pack-install.js');
 const { version } = require('../package.json');
 
 const GAME_URL = 'https://asciilands.io/play/';
@@ -80,10 +81,12 @@ const defaults = {
   gamePatches: true,
   instantPanels: true,
   jsNursery: null,            // larger young-generation heap; decided once on the first start (see below)
+  soundPack: null,            // Mods > Sound pack: a pack's folder name in sounds\, or null for none
 };
 const valid = {
   frameCap: v => v === 'default' || v === 'unlimited' || (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) && Number(v) > 0),
   jsNursery: v => typeof v === 'boolean',
+  soundPack: v => v === null || installer.isInstallId(v),
 };
 // Settings this build does not know (another build's) are kept as they are,
 // so running one build never wipes another's choices. The old "Uncap frame
@@ -125,7 +128,7 @@ const host = {
   appVersion: version,
   gameUrl: GAME_URL,
   isGameUrl: url => isGameUrl(url),
-  paths: { appRoot: paths.appRoot, themes: paths.themesDir, mods: paths.modsDir, userData: app.getPath('userData') },
+  paths: { appRoot: paths.appRoot, themes: paths.themesDir, mods: paths.modsDir, sounds: paths.soundsDir, userData: app.getPath('userData') },
   defineSetting(key, value) {
     if (Object.hasOwn(defaults, key)) throw new Error('setting ' + key + ' belongs to the app');
     extras.settings[key] = value;
@@ -283,8 +286,9 @@ function createMainWindow() {
       sandbox: true,
       backgroundThrottling: false,
       devTools: allowDevTools,
-      // Only the app's own Ctrl+Shift shortcuts (see watchShortcuts).
-      preload: path.join(__dirname, 'shortcut-keys.js'),
+      // Only the app's own Ctrl+Shift shortcuts (see watchShortcuts) and
+      // dropped files (see watchDrops).
+      preload: path.join(__dirname, 'preload.js'),
       additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(',')],
     },
   });
@@ -318,6 +322,7 @@ function createMainWindow() {
 
   mods.attach(mainWindow.webContents);
   watchShortcuts(mainWindow.webContents);
+  watchDrops(mainWindow.webContents);
   mainWindow.loadURL(GAME_URL);
 }
 
@@ -326,7 +331,7 @@ function createMainWindow() {
 // be reached there. Only these exact Ctrl+Shift combinations are kept from
 // the page; every other key goes through untouched. Nothing is sent to the
 // game.
-// shortcut-keys.js (the window's preload, in its own isolated world) sees
+// preload.js (the window's preload, in its own isolated world) sees
 // each key press first, in the page, and keeps only these; the app is told
 // which one by a message. Every other key goes straight to the game without
 // passing through the app's main thread.
@@ -346,6 +351,120 @@ function watchShortcuts(contents) {
     if (event.sender.id !== id || !mainWindow || mainWindow.webContents.id !== id) return;
     runShortcut(String(key || '').toLowerCase());
   });
+}
+
+// Files dropped onto the game window (preload.js sends their paths). Only
+// the main window's own page is listened to, and only paths of .theme,
+// .asciisound and .zip files or of folders are taken (installablePath);
+// nothing is installed without asking (installSources).
+function watchDrops(contents) {
+  const id = contents.id;
+  ipcMain.removeAllListeners('asciiwraps-install');
+  ipcMain.on('asciiwraps-install', (event, list) => {
+    if (event.sender.id !== id || !mainWindow || mainWindow.webContents.id !== id) return;
+    if (event.senderFrame && event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    if (!Array.isArray(list)) return;
+    const wanted = list.slice(0, 8).filter(installer.installablePath);
+    if (wanted.length) installSources(wanted);
+    else notify('Only .theme, .asciisound and .zip files (or a folder holding a theme or sound pack) can be installed.');
+  });
+}
+
+// ---------------------------------------------------------------- installing
+// Mods > Install theme or sound pack..., and files dropped onto the window.
+// pack-install.js reads and checks everything first; the player sees what
+// it is and where it goes, and decides. One install at a time.
+let installQueue = Promise.resolve();
+function installSources(sources) {
+  installQueue = installQueue
+    .then(async () => { for (const source of sources) await installOne(source); })
+    .catch(err => console.error('install failed:', err && err.stack || err));
+  return installQueue;
+}
+
+async function pickAndInstall() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: 'Install theme or sound pack',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Themes and sound packs', extensions: ['theme', 'asciisound', 'zip'] }],
+  });
+  if (!canceled && filePaths.length) installSources(filePaths);
+}
+
+function notify(message, detail = '', type = 'info') {
+  return dialog.showMessageBox(mainWindow, { type, title: 'Asciilands', message, detail, noLink: true });
+}
+
+const listed = (items, most = 6) => (items.length > most ? [...items.slice(0, most), `...and ${items.length - most} more`] : items);
+
+async function installOne(source) {
+  const fileName = path.basename(source);
+  let plan;
+  try { plan = await installer.inspect(source); }
+  catch (err) {
+    if (!(err instanceof installer.InstallError)) console.error('install:', err && err.stack || err);
+    return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning');
+  }
+  const parent = plan.kind === 'theme' ? paths.themesInstallDir() : mods.soundsDir;
+  const target = path.join(parent, plan.id);
+  const exists = fs.existsSync(target);
+  const kind = plan.label.toLowerCase();
+  const skipped = plan.skipped.filter(s => !s.quiet);
+  const detail = [
+    `Name: ${plan.name}`,
+    `Author: ${plan.author || '(not given)'}`,
+    `Version: ${plan.version || '(not given)'}`,
+    `Type: ${plan.label}`,
+    `Size: ${installer.mb(plan.bytes)} in ${plan.files.length} file${plan.files.length === 1 ? '' : 's'}`,
+    `Installs to: ${target}`,
+    exists && `\nA ${kind} with the id "${plan.id}" is already installed there. Replace puts this one in its place.`,
+    skipped.length && `\nNot installed (types that are never installed):\n  ${listed(skipped.map(s => s.name)).join('\n  ')}`,
+  ].filter(Boolean).join('\n');
+  mainWindow?.focus();
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: 'Asciilands',
+    message: `${exists ? 'Replace' : 'Install'} the ${kind} "${plan.name}"?`,
+    detail,
+    buttons: [exists ? 'Replace' : 'Install', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response !== 0) return;
+
+  let result;
+  try {
+    if (plan.kind === 'pack') mods.ensureSoundsDir();
+    result = await installer.install(plan, parent);
+  } catch (err) {
+    if (!(err instanceof installer.InstallError)) console.error('install:', err && err.stack || err);
+    return notify(`${plan.name} was not installed.`, String(err && err.message || err)
+      + (exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning');
+  }
+  for (const w of result.warnings) console.warn(`install: ${plan.kind} ${plan.id}: ${w}`);
+  await mods.rescan();
+  Menu.setApplicationMenu(buildMenu());
+
+  const notes = [
+    skipped.length && `Not installed: ${listed(skipped.map(s => s.name), 4).join(', ')}.`,
+    result.warnings.length && `Things to know (${result.warnings.length}):\n  ${listed(result.warnings, 5).join('\n  ')}`,
+  ].filter(Boolean).join('\n\n');
+  const on = plan.kind === 'theme' ? mods.themeState().active === plan.id : mods.packState().active === plan.id;
+  if (on) return notify(`${plan.name} is installed, and in use.`, notes);
+  const ask = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: 'Asciilands',
+    message: `${plan.name} is installed. Switch to it now?`,
+    detail: notes,
+    buttons: ['Switch now', 'Not now'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (ask.response !== 0) return;
+  if (plan.kind === 'theme') await mods.setTheme(plan.id);
+  else await chooseSoundPack(plan.id);
 }
 
 // The application menu as a popup at the mouse. Chromium lets go of a captured
@@ -509,11 +628,39 @@ function themeMenu() {
   ];
 }
 
+// None, then every pack in the sounds folder. The choice is kept in the
+// settings and switches live (mods.setSoundPack); the menu is rebuilt by
+// themeChanged, like the theme menu.
+function soundPackMenu() {
+  const { active, list } = mods.packState();
+  const label = text => text.replace(/&/g, '&&');
+  return [
+    { label: 'None', type: 'radio', checked: !active, click: () => chooseSoundPack(null) },
+    ...list.map(pack => ({
+      label: label(pack.name), type: 'radio', checked: pack.id === active, click: () => chooseSoundPack(pack.id),
+    })),
+    { type: 'separator' },
+    {
+      label: mods.soundsDirIsFallback ? 'Open sounds folder (in %APPDATA%)' : 'Open sounds folder',
+      click: () => openFolder(mods.soundsDir, () => mods.ensureSoundsDir()),
+    },
+  ];
+}
+
+function chooseSoundPack(id) {
+  settings.soundPack = id || null;
+  saveSettings();
+  return mods.setSoundPack(settings.soundPack);
+}
+
+const THEME_CREATOR_URL = 'https://sickbadassdragon.github.io/asciiwraps/theme/';
+const SOUND_EDITOR_URL = 'https://sickbadassdragon.github.io/asciiwraps/sound/';
+
 // Stylesheets, palettes and fonts switch live. Images the page already has
 // change only on a reload, which leaves the world, so the player decides.
 let askingReload = false;
-// A theme's music switches the game's own music off or back on; its title
-// music stays loaded until a reload, so that is offered too.
+// A theme's (or sound pack's) music switches the game's own music off or back
+// on; its title music stays loaded until a reload, so that is offered too.
 async function themeChanged({ needsReload, music }) {
   Menu.setApplicationMenu(buildMenu());
   if (!needsReload || !mainWindow || askingReload) return;
@@ -523,7 +670,7 @@ async function themeChanged({ needsReload, music }) {
     title: 'Asciilands',
     message: music ? 'Reload now to switch the game\'s own music?' : 'Reload now to apply this theme\'s images?',
     detail: music
-      ? 'The game keeps its title music loaded until the page reloads, so it may play alongside the theme\'s music (or stay silent) until then. '
+      ? 'The game keeps its title music loaded until the page reloads, so it may play alongside the new music (or stay silent) until then. '
         + 'In the world, the change applies from the next track. Reloading takes you back to the title screen.'
       : 'Reloading takes you back to the title screen. With Later, they change the next time you start the game.',
     buttons: ['Reload', 'Later'],
@@ -607,6 +754,12 @@ function buildMenu() {
           click: item => { settings.positionReadout = item.checked; saveSettings(); mods.setPositionReadout(item.checked); },
         },
         { label: 'Theme', submenu: themeMenu() },
+        { label: 'Sound pack', submenu: soundPackMenu() },
+        { type: 'separator' },
+        { label: 'Install theme or sound pack...', click: pickAndInstall },
+        // Web pages, opened in the default browser.
+        { label: 'Open theme creator', click: () => openOutside(THEME_CREATOR_URL) },
+        { label: 'Open sound editor', click: () => openOutside(SOUND_EDITOR_URL) },
         { type: 'separator' },
         { label: 'Edit custom.css', click: editStylesheet },
         {
@@ -657,6 +810,7 @@ if (!app.requestSingleInstanceLock()) {
       gamePatches: settings.gamePatches,
       instantPanels: settings.instantPanels,
       frameCap: /^\d+(\.\d+)?$/.test(settings.frameCap) ? Number(settings.frameCap) : null,
+      soundPack: settings.soundPack,
     });
     mods.setThemeListener(themeChanged);
     Menu.setApplicationMenu(buildMenu());
