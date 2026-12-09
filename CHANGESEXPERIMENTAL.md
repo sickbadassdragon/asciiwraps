@@ -1,0 +1,193 @@
+# Experimental: planned client-side changes
+
+This branch (`Experimental`) is for performance changes that asciiwraps can make itself, on top of
+what is already in [CHANGES.md](CHANGES.md). **Nothing here is built yet.** This page lists what is
+planned, why, and how sure we are of the gain. Once a change is built and measured, its entry
+is rewritten in the same format as CHANGES.md (what, why, edits, measured) and moved there.
+
+Changes that only the game's developer can realistically make are in
+[docs/developer-fixes.md](docs/developer-fixes.md).
+
+The same ground rules as CHANGES.md apply:
+- Nothing sent to the server changes.
+- Each edit is skipped with a console note if the game's code has changed.
+- Each change can be switched off in the Performance menu.
+
+Matching uses short, stable anchors (setting keys, function names) wherever possible, so that
+small game updates don't break the edits.
+
+**Evidence levels:**
+- **measured:** timed in the game or offline.
+- **verified in live code:** read in the client served on 9 Dec 2026, or in its decompiled engine.
+- **estimate:** reasoned from the code, not timed.
+
+None of the gains below were measured in the game. The figures marked "Node" are offline timings of
+the game's own JavaScript loops, and are upper bounds.
+
+---
+
+## Big fixes
+
+### 1. Presets that don't raise Glyph density
+- **Problem:** the High and Ultra presets (`browserlands/scene-effects.js`, `QUALITY`) also set Glyph
+  density to 1.5 and 2. The engine draws every cell on the CPU, and the number of cells grows with
+  density (`Resize` and `akSnapCell` in `play.html`). With glyph snap on, which is the default:
+
+  | Screen | Medium (1) | High (1.5) | Ultra (2) |
+  | --- | --- | --- | --- |
+  | 1080p | 192×108 | 320×180 (2.78×) | 320×180 (2.78×, same as High) |
+  | 1440p | 213×120 | 320×180 (2.25×) | 426×240 (4.0×) |
+  | 4K | 213×120 | 320×180 (2.25×) | 384×216 (3.25×) |
+
+  Players choosing "High" for nicer lighting and water also triple the engine's per-cell work,
+  without knowing it. Low and Medium both use density 1, so dropping from Medium to Low saves almost
+  no CPU.
+- **Proposed fix:**
+  - A Performance menu toggle, "Presets keep standard glyph density", **on by default**. With it on,
+    the presets keep everything else (lights, shadows, water detail, effect frame rate) but leave
+    density at 1. Glyph density stays a setting of its own, so it can still be raised by hand.
+  - Under the Glyph density setting, show the real grid ("320×180 cells, 2.8× Medium").
+- **Why it helps:**
+  - Everything that runs once per sample or per cell scales with the grid: clearing the sample
+    buffer, terrain rasterising, water fitting, the light map, the sample upload and the mesh
+    readback copy.
+  - The readback copy loop alone took 0.40 / 0.85 / 1.08 ms a frame in Node at density 1 / 1.5 / 2.
+  - Native render time at Medium on the RTX 3070 PC is 1.3–4.6 ms (CHANGES.md), so High/Ultra
+    likely cost 2–3× that. Weak CPUs feel this most.
+- **Size:** small (one edit to `QUALITY` behind a runtime switch, plus one label).
+- **Evidence:**
+  - Presets and grid sizes: verified in live code.
+  - CPU scaling: estimate.
+  - Readback loop: measured (Node).
+
+### 2. Half resolution chosen automatically where it pays off
+- **Problem:** the world is drawn into a scene texture at full drawing-buffer size, then composited
+  at full size again. On 4K/high-DPI screens and integrated GPUs, that fill rate is the limit. The
+  game has a fix (Resolution: Half, `browserlands.canvasScale`), but it is off by default. The
+  developer's own comment gives 40 fps at Full and 55–72 fps at Half in Firefox at 4K.
+- **Proposed fix:** if the player has never picked a Resolution, use Half when the drawing buffer is
+  taller than 1600 px, or when the GPU is an integrated one. Skip this when the cell is already
+  6 px (the smallest font), because Half does nothing there. A player's own choice always wins.
+- **Why it helps:** about 64–75% fewer pixels in both full-screen passes. It doesn't change the cell
+  grid, so it saves GPU time only, not CPU time.
+- **Size:** small (`browserlands/render-resolution.js`).
+- **Evidence:** verified in live code; the gain is the developer's own figure.
+
+### 3. Effect overlay: don't redraw and upload when there is nothing new
+- **Problem:** the effect overlay is a 2D canvas, up to 1920×1200, that the effect layers draw
+  into. It is uploaded to the GPU every time it repaints (`paint()` in
+  `browserlands/scene-effects.js`). Three things make it repaint far more often than needed:
+  - **The `fires` layer is always active** (`active: s => s.active`), so the overlay repaints on
+    every moving frame, and at `paintMs` while standing still (33 ms on Medium, 16 ms on
+    High/Ultra), even with no fire in sight.
+  - **`sky-treasures`** is registered with `everyFrame: true` and no `stamp`. Its range check is
+    inside `draw()`, not `active()`. Any star sap, comet dust or eclipse glass node anywhere in the
+    region forces a full clear, draw and upload every frame, even when it is far out of range.
+  - **`target-lock`** (`everyFrame: true`) does the same while a lock is held.
+
+  The developer's own comment measured an every-frame surface at 5 ms a frame in Firefox at
+  2560×1314.
+- **Proposed fix:**
+  - Skip the clear and the upload when no layer drew anything this paint or the last one. The GPU
+    keeps the previous, empty texture.
+  - Move the `sky-treasures` range check into `active()`.
+  - Give `target-lock` a `stamp`, so it repaints only when the lock moves.
+- **Why it helps:** it removes a full-canvas clear, draw pass and texture upload from most frames
+  where no effect is on screen. The gain is medium on Firefox, integrated GPUs and large windows,
+  and small on Chrome with a discrete GPU.
+- **Size:** small (three short edits).
+- **Evidence:** verified in live code; the cost is the developer's figure.
+
+---
+
+## Smaller but good to have
+
+### 4. Characters: skip uploads that haven't changed
+- **Problem:** every frame, for every visible character, `browserlands/character-renderer.js`
+  `draw()` does all of the following, with no check whether anything changed:
+  - uploads the character's art texture
+  - rebuilds an RGBA mask in a JavaScript loop
+  - uploads that mask
+- **Proposed fix:**
+  - Keep a cheap checksum (size plus a few sampled words) per slot, and skip both uploads when it
+    matches.
+  - Upload the mask as a single-channel (R8) texture straight from the engine's memory, so the
+    JavaScript loop goes away.
+- **Why it helps:** the cost grows with the number of players and creatures on screen, so this
+  matters in busy towns and at events.
+- **Size:** small to medium (the mask format change touches the shader).
+- **Evidence:** verified in live code; cost estimate 0.5–2 ms a frame in a busy town.
+
+### 5. Mesh pass: a tighter readback copy
+- **Problem:** after the blocking readback (already noted in CHANGES.md), `browserlands/gpu-renderer.js` `pass()` copies the result back into the engine's memory in a per-sample JavaScript loop that writes up to 4 values per sample. This copy is separate from the stall itself.
+- **Proposed fix:** where the layouts allow, copy whole rows with typed-array `set()`, and skip the
+  samples the mesh pass didn't touch.
+- **Why it helps:** the loop took 0.40 / 0.85 / 1.08 ms a frame in Node at density 1 / 1.5 / 2.
+  Near water it runs twice, because the reflection pass goes through it too.
+- **Size:** small to medium (the copy must stay exact).
+- **Evidence:** measured (Node); doubled near water: verified in live code.
+
+### 6. Mesh cache: evict by time, not by passes
+- **Problem:** `evict()` in `browserlands/gpu-renderer.js` drops mesh types unused for 600 passes.
+  That is 5 s at 120 Hz, and half that near water, because reflection passes also count.
+  Turning around in a town can bring back about 100 mesh types at once, which causes a hitch of
+  about 5–25 ms.
+- **Proposed fix:** evict by time (60 s unused), or only when over a memory budget.
+- **Why it helps:** fewer rebuild hitches when looking around in towns.
+- **Size:** one line.
+- **Evidence:** verified in live code; rebuild time measured (Node: 0.02 / 0.08 / 0.5 ms for a
+  50 / 300 / 2,000-face mesh).
+
+### 7. Network poses: cheaper calls into the engine
+- **Problem:** in `game_web_app.js`:
+  - Each remote pose in a `pose_batch` (20 a second) makes 4 `Module.ccall`s plus tag and wear
+    updates. That is about 4,000 `ccall`s a second with 50 players nearby, and `ccall` converts
+    its arguments generically on every call.
+  - On the sending side, `linkSendPose` builds a snapshot and a `JSON.stringify` key every frame,
+    even when nothing is sent.
+- **Proposed fix:**
+  - Bind the hot calls once with `cwrap`, or call `Module._AK_*` directly.
+  - Compare the pose fields before building the string key.
+- **Why it helps:** it cuts a steady 1–3% of a core in crowded places, and some garbage.
+- **Size:** small.
+- **Evidence:** verified in live code; cost estimate.
+
+### 8. Combat: per-frame engine calls
+- **Problem:** in `browserlands/combat.js`, the per-frame `wildlife-motion` task does two things:
+  - Makes one `ccall` per creature with a freshly built argument-type array and a copied position.
+  - Clears and re-adds every body collider each frame.
+- **Proposed fix:**
+  - Use bound functions for the per-creature call.
+  - Rebuild the colliders only when a creature or peer moved.
+- **Why it helps:** the work grows with the number of creatures and peers, so it matters most in
+  hunts and crowds.
+- **Size:** small.
+- **Evidence:** verified in live code; cost estimate.
+
+### 9. Small garbage-collection savings
+- **Problem:**
+  - `browserlands/render-telemetry.js` runs its own `requestAnimationFrame` loop. Every frame it
+    makes about 20 engine calls and pushes a new array into a 30-second buffer.
+  - The mesh loop's `inst.set(f32.subarray(...))` creates a temporary view for every draw.
+- **Proposed fix:**
+  - Reuse a ring buffer of typed arrays for telemetry.
+  - Replace the subarray with a plain copy loop.
+- **Why it helps:** less garbage collection. The gain is small: all scavenges together already cost
+  only about 0.3% of frame time with the larger nursery.
+- **Size:** small.
+- **Evidence:** the subarray cost was measured (Node: 0.10 ms against 0.06 ms for 2,000 draws); the
+  telemetry cost is an estimate.
+
+---
+
+## Checked and dropped
+
+- **Turning water reflections off automatically when no water is nearby.** The game's engine
+  already does this: before the reflection pass it scans for underwater samples and skips the
+  pass when there are none (verified in the decompiled engine). A mod would save almost nothing on
+  land. The game also reapplies the Water reflections setting every 100 ms from `scene-effects.js`,
+  so any future change here should go through that line rather than call the engine directly.
+- **A smaller effect overlay** (lowering its 1920×1200 cap). Fix 3 removes most of the redraws
+  instead, without lowering the overlay's quality.
+- **Character texture slots that only grow.** The slots are only a few KB; fix 4 deals with the real
+  cost, the uploads.
