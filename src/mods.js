@@ -379,7 +379,12 @@ const patchNotes = new Set();         // each console note once
 // scriptmods.js: { activePatches(), perfOffKeys() } (setGameMods).
 let gameMods = { activePatches: () => [], perfOffKeys: () => [] };
 // Every patch in force: the mods', in mod id order.
-const allPatches = () => { try { return gameMods.activePatches(); } catch (err) { console.error('mods: mod patches:', err.message); return []; } };
+// The app's own always-on patches (game-patches.js BUILTIN_PATCHES), then the mods'.
+const allPatches = () => {
+  let fromMods = [];
+  try { fromMods = gameMods.activePatches(); } catch (err) { console.error('mods: mod patches:', err.message); }
+  return [...gamePatches.BUILTIN_PATCHES, ...fromMods];
+};
 // The patched scripts check window.__asciilandsPerfOff (.all, or a mod's
 // offKey): switched off, they run the game's own code at once, without
 // waiting for a reload.

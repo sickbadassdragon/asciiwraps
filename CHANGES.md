@@ -512,6 +512,13 @@ instantly** switch that was off turns it off when it is first put in the mods fo
   normal browser. The game's permission requests (fullscreen, pointer lock, keyboard lock, clipboard
   write, notifications) are allowed for the game's own pages only; "leave this page?" prompts are
   answered by closing the window.
+- **Google sign-in (`browserlands/account-entry.js`, "google-signin", built in and always on, not a
+  mod):** Google refuses to sign in inside an embedded browser ("This browser or app may not be
+  secure"). The game already has a sign-in for frames (itch.io): it opens its own
+  `/play/browserlands/signin.html` in another tab, shows a code and waits until that tab has signed
+  in. For Google only, the edit takes that path (`if(provider==='google')framed=true;` after the line
+  that sets `framed`), and the app opens that one page in the player's normal browser. Every other
+  sign-in, and everything the game sends, is unchanged.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.
 - **Uninstall (launcher):** deletes the app's data folder and the program (the single exe, or only

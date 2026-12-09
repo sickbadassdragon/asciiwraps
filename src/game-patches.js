@@ -75,4 +75,17 @@ function applyAll(patches, text) {
   return { text, applied: results.some(r => r.applied), results };
 }
 
-module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll };
+// Built into the app, always on, not a mod and not a switch: these make the
+// game work in the app at all, rather than making it faster.
+//   google-signin (browserlands/account-entry.js): Google refuses to sign in
+//   inside an embedded browser ("This browser or app may not be secure"). The
+//   game already has a sign-in for frames (itch.io): it opens its own
+//   signin.html in another tab, shows a code, and waits for that tab to finish.
+//   For Google, the app takes that path; main.js opens that page in the
+//   player's normal browser. Nothing else about signing in changes.
+const GS_FIND = 'if(window.BROWSERLANDS_RUNTIME?.activity)framed=false;';
+const BUILTIN_PATCHES = [
+  { id: 'google-signin', file: 'browserlands/account-entry.js', edits: [{ find: GS_FIND, replace: GS_FIND + "if(provider==='google')framed=true;" }] },
+];
+
+module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, BUILTIN_PATCHES };

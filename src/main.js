@@ -58,9 +58,11 @@ const DISCORD_HOST = /(^|\.)discord(app)?\.com$/;
 // Discord pages that are part of signing in. Other Discord links (invites,
 // channels) open in the normal browser, where the player is already signed in.
 const DISCORD_LOGIN_PATH = /^\/(oauth2|api\/(v\d+\/)?oauth2|login|register|verify)(\/|$)/;
-// Google's sign-in pages: the game's "Sign in with Google" goes there in the
-// same window and comes back to the game, so they stay in the app.
-const GOOGLE_LOGIN_HOST = /^(accounts\.google\.com|accounts\.youtube\.com|gds\.google\.com)$/;
+// The game's own sign-in page for signing in in another tab (with a code).
+// Google refuses embedded browsers, so the google-signin patch
+// (game-patches.js) sends Google sign-in here, and it opens in the player's
+// normal browser; the game then waits for it with the code it shows.
+const BROWSER_SIGNIN_PATH = /^\/play\/browserlands\/signin\.html$/;
 const GAME_PERMISSIONS = new Set([
   'fullscreen', 'pointerLock', 'keyboardLock', 'clipboard-sanitized-write', 'notifications',
 ]);
@@ -227,11 +229,6 @@ if (settings.jsNursery) flags.appendSwitch('js-flags', '--max-semi-space-size=64
 // block on the app's main thread (see mods.serveThemeAudio).
 mods.registerSchemes();
 
-// A plain Chrome user agent: Google refuses to sign in from one that names
-// Electron (or the app). Electron 45 adds " Electron/x" and
-// " AsciilandsDesktop/x"; both are dropped.
-app.userAgentFallback = app.userAgentFallback.replace(/\sElectron\/\S+/, '').replace(/\sasciilands[-\s]?desktop\/\S+/i, '');
-
 // ---------------------------------------------------------------- link rules
 function parse(url) { try { return new URL(url); } catch { return null; } }
 
@@ -243,13 +240,13 @@ function isDiscordLogin(url) {
   const u = parse(url);
   return !!u && u.protocol === 'https:' && DISCORD_HOST.test(u.hostname) && DISCORD_LOGIN_PATH.test(u.pathname);
 }
-function isGoogleLogin(url) {
-  const u = parse(url);
-  return !!u && u.protocol === 'https:' && GOOGLE_LOGIN_HOST.test(u.hostname);
-}
 function isDiscord(url) {
   const u = parse(url);
   return !!u && u.protocol === 'https:' && DISCORD_HOST.test(u.hostname);
+}
+function isBrowserSignIn(url) {
+  const u = parse(url);
+  return !!u && u.protocol === 'https:' && GAME_HOST.test(u.hostname) && BROWSER_SIGNIN_PATH.test(u.pathname);
 }
 function extraAllows(url) {
   return extras.navigation.some(fn => { try { return !!fn(url); } catch { return false; } });
@@ -287,9 +284,11 @@ const permissionSessions = new WeakSet();   // sessions given the permission rul
 app.on('web-contents-created', (_event, contents) => {
   mods.track(contents);
 
-  // New windows: the game's own pages and Discord and Google sign-in stay in the app.
+  // New windows: the game's own pages and Discord sign-in stay in the app.
+  // The game's sign-in-with-a-code page goes to the normal browser.
   contents.setWindowOpenHandler(({ url }) => {
-    if (isGameUrl(url) || isDiscordLogin(url) || isGoogleLogin(url)) {
+    if (isBrowserSignIn(url)) { openOutside(url); return { action: 'deny' }; }
+    if (isGameUrl(url) || isDiscordLogin(url)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -302,9 +301,9 @@ app.on('web-contents-created', (_event, contents) => {
     return { action: 'deny' };
   });
 
-  // Same-window navigation: the game and the Discord and Google sign-in round trips only.
+  // Same-window navigation: the game and the Discord sign-in round trip only.
   const guard = (event, url) => {
-    if (isGameUrl(url) || isDiscord(url) || isGoogleLogin(url) || extraAllows(url)) return;
+    if (isGameUrl(url) || isDiscord(url) || extraAllows(url)) return;
     event.preventDefault();
     openOutsideFrom(contents, url);
   };
