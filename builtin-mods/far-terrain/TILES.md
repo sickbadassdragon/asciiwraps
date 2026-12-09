@@ -21,7 +21,7 @@
    still named `<region-id>.bin`. A file starting with `FTT1` is uncompressed
    (the baker writes those with `--raw`); anything else is inflated first.
    index.json says `"compression": "deflate"`. 2.9x smaller (3.1 MB instead
-   of 8.9 MB for 107 tiles).
+   of 8.9 MB for the first 107 tiles; 15.6 MB for all 889).
 4. index.json has extra fields (ignore them if not needed): top level
    `compression`, `zUnit`, `zPerMetre`, `colour`; per region `hexMin`,
    `hexMax` (height range inside the hex only), `name`, `biome`, `map` (the
@@ -29,7 +29,7 @@
 
 ## Files
 
-- `tiles/<region-id>.bin`: one tile per region with a map (107 now).
+- `tiles/<region-id>.bin`: one tile per region with a map of its own (889, the whole world).
 - `tiles/index.json`: every baked region, plus open-sea regions with
   `"sea": true` and no `.bin`.
 - Made by `scripts/bake-far-terrain.js`, checked by
@@ -122,14 +122,23 @@ Lakes are ellipses in each map's `.assets.json` (not baked).
 
 Regions the world graph names "Open Sea" (`biome` "ocean", map under
 `worlds/hidden/`) are listed with `"sea": true`, q, r, cx, cy and no tile:
-draw open water there. Coastal seas with land ("... Sea", "... Cove") have
-maps and tiles like any other region.
+draw open water there. So are the regions on the shared open-ocean map
+(`worlds/hidden/expansion-232f5628….a3d`, used by 1,339 "Open Sea" regions
+and 465 named deep seas such as "Sunlit Sea", "Western Deep", "Emerald Sea",
+"Ice Sea"): flat sea bed, 10.9 m in the wiki for every one of them. Coastal
+seas with their own map ("... Sea", "... Cove") have tiles like any other
+region. Per-region `mapSha1` in index.json is the SHA-1 of the source map.
 
 ## Coverage
 
-All 83 maps downloaded earlier, plus every region within 3 rings of the
-user's home region explore-p19-m12 (Hollowmere Redleaf Woods): 37 regions,
-36 baked, 1 open sea (explore-p16-m10). 107 tiles, 108 index entries.
+The whole world graph (2,770 regions, baked 2026-12-09): 889 tiles (every
+region with a map of its own except those named "Open Sea"), 1,881 sea
+entries (1,416 "Open Sea" + 465 named seas on the shared ocean map),
+2,770 index entries. Tiles 15.6 MB, index.json 0.55 MB.
+
+Not drawn: two "Open Sea" regions have small islands in their own maps
+(wiki max: explore-p32-m26 42.9 m, explore-p32-m25 28.8 m; three more reach
+19 m, under the 27.5 m sea level).
 
 More: `node scripts/bake-far-terrain.js --around <region-id> --rings N`
 downloads missing maps (sequentially, into
@@ -137,15 +146,35 @@ downloads missing maps (sequentially, into
 `--from <dir>` adds folders of maps already downloaded. index.json is merged,
 so the set only grows.
 
+Whole world: `node scripts/bake-far-terrain.js --all --delete-after`.
+
+- `--all`: every region of the world graph (sea regions as above).
+- `--delete-after`: delete each map this run downloaded as soon as it is
+  baked (maps already in the cache or a `--from` folder stay), so the ~10 GB
+  of maps never sit on disk at once.
+- Resumable: a region is skipped when its tile exists and its index entry
+  names the same map (file name; also `mapSha1` when the map is local);
+  `--rebake` bakes them again anyway. index.json is rewritten (temp file +
+  rename) after every map, so a stopped run loses nothing.
+- Downloads are one at a time, `--pause S` seconds apart (default 2), up to
+  4 tries 10 / 30 / 90 s apart. HTTP 401 / 403 / 429 / 503, or 5 maps in a
+  row failing, stops the run with exit code 2; run the same command later to
+  resume.
+
 ## Checks (scripts/check-far-terrain.js)
 
 - Wiki heights (`wiki.asciilands.io/terrain/terrain.json`, metres, per hex):
-  baked hex min/max / 16 against all 107: median difference 0.22 m (min) and
-  0.14 m (max), p90 1.2 / 1.5 m (the wiki samples a 16 m raster).
+  baked hex min/max / 16 against all 889: median difference 0.04 m (min) and
+  0.14 m (max), p90 0.74 / 1.54 m (the wiki samples a 16 m raster). 51 regions
+  differ by more than 3 m, at most 12.4 m (explore-p20-p9 max 403.8 vs
+  391.4), nearly all a higher baked max on narrow peaks.
   explore-p19-m12 27.7–118.2 (wiki 27.6–118.1), explore-p20-m12 77.1–391.3
   (wiki 77–390).
-- Seams: within 32 m of each shared hex side, 38,062 points, |dh| median
-  0.01 m, p95 0.15 m, p99 0.41 m.
+- Seams: within 32 m of each shared hex side, 517,289 points, |dh| median
+  0.001 m, p95 0.17 m, p99 0.62 m (first 107 tiles: 38,062 points, median
+  0.01, p95 0.15, p99 0.41 m). Worst pairs over the whole overlap are
+  around explore-p27-m16 (mean 4 m, p95 14 m), all diagonal.
 - Wiki world relief (16 m/px; pixel = ((X + 23104)/16, (59664 − Y)/16)):
   rendered mosaics of the home area and the Briar Bracken Dunes desert edge
-  line up with it (coasts, ridges, rivers, sand/forest edges).
+  line up with it (coasts, ridges, rivers, sand/forest edges); so does a
+  whole-world mosaic at 64 m/px.

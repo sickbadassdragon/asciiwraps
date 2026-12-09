@@ -7,7 +7,7 @@
      node scripts/bake-far-terrain.js [--from <dir>]... [--around <region-id> --rings N]
                                       [--graph <world_graph.v1.json>] [--out <dir>]
                                       [--cache <dir>] [--no-download] [--refresh-graph]
-                                      [--raw]
+                                      [--raw] [--all] [--delete-after] [--rebake] [--pause S]
 
    --from <dir>     a folder of already downloaded .a3d maps (repeatable). A
                     map is used when its file name is the basename of a
@@ -15,9 +15,21 @@
    --around <id> --rings N
                     also make sure every region within N hex rings of <id>
                     is baked: maps not found locally are downloaded, one at
-                    a time, into the cache. Open-sea regions (no land; the
-                    graph names them "Open Sea") get "sea": true in
-                    index.json and no tile.
+                    a time, into the cache. Sea regions get "sea": true in
+                    index.json and no tile: those the graph names "Open Sea"
+                    and every region on the shared open-ocean map (the map
+                    most "Open Sea" regions use; flat sea bed).
+   --all            the same for every region of the world graph.
+   --delete-after   delete each map downloaded by this run as soon as it is
+                    baked (maps already in the cache or --from stay).
+   --rebake         bake regions again even when they are up to date.
+   --pause S        seconds between downloads (default 2).
+
+   Resumable: a region whose tile exists and whose index entry names the same
+   map (file name, and mapSha1 when the map is local) is skipped. index.json
+   is rewritten after every map. Downloads: one at a time, up to 4 tries
+   (10 / 30 / 90 s apart); an HTTP 401, 403, 429 or 503, or 5 maps in a row
+   failing, stops the run (exit code 2; run again later to resume).
    --cache <dir>    download cache, default %LOCALAPPDATA%\asciiwraps-bake-cache.
                     Maps there are always used, so later runs need no --from.
    --graph <file>   the world graph; default <cache>\world_graph.v1.json,
@@ -27,7 +39,7 @@
                     reported and skipped.
    --raw            write tiles uncompressed (default: zlib deflate).
 
-   Every map found is baked (about 0.3 s each). index.json is merged: regions
+   Every map found is baked (about 0.3 s each) unless up to date. index.json is merged: regions
    baked earlier and not baked this time stay listed, so the tile set only
    grows. Downloads are plain public GETs (the game's own map files, 12.45 MB
    each) with a neutral User-Agent and a pause between them.
@@ -60,7 +72,7 @@ const ELV = 3, SHADE = 15;
 function args(argv) {
   const o = { from: [], around: null, rings: 0, graph: null, out: path.join(ROOT, 'builtin-mods', 'far-terrain', 'tiles'),
     cache: path.join(process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'), 'asciiwraps-bake-cache'),
-    download: true, refreshGraph: false, deflate: true };
+    download: true, refreshGraph: false, deflate: true, all: false, deleteAfter: false, rebake: false, pauseMs: 2000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => { if (i + 1 >= argv.length) throw Error(a + ' needs a value'); return argv[++i]; };
     if (a === '--from') o.from.push(path.resolve(v()));
@@ -72,9 +84,14 @@ function args(argv) {
     else if (a === '--no-download') o.download = false;
     else if (a === '--refresh-graph') o.refreshGraph = true;
     else if (a === '--raw') o.deflate = false;
+    else if (a === '--all') o.all = true;
+    else if (a === '--delete-after') o.deleteAfter = true;
+    else if (a === '--rebake') o.rebake = true;
+    else if (a === '--pause') o.pauseMs = Number(v()) * 1000;
     else throw Error('unknown argument ' + a);
   }
   if (o.around && !(Number.isInteger(o.rings) && o.rings >= 0)) throw Error('--rings must be a whole number');
+  if (!(o.pauseMs >= 0)) throw Error('--pause needs a number of seconds');
   return o;
 }
 
@@ -171,6 +188,10 @@ function encode(t, cx, cy) {
   return Buffer.concat([head, hs, t.rgb]);
 }
 
+const sha1 = file => require('crypto').createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+// HTTP answers that mean "stop asking": the run ends instead of retrying.
+const REFUSED = /^HTTP (401|403|429|503)\b/;
+
 async function main() {
   const o = args(process.argv.slice(2));
   fs.mkdirSync(o.cache, { recursive: true });
@@ -182,6 +203,12 @@ async function main() {
   }
   const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
   const byId = new Map(graph.nodes.map(n => [n.id, n]));
+  // The one shared open-ocean map: the map most "Open Sea" regions use. Every
+  // region on it (named deep seas such as "Sunlit Sea" too) is flat sea bed.
+  const seaMapUse = {};
+  for (const n of graph.nodes) if (isOpenSea(n)) seaMapUse[n.map_rel] = (seaMapUse[n.map_rel] || 0) + 1;
+  const seaMap = Object.entries(seaMapUse).sort((a, b) => b[1] - a[1]).map(e => e[0]).find(m => seaMapUse[m] > 1);
+  const isSea = n => isOpenSea(n) || n.map_rel === seaMap;
 
   // Local maps by file name: --from folders, then the cache.
   const local = new Map();
@@ -189,67 +216,127 @@ async function main() {
     if (!fs.existsSync(dir)) throw Error('no folder ' + dir);
     for (const f of fs.readdirSync(dir)) if (f.endsWith('.a3d') && !local.has(f)) local.set(f, path.join(dir, f));
   }
-  const fileOf = n => local.get(path.posix.basename(n.map_rel));
+  const mapName = n => path.posix.basename(n.map_rel);
+  const fileOf = n => local.get(mapName(n));
 
-  const todo = new Map(), sea = new Set(), missing = [];
-  for (const n of graph.nodes) if (fileOf(n)) todo.set(n.id, n);
-  const known = new Set(graph.nodes.map(n => path.posix.basename(n.map_rel)));
+  const known = new Set(graph.nodes.map(mapName));
   const stale = [...local.keys()].filter(f => !known.has(f));
   if (stale.length) console.log(`${stale.length} local map(s) are not in the current world graph (older versions?), skipped: ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? ', ...' : ''}`);
 
-  if (o.around) {
+  // Regions to bake: every region with a local map, plus (downloading the
+  // missing maps) the regions of --around / --all. Sea regions get no tile.
+  const want = new Map(), sea = new Set(), missing = [];
+  for (const n of graph.nodes) if (!isSea(n) && fileOf(n)) want.set(n.id, n);
+  let area = [];
+  if (o.all) area = graph.nodes;
+  else if (o.around) {
     const home = byId.get(o.around);
     if (!home) throw Error('no region ' + o.around + ' in the world graph');
-    const ring = graph.nodes.filter(n => ringDist(n.coord, home.coord) <= o.rings);
-    for (const n of ring) {
-      if (isOpenSea(n)) { sea.add(n.id); continue; }
-      if (fileOf(n)) { todo.set(n.id, n); continue; }
-      if (!o.download) { missing.push(n.id); continue; }
-      const name = path.posix.basename(n.map_rel), dest = path.join(o.cache, name);
-      console.log(`downloading ${n.id} (${n.name}) ${name}`);
-      let ok = false;
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
-        try { await get(GAME + n.map_rel, dest); readMap(dest); ok = true; }
-        catch (e) { console.log('  failed: ' + e.message); try { fs.unlinkSync(dest); } catch {} await pause(5000 * (attempt + 1)); }
-      }
-      if (ok) { local.set(name, dest); todo.set(n.id, n); } else missing.push(n.id);
-      await pause(1500);
-    }
-    console.log(`around ${o.around}, ${o.rings} ring(s): ${ring.length} regions, ${sea.size} open sea`);
+    area = graph.nodes.filter(n => ringDist(n.coord, home.coord) <= o.rings);
   }
+  for (const n of area) if (isSea(n)) sea.add(n.id); else want.set(n.id, n);
+  if (area.length) console.log(`${o.all ? 'whole world' : `around ${o.around}, ${o.rings} ring(s)`}: ${area.length} regions, ${sea.size} sea`);
 
   fs.mkdirSync(o.out, { recursive: true });
   const indexFile = path.join(o.out, 'index.json');
-  let index = { format: 'FTT1', spacing: SPACING, n: N, regions: {} };
-  if (fs.existsSync(indexFile)) index.regions = JSON.parse(fs.readFileSync(indexFile, 'utf8')).regions || {};
-
-  let bytes = 0, done = 0;
-  const t0 = Date.now();
-  for (const [id, n] of [...todo].sort()) {
-    const [cx, cy] = centre(n), t = bakeRegion(fileOf(n));
-    const raw = encode(t, cx, cy), out = o.deflate ? zlib.deflateSync(raw, { level: 9 }) : raw;
-    fs.writeFileSync(path.join(o.out, id + '.bin'), out);
-    bytes += out.length; done++;
-    const r = v => Math.round(v * 1000) / 1000;
-    index.regions[id] = { q: n.coord[0], r: n.coord[1], cx: r(cx), cy: r(cy), hMin: t.hMin, hMax: t.hMax,
-      hexMin: t.hexMin, hexMax: t.hexMax, name: n.name, biome: n.biome, map: path.posix.basename(n.map_rel) };
-  }
-  for (const id of sea) {
-    if (index.regions[id] && !index.regions[id].sea) continue;
-    const n = byId.get(id), [cx, cy] = centre(n);
-    index.regions[id] = { q: n.coord[0], r: n.coord[1], cx: Math.round(cx * 1000) / 1000, cy: Math.round(cy * 1000) / 1000, sea: true, name: n.name, biome: n.biome };
-  }
-  const sorted = Object.fromEntries(Object.entries(index.regions).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-  index = {
-    format: 'FTT1', spacing: SPACING, n: N,
-    compression: o.deflate ? 'deflate' : 'none',
-    zUnit: 'game', zPerMetre: 16,
-    colour: { source: 'map material table', elevationSet: ELV, shade: SHADE },
-    regions: sorted,
+  const regions = fs.existsSync(indexFile) ? JSON.parse(fs.readFileSync(indexFile, 'utf8')).regions || {} : {};
+  // Written after every map (temp file + rename), so a stopped run keeps
+  // everything baked so far.
+  const writeIndex = () => {
+    const sorted = Object.fromEntries(Object.entries(regions).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+    const index = {
+      format: 'FTT1', spacing: SPACING, n: N,
+      compression: o.deflate ? 'deflate' : 'none',
+      zUnit: 'game', zPerMetre: 16,
+      colour: { source: 'map material table', elevationSet: ELV, shade: SHADE },
+      regions: sorted,
+    };
+    fs.writeFileSync(indexFile + '.tmp', JSON.stringify(index, null, 1) + '\n');
+    // Windows refuses the rename (EPERM/EBUSY) while something else has the
+    // file open for a moment (a reader, the indexer, a virus scan): retry.
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(indexFile + '.tmp', indexFile); break; }
+      catch (e) {
+        if (attempt >= 20 || !/^(EPERM|EBUSY|EACCES)$/.test(e.code)) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250 * (attempt + 1));
+      }
+    }
+    return Object.keys(sorted).length;
   };
-  fs.writeFileSync(indexFile, JSON.stringify(index, null, 1) + '\n');
-  console.log(`baked ${done} tile(s), ${(bytes / 1048576).toFixed(2)} MB, in ${((Date.now() - t0) / 1000).toFixed(1)} s; index lists ${Object.keys(sorted).length} regions`);
-  if (missing.length) { console.log('not baked (no map): ' + missing.join(', ')); process.exitCode = 1; }
+  const r3 = v => Math.round(v * 1000) / 1000;
+  for (const id of sea) {
+    if (regions[id] && !regions[id].sea) continue;
+    const n = byId.get(id), [cx, cy] = centre(n);
+    regions[id] = { q: n.coord[0], r: n.coord[1], cx: r3(cx), cy: r3(cy), sea: true, name: n.name, biome: n.biome };
+  }
+
+  // A region is up to date when it already has a tile from the same map (the
+  // map file name, a content hash for most maps; and the file's SHA-1 when the
+  // map is here and the index has one).
+  const upToDate = n => {
+    const e = regions[n.id];
+    if (o.rebake || !e || e.sea || e.map !== mapName(n) || !fs.existsSync(path.join(o.out, n.id + '.bin'))) return false;
+    const f = fileOf(n);
+    return !(f && e.mapSha1 && sha1(f) !== e.mapSha1);
+  };
+  // Group by map: a map shared by several regions is fetched once.
+  const byMap = new Map();
+  let skipped = 0;
+  for (const [, n] of [...want].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    if (upToDate(n)) { skipped++; continue; }
+    if (!byMap.has(n.map_rel)) byMap.set(n.map_rel, []);
+    byMap.get(n.map_rel).push(n);
+  }
+  // local maps first, then the downloads
+  const jobs = [...byMap].sort(([a], [b]) => (local.has(path.posix.basename(a)) ? 0 : 1) - (local.has(path.posix.basename(b)) ? 0 : 1));
+  const toFetch = jobs.filter(([m]) => !local.has(path.posix.basename(m))).length;
+  console.log(`${want.size} land/coast regions wanted, ${skipped} already baked from the same map; ${jobs.length} map(s) to bake, ${toFetch} to download${o.deleteAfter ? ' (deleted after baking)' : ''}`);
+
+  let bytes = 0, done = 0, fetched = 0, failedRun = 0, stopped = null;
+  const t0 = Date.now();
+  for (const [rel, ns] of jobs) {
+    const name = path.posix.basename(rel);
+    let file = local.get(name), downloaded = false;
+    if (!file) {
+      if (!o.download) { missing.push(...ns.map(n => n.id)); continue; }
+      const dest = path.join(o.cache, name);
+      if (fetched) await pause(o.pauseMs);
+      fetched++;
+      console.log(`[${fetched}/${toFetch}] downloading ${ns.map(n => n.id).join(', ')} (${ns[0].name}) ${name}`);
+      for (let attempt = 0; attempt < 4 && !file; attempt++) {
+        try { await get(GAME + rel, dest); readMap(dest); file = dest; downloaded = true; }
+        catch (e) {
+          console.log('  failed: ' + e.message);
+          try { fs.unlinkSync(dest); } catch {} try { fs.unlinkSync(dest + '.part'); } catch {}
+          if (REFUSED.test(e.message)) { stopped = e.message; break; }
+          if (attempt < 3) await pause(10000 * 3 ** attempt);
+        }
+      }
+      if (stopped) { missing.push(...ns.map(n => n.id)); break; }
+      if (!file) {
+        missing.push(...ns.map(n => n.id));
+        if (++failedRun >= 5) { stopped = '5 maps in a row failed to download'; break; }
+        continue;
+      }
+      failedRun = 0;
+    }
+    try {
+      const t = bakeRegion(file), hash = sha1(file);
+      for (const n of ns) {
+        const [cx, cy] = centre(n), raw = encode(t, cx, cy), out = o.deflate ? zlib.deflateSync(raw, { level: 9 }) : raw;
+        fs.writeFileSync(path.join(o.out, n.id + '.bin'), out);
+        bytes += out.length; done++;
+        regions[n.id] = { q: n.coord[0], r: n.coord[1], cx: r3(cx), cy: r3(cy), hMin: t.hMin, hMax: t.hMax,
+          hexMin: t.hexMin, hexMax: t.hexMax, name: n.name, biome: n.biome, map: name, mapSha1: hash };
+      }
+    } catch (e) { console.log(`  ${name}: ${e.message}`); missing.push(...ns.map(n => n.id)); }
+    if (downloaded && o.deleteAfter) { try { fs.unlinkSync(file); } catch {} local.delete(name); }
+    writeIndex();
+  }
+  const listed = writeIndex();
+  console.log(`baked ${done} tile(s), ${(bytes / 1048576).toFixed(2)} MB, ${fetched} download(s), in ${((Date.now() - t0) / 1000).toFixed(1)} s; index lists ${listed} regions`);
+  if (stopped) { console.log('STOPPED: ' + stopped + ' (run again later to resume)'); process.exitCode = 2; }
+  if (missing.length) { console.log('not baked: ' + missing.join(', ')); process.exitCode = process.exitCode || 1; }
 }
 
 module.exports = { readMap, heightAt, bakeRegion, encode, centre, N, SPACING };
