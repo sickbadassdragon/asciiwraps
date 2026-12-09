@@ -3,34 +3,64 @@
    pass (browserlands/gpu-renderer.js pass(), after the buildings and trees).
 
    While the telescope (F8) is up, the game draws its world to the edge of the
-   region the player is in, and sky beyond it. This draws the land of the
-   regions around it, from low-detail tiles that ship with the mod
-   (tiles/<region>.bin, read through the app: asciiwraps-theme://mod/...),
-   into the same samples a building's faces go into, with the same depth rule.
-   The engine then does the rest as for any building: glyphs, haze, light and
-   whatever stands in front. Terrain only: no buildings, trees or creatures.
+   map of the region the player is in (the 2048 m square around the region's
+   centre), and sky beyond it. This draws the land of the rest of the world,
+   from low-detail tiles that ship with the mod (tiles/<region>.bin, read
+   through the app: asciiwraps-theme://mod/...), into the same samples a
+   building's faces go into, with the same depth rule. The engine then does
+   the rest as for any building: glyphs, haze, light and whatever stands in
+   front. Terrain only: no buildings, trees or creatures.
+
+   Never where the game draws: every far fragment inside the current region's
+   own map square is discarded, so the game's terrain and the far land never
+   cover the same ground. (Until Dec 9 the far land started at the region's
+   hexagon and also covered the square's margin beyond it, where the game
+   draws its own map: the two surfaces, the game's 2 m one and the far 16 m
+   one, crossed each other every few metres and the depth rule took one or
+   the other, so steep stone showed as contour stripes, and as the rows of
+   that band crossed the depth rule's flip row with the pitch, the game's
+   own map edge came out in front of the far land or behind it.)
+
+   Level of detail by distance from the region (nearest point of each region):
+   16 m under 1.5 km, then 32, 64 and 128 m, and 256 m from 15 km out to the
+   whole map (60 km). Each region is cut to its own hexagon in the fragment
+   shader (exact, so no overlaps between regions) and hangs a skirt down from
+   its edge, so differences in detail between neighbours leave no cracks.
+   Open sea, everywhere, is one flat plane at the water level, drawn last.
+   Haze and the far edge: the game hazes a mesh face by the fog depth it
+   writes (1/dist), and its haze tops out at 78 % horizon colour within a
+   km or two, which turned all far land into one flat grey sheet. Far land
+   writes the depth of the map's edge along its own ray instead (the haze
+   the game's own land has where it stops), then loses its colour toward the
+   horizon sky of that moment with distance past the edge (e-folding 16 km),
+   wholly sky colour from 45 to 60 km, where fragments go: no hard edge.
 
    Work split:
-   - A Web Worker (made here from a Blob) reads the tiles, cuts each to its
-     own hexagon and builds one vertex and index list for the regions around
-     the player's region (16 m grid next door, 32 m and 64 m further out), in
-     the current region's own coordinates. Built once per region, kept for
-     the last three regions; the tiles stay cached in the worker.
-   - Per mesh pass, with the telescope up and the list ready, the main thread
-     reads the projection from the pass's own frame record (see projection()),
-     sets a few uniforms and makes one draw call. With the telescope down it
+   - A Web Worker (made here from a Blob) plans the layout of the whole far
+     land for the player's region: every land region within 60 km, with its
+     level of detail, ordered by distance band and then by bearing (32
+     sectors), and the exact size of each region's mesh (it depends only on
+     the geometry). The page gets the layout first and allocates two GL
+     buffers for it (idle time), then the worker builds the regions one at a
+     time, only while the telescope is up, the ones in view and nearest
+     first, and posts each into its place. The page uploads each when idle.
+     Telescope down: the worker stops; what is uploaded stays (one layout).
+   - Per mesh pass, with the telescope up, the main thread reads the
+     projection from the pass's own frame record (see projection()), works
+     out which bearing sectors of each band are in view (the screen's left
+     and right edges on the ground, plus a margin), and draws them: one or
+     two draw calls per band, about eight in all. Not-yet-built parts are
+     zero indices (degenerate, nothing drawn). With the telescope down it
      returns at once: a check of one DOM property.
    - Idle time, not frames: the shader is compiled and linked when the
-     browser is idle after the first mesh pass (in parallel where the driver
-     offers KHR_parallel_shader_compile), and each finished land is uploaded
-     when idle after the worker sends it. The first telescope frame then only
-     calibrates (below) and draws.
+     browser is idle after the first mesh pass, the buffers are allocated and
+     each built region is uploaded (a few ms at a time).
    - Camera still: the engine keeps its last frame and runs no mesh pass, and
-     lake-mesh-memo hands lake passes their kept results, so land that became
-     ready after the telescope went up would wait for the camera to move.
-     Once per finished land (and when the mod stops) with the telescope up,
-     window.__asciiwrapsFarTerrainRedraw (patches.json "far-terrain-still")
-     asks the engine for one fresh frame and empties the memo. Never per frame.
+     lake-mesh-memo hands lake passes their kept results, so land that
+     arrives while the camera is still would wait for it to move. While land
+     arrives with the telescope up, window.__asciiwrapsFarTerrainRedraw
+     (patches.json "far-terrain-still") asks the engine for one fresh frame
+     at most every 250 ms, and once more after the last upload.
 
    The projection: the engine gives the GPU pass each building's own matrix
    (the camera's projection times the building's placement), not the camera's.
@@ -51,27 +81,37 @@
 
   const TILE_BASE = 'asciiwraps-theme://mod/far-terrain/tiles/';
   const K_DEFAULT = 116;
-  const stats = { draws: 0, builds: 0, buildMs: 0, tris: 0, regions: 0, k: K_DEFAULT, calibrated: false, skipped: 0, zone: '', redraws: 0, idleUploads: 0 };
-  const state = { mask: null, worker: null, asked: '', ready: null, readyFor: '', gl: null, depth: null, glData: null, glFailed: false,
-    idle: false, wantRedraw: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false };
+  // Air: far land loses its own colour toward the horizon's with e-folding distance FADE_AIR
+  // past the map's edge, and is wholly sky colour (and gone) at FADE_TO.
+  const FADE_AIR = 16000, FADE_TO = 60000;
+  const SECTORS = 32, VERT_BYTES = 24;
+  // Idle-time upload budget (ms) per idle callback, and the fresh-frame rate while land arrives.
+  const UPLOAD_MS = 4, REDRAW_MS = 250, VIEW_MS = 250;
+  const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
+    skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0 };
+  const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
+    idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
-    const HEX = 736, SKIRT = 24, N = 129, SPACING = 16, HALF = 1024;
+    const HEX = 736, HEX_R = 849.87, N = 129, SP = 16, HALF = 1024, SQ = 1024, R_MAX = 60000, SECTORS = 32, VB = 24;
+    // Nearest distance (m) below which a region gets that grid step (in 16 m points).
+    const LODS = [[1500, 1], [3500, 2], [7500, 4], [15000, 8], [Infinity, 16]];
     const WATER_RGB = [64, 116, 150];
-    let index = null;
-    const tiles = new Map();   // id -> tile or null (missing)
-    const built = new Map();   // zone -> result (last three)
+    const TILE_CACHE = 160;
+    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false;
+    const tiles = new Map();   // id -> tile or null (missing), least recently used first
     const parseId = id => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(id); return m ? { q: (m[1] === 'm' ? -1 : 1) * +m[2], r: (m[3] === 'm' ? -1 : 1) * +m[4] } : null; };
-    const idOf = (q, r) => 'explore-' + (q < 0 ? 'm' : 'p') + Math.abs(q) + '-' + (r < 0 ? 'm' : 'p') + Math.abs(r);
     const centreOf = (id, q, r) => { const e = index && index.regions[id]; return e && Number.isFinite(e.cx) ? [e.cx, e.cy] : [1472 * (q + r / 2), -1472 * Math.sqrt(3) / 2 * r]; };
+    const inHex = (x, y, r) => Math.abs(x) <= r && Math.abs(0.5 * x + 0.8660254 * y) <= r && Math.abs(-0.5 * x + 0.8660254 * y) <= r;
+    const angDist = (a, b) => { let d = Math.abs(a - b) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d; };
     async function bytesOf(res) {
       const raw = new Uint8Array(await res.arrayBuffer());
       if (raw[0] === 0x46 && raw[1] === 0x54 && raw[2] === 0x54 && raw[3] === 0x31) return raw.buffer;   // "FTT1": stored raw
       return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
     }
-    async function tile(base, id) {
-      if (tiles.has(id)) return tiles.get(id);
+    async function tile(id) {
+      if (tiles.has(id)) { const t = tiles.get(id); tiles.delete(id); tiles.set(id, t); return t; }
       let t = null;
       try {
         const res = await fetch(base + id + '.bin');
@@ -80,94 +120,215 @@
           const n = dv.getUint16(4, true);
           if (n === N && buf.byteLength >= 24 + 5 * n * n) {
             const hMin = dv.getFloat32(16, true), hMax = dv.getFloat32(20, true);
-            t = { cx: dv.getFloat32(8, true), cy: dv.getFloat32(12, true), hMin, hMax,
-              h: new Uint16Array(buf.slice(24, 24 + 2 * n * n)), rgb: new Uint8Array(buf, 24 + 2 * n * n, 3 * n * n) };
+            t = { hMin, hMax, h: new Uint16Array(buf.slice(24, 24 + 2 * n * n)), rgb: new Uint8Array(buf, 24 + 2 * n * n, 3 * n * n) };
           }
         }
       } catch (e) { t = null; }
       tiles.set(id, t);
+      while (tiles.size > TILE_CACHE) tiles.delete(tiles.keys().next().value);
       return t;
     }
-    // Inside a pointy-top hexagon of inradius r around (0, 0)?
-    const inHex = (x, y, r) => Math.abs(x) <= r && Math.abs(0.5 * x + 0.8660254 * y) <= r && Math.abs(-0.5 * x + 0.8660254 * y) <= r;
-    async function build(msg) {
-      const t0 = performance.now();
-      if (!index) {
-        const res = await fetch(msg.base + 'index.json');
-        index = res.ok ? await res.json() : { regions: {} };
+
+    // One region's mesh at grid step k (points of 16 m), or only its sizes (t === undefined).
+    // Cells: those that can touch the region's hexagon and are not wholly inside the current
+    // region's own map square (the game draws that). Skirts: from every outer cell edge, down.
+    // Vertex (24 bytes): x, y (world m), z (game units) f32; r, g, b, 255; nx, ny, nz, flag i8
+    // (flag 127: no hexagon cut, for skirts and the sea); q, r i16 (the region, for the cut).
+    function mesh(c, t, sea, count) {
+      const k = c.k, cells = (N - 1) / k, side = cells + 1, cellM = SP * k, ox = c.ox, oy = c.oy;
+      const inc = new Uint8Array(cells * cells);
+      let ncell = 0;
+      for (let b = 0; b < cells; b++) for (let a = 0; a < cells; a++) {
+        const mx = -HALF + cellM * (a + 0.5), my = -HALF + cellM * (b + 0.5);
+        if (!inHex(mx, my, HEX + cellM * 0.75)) continue;
+        if (Math.abs(ox + mx) + cellM / 2 <= SQ && Math.abs(oy + my) + cellM / 2 <= SQ) continue;
+        inc[b * cells + a] = 1; ncell++;
       }
-      const here = parseId(msg.zone);
-      if (!here) return { zone: msg.zone, empty: true };
-      const [ccx, ccy] = centreOf(msg.zone, here.q, here.r);
-      const sea = msg.sea;
-      const verts = [], idx = [];   // verts: x, y, z, rgb packed, normal packed
-      let vcount = 0, regions = 0;
-      const pos = [], col = [], nrm = [];
-      for (let ring = 1; ring <= 3; ring++) {
-        const step = ring === 1 ? 1 : ring === 2 ? 2 : 4;
-        for (let dq = -ring; dq <= ring; dq++) for (let dr = -ring; dr <= ring; dr++) {
-          if (Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr)) !== ring) continue;
-          const id = idOf(here.q + dq, here.r + dr), entry = index.regions[id];
-          if (!entry) continue;
-          const [tcx, tcy] = centreOf(id, here.q + dq, here.r + dr);
-          const ox = tcx - ccx, oy = tcy - ccy;
-          const t = entry.sea ? null : await tile(msg.base, id);
-          if (!entry.sea && !t) continue;
-          regions++;
-          const cells = (N - 1) / step, side = cells + 1;
-          const map = new Int32Array(side * side).fill(-1);
-          const heightAt = (i, j) => (t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea);
-          const vertex = (a, b) => {
-            const k = b * side + a;
-            if (map[k] >= 0) return map[k];
-            const i = a * step, j = b * step;
-            const lx = -HALF + SPACING * i, ly = -HALF + SPACING * j;
-            let z = heightAt(i, j), r = WATER_RGB[0], g = WATER_RGB[1], bl = WATER_RGB[2], water = z < sea;
-            if (t && !water) { const c = (j * N + i) * 3; r = t.rgb[c]; g = t.rgb[c + 1]; bl = t.rgb[c + 2]; }
-            // Normal from the neighbours (z in game units, 16 to the metre).
-            let nx = 0, ny = 0, nz = 1;
-            if (t && !water) {
-              const i0 = Math.max(0, i - step), i1 = Math.min(N - 1, i + step), j0 = Math.max(0, j - step), j1 = Math.min(N - 1, j + step);
-              const dzdx = (Math.max(heightAt(i1, j), sea) - Math.max(heightAt(i0, j), sea)) / 16 / ((i1 - i0) * SPACING);
-              const dzdy = (Math.max(heightAt(i, j1), sea) - Math.max(heightAt(i, j0), sea)) / 16 / ((j1 - j0) * SPACING);
-              const l = Math.hypot(dzdx, dzdy, 1); nx = -dzdx / l; ny = -dzdy / l; nz = 1 / l;
-            }
-            pos.push(ox + lx, oy + ly, water ? sea : z);
-            col.push(r, g, bl, 255);
-            nrm.push(Math.round(nx * 127), Math.round(ny * 127), Math.round(nz * 127), 0);
-            return (map[k] = vcount++);
-          };
-          for (let b = 0; b < cells; b++) for (let a = 0; a < cells; a++) {
-            const mx = -HALF + SPACING * step * (a + 0.5), my = -HALF + SPACING * step * (b + 0.5);
-            if (!inHex(mx, my, HEX + SKIRT + SPACING * step * 0.5)) continue;
-            const v00 = vertex(a, b), v10 = vertex(a + 1, b), v01 = vertex(a, b + 1), v11 = vertex(a + 1, b + 1);
-            idx.push(v00, v10, v11, v00, v11, v01);
-          }
+      // top: surface vertices; stop, bot: a skirt's own top and bottom (flag 127, so no flat varyings are needed).
+      const top = new Int32Array(side * side).fill(-1), stop = new Int32Array(side * side).fill(-1), bot = new Int32Array(side * side).fill(-1);
+      const has = (a, b) => a >= 0 && b >= 0 && a < cells && b < cells && inc[b * cells + a] === 1;
+      let nv = 0, ni = 0;
+      for (let b = 0; b < cells; b++) for (let a = 0; a < cells; a++) {
+        if (!inc[b * cells + a]) continue;
+        for (const [da, db] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const g = (b + db) * side + a + da; if (top[g] < 0) top[g] = nv++; }
+        ni += 6;
+        // Outer edges: [neighbour da, db, corner 1, corner 2].
+        for (const [na, nb, a1, b1, a2, b2] of [[-1, 0, 0, 0, 0, 1], [1, 0, 1, 0, 1, 1], [0, -1, 0, 0, 1, 0], [0, 1, 0, 1, 1, 1]]) {
+          if (has(a + na, b + nb)) continue;
+          for (const g of [(b + b1) * side + a + a1, (b + b2) * side + a + a2]) if (bot[g] < 0) { stop[g] = nv++; bot[g] = nv++; }
+          ni += 6;
         }
       }
-      // Interleaved: 3 floats, 4 colour bytes, 4 normal bytes = 20 bytes.
-      const out = new ArrayBuffer(vcount * 20), f = new Float32Array(out), u = new Uint8Array(out), s = new Int8Array(out);
-      for (let v = 0; v < vcount; v++) {
-        f[v * 5] = pos[v * 3]; f[v * 5 + 1] = pos[v * 3 + 1]; f[v * 5 + 2] = pos[v * 3 + 2];
-        for (let c = 0; c < 4; c++) { u[v * 20 + 12 + c] = col[v * 4 + c]; s[v * 20 + 16 + c] = nrm[v * 4 + c]; }
+      if (count) return { nv, ni, cells: ncell };
+      const out = new ArrayBuffer(nv * VB), f = new Float32Array(out), u8 = new Uint8Array(out), s8 = new Int8Array(out), s16 = new Int16Array(out);
+      const idx = new Uint32Array(ni);
+      const heightAt = (i, j) => { i = Math.max(0, Math.min(N - 1, i)); j = Math.max(0, Math.min(N - 1, j)); const z = t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea; return z < sea ? sea : z; };
+      const skirt = 16 * Math.max(16, cellM * 0.5);
+      const put = (v, x, y, z, rgb, n, flag) => {
+        const o = v * VB;
+        f[o / 4] = x; f[o / 4 + 1] = y; f[o / 4 + 2] = z;
+        u8[o + 12] = rgb[0]; u8[o + 13] = rgb[1]; u8[o + 14] = rgb[2]; u8[o + 15] = 255;
+        s8[o + 16] = n[0]; s8[o + 17] = n[1]; s8[o + 18] = n[2]; s8[o + 19] = flag;
+        s16[o / 2 + 10] = c.q; s16[o / 2 + 11] = c.r;
+      };
+      const colourAt = (i, j) => {
+        if (!t) return WATER_RGB;
+        if (k === 1) { const o = (j * N + i) * 3; return [t.rgb[o], t.rgb[o + 1], t.rgb[o + 2]]; }
+        // A coarse point takes the mean colour of its block (land points only), so far land does not speckle.
+        const st = Math.max(1, k >> 2), hk = k >> 1;
+        let r = 0, g = 0, bl = 0, n = 0;
+        for (let dj = -hk; dj < hk; dj += st) for (let di = -hk; di < hk; di += st) {
+          const ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+          if (t.hMin + t.h[jj * N + ii] / 65535 * (t.hMax - t.hMin) < sea) continue;
+          const o = (jj * N + ii) * 3; r += t.rgb[o]; g += t.rgb[o + 1]; bl += t.rgb[o + 2]; n++;
+        }
+        if (!n) { const o = (j * N + i) * 3; return [t.rgb[o], t.rgb[o + 1], t.rgb[o + 2]]; }
+        return [Math.round(r / n), Math.round(g / n), Math.round(bl / n)];
+      };
+      for (let b = 0; b < side; b++) for (let a = 0; a < side; a++) {
+        const g = b * side + a;
+        if (top[g] < 0 && bot[g] < 0) continue;
+        const i = a * k, j = b * k, x = c.cx - HALF + SP * i, y = c.cy - HALF + SP * j;
+        const raw = t ? t.hMin + t.h[j * N + i] / 65535 * (t.hMax - t.hMin) : sea, water = raw < sea, z = water ? sea : raw;
+        let n = [0, 0, 127];
+        if (t && !water) {
+          // Normal from the neighbours at this step (z in game units, 16 to the metre).
+          const dzdx = (heightAt(i + k, j) - heightAt(i - k, j)) / 16 / (2 * k * SP), dzdy = (heightAt(i, j + k) - heightAt(i, j - k)) / 16 / (2 * k * SP);
+          const l = Math.hypot(dzdx, dzdy, 1);
+          n = [Math.round(-dzdx / l * 127), Math.round(-dzdy / l * 127), Math.round(1 / l * 127)];
+        }
+        const rgb = water ? WATER_RGB : colourAt(i, j);
+        if (top[g] >= 0) put(top[g], x, y, z, rgb, n, 0);
+        if (bot[g] >= 0) { put(stop[g], x, y, z, rgb, n, 127); put(bot[g], x, y, z - skirt, rgb, n, 127); }
       }
-      const indices = new Uint32Array(idx);
-      return { zone: msg.zone, vertices: out, indices, count: indices.length, regions, ms: performance.now() - t0 };
+      let o = 0;
+      const base0 = c.voff;
+      for (let b = 0; b < cells; b++) for (let a = 0; a < cells; a++) {
+        if (!inc[b * cells + a]) continue;
+        const v00 = top[b * side + a], v10 = top[b * side + a + 1], v01 = top[(b + 1) * side + a], v11 = top[(b + 1) * side + a + 1];
+        idx[o++] = base0 + v00; idx[o++] = base0 + v10; idx[o++] = base0 + v11;
+        idx[o++] = base0 + v00; idx[o++] = base0 + v11; idx[o++] = base0 + v01;
+        for (const [na, nb, a1, b1, a2, b2] of [[-1, 0, 0, 0, 0, 1], [1, 0, 1, 0, 1, 1], [0, -1, 0, 0, 1, 0], [0, 1, 0, 1, 1, 1]]) {
+          if (has(a + na, b + nb)) continue;
+          const g1 = (b + b1) * side + a + a1, g2 = (b + b2) * side + a + a2;
+          idx[o++] = base0 + stop[g1]; idx[o++] = base0 + stop[g2]; idx[o++] = base0 + bot[g2];
+          idx[o++] = base0 + stop[g1]; idx[o++] = base0 + bot[g2]; idx[o++] = base0 + bot[g1];
+        }
+      }
+      return { vertices: out, indices: idx };
+    }
+    // The sea: one plane at the water level, 150 km each way, drawn last (land, also land at the
+    // water level, wins). Discarded inside the game's own map like everything else.
+    function seaPlane(p) {
+      const out = new ArrayBuffer(4 * VB), f = new Float32Array(out), u8 = new Uint8Array(out), s8 = new Int8Array(out);
+      const E = 150000;
+      [[-E, -E], [E, -E], [E, E], [-E, E]].forEach(([dx, dy], v) => {
+        const o = v * VB;
+        f[o / 4] = p.ox + dx; f[o / 4 + 1] = p.oy + dy; f[o / 4 + 2] = p.sea;
+        u8.set([...WATER_RGB, 255], o + 12); s8.set([0, 0, 127, 127], o + 16);
+      });
+      const b = p.sea0.voff;
+      return { vertices: out, indices: new Uint32Array([b, b + 1, b + 2, b, b + 2, b + 3]) };
+    }
+
+    // The layout for a region: every land region within R_MAX, by band (level of detail) and
+    // bearing sector, with exact offsets; then the sea plane.
+    function layout(zone, sea, serial) {
+      const t0 = performance.now();
+      const here = parseId(zone);
+      if (!here || !index) return null;
+      const [ox, oy] = centreOf(zone, here.q, here.r);
+      const chunks = [];
+      for (const [id, e] of Object.entries(index.regions)) {
+        if (id === zone || e.sea) continue;
+        const pr = parseId(id);
+        if (!pr) continue;
+        const [cx, cy] = centreOf(id, pr.q, pr.r), dx = cx - ox, dy = cy - oy, dc = Math.hypot(dx, dy);
+        if (dc > R_MAX + HEX_R) continue;
+        const dn = dc - HEX;
+        let band = 0;
+        while (dn >= LODS[band][0]) band++;
+        const bear = Math.atan2(dy, dx), sector = Math.min(SECTORS - 1, Math.floor((bear + Math.PI) / (2 * Math.PI) * SECTORS));
+        const c = { id, q: pr.q, r: pr.r, cx, cy, ox: dx, oy: dy, dc, bear, k: LODS[band][1], band, sector, state: 0 };
+        const sz = mesh(c, null, sea, true);
+        if (!sz.cells) continue;
+        c.nv = sz.nv; c.ni = sz.ni;
+        chunks.push(c);
+      }
+      chunks.sort((a, b) => a.band - b.band || a.sector - b.sector || a.dc - b.dc);
+      let nv = 0, ni = 0;
+      const bands = LODS.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), dmin: Infinity, chunks: 0 }));
+      for (const c of chunks) {
+        c.voff = nv; c.ioff = ni; nv += c.nv; ni += c.ni;
+        const B = bands[c.band];
+        if (!B.chunks++) B.first = c.ioff;
+        B.count = c.ioff + c.ni - B.first;
+        if (B.sectors[c.sector] < 0) B.sectors[c.sector] = c.ioff;
+        B.dmin = Math.min(B.dmin, c.dc);
+      }
+      for (const B of bands) {
+        // Empty sectors start where the next one does.
+        B.sectors[SECTORS] = B.first + B.count;
+        for (let s = SECTORS - 1; s >= 0; s--) if (B.sectors[s] < 0) B.sectors[s] = B.sectors[s + 1];
+      }
+      const sea0 = { voff: nv, ioff: ni, nv: 4, ni: 6, state: 0, sea: true, dc: 20000, bear: 0, band: -1 };
+      nv += 4; ni += 6;
+      return { serial, zone, ox, oy, sea, chunks, bands, sea0, nv, ni, left: chunks.length + 1, ms: performance.now() - t0 };
+    }
+    // Next to build: the sea plane once the regions in view are done; regions in view nearest first, then the rest.
+    function next(p) {
+      let best = null, bestKey = Infinity;
+      for (const c of p.chunks) {
+        if (c.state) continue;
+        const inView = angDist(c.bear, bearing) < 1.2 + Math.asin(Math.min(1, (HEX_R + 1000) / c.dc));
+        const key = c.dc + (inView ? 0 : 1e6);
+        if (key < bestKey) { bestKey = key; best = c; }
+      }
+      if (!p.sea0.state && bestKey > 1e6) return p.sea0;
+      return best || (p.sea0.state ? null : p.sea0);
+    }
+    async function pump() {
+      if (busy) return;
+      busy = true;
+      try {
+        const t0 = performance.now();
+        while (up && plan && plan.left > 0 && performance.now() - t0 < 12) {
+          const p = plan, c = next(p);
+          if (!c) break;
+          c.state = 1; p.left--;
+          const b0 = performance.now();
+          let m;
+          if (c.sea) m = seaPlane(p);
+          else { const t = await tile(c.id); if (plan !== p) break; m = mesh(c, t, p.sea, false); }
+          self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, ms: performance.now() - b0, left: p.left },
+            [m.vertices, m.indices.buffer]);
+        }
+      } catch (err) {
+        self.postMessage({ type: 'error', message: String(err && err.message || err) });
+      } finally { busy = false; }
+      if (up && plan && plan.left > 0) setTimeout(pump, 0);
     }
     self.onmessage = async e => {
       const msg = e.data;
-      if (!msg || msg.type !== 'build') return;
+      if (!msg) return;
       try {
-        let res = built.get(msg.zone);
-        if (!res || res.sea !== msg.sea) {
-          res = await build(msg); res.sea = msg.sea;
-          built.set(msg.zone, res);
-          while (built.size > 3) built.delete(built.keys().next().value);
+        if (msg.type === 'view') {
+          up = !!msg.up;
+          if (Number.isFinite(msg.bearing)) bearing = msg.bearing;
+          if (up) pump();
+        } else if (msg.type === 'zone') {
+          base = msg.base;
+          if (!index) { const res = await fetch(base + 'index.json'); index = res.ok ? await res.json() : { regions: {} }; }
+          plan = layout(msg.zone, msg.sea, msg.serial);
+          if (!plan) { self.postMessage({ type: 'layout', serial: msg.serial, zone: msg.zone, empty: true }); return; }
+          self.postMessage({ type: 'layout', serial: plan.serial, zone: plan.zone, origin: [plan.ox, plan.oy], nv: plan.nv, ni: plan.ni, chunks: plan.chunks.length,
+            tris: (plan.ni - 6) / 3, sea: { first: plan.sea0.ioff, count: 6 }, ms: plan.ms,
+            bands: plan.bands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors, dmin: B.dmin, chunks: B.chunks })) });
+          if (up) pump();
         }
-        // A copy goes to the page; the kept one stays here for the next visit.
-        self.postMessage({ type: 'built', zone: res.zone, vertices: res.vertices ? res.vertices.slice(0) : null, indices: res.indices ? res.indices.slice() : null, count: res.count || 0, regions: res.regions || 0, ms: res.ms || 0 });
       } catch (err) {
-        self.postMessage({ type: 'error', zone: msg.zone, message: String(err && err.message || err) });
+        self.postMessage({ type: 'error', message: String(err && err.message || err) });
       }
     };
   }
@@ -178,15 +339,19 @@
     const w = state.worker = new Worker(url, { name: 'asciiwraps-far-terrain' });
     URL.revokeObjectURL(url);
     w.onmessage = e => {
-      const m = e.data;
-      if (m.type === 'built') {
-        if (m.zone !== state.asked) return;
-        state.ready = m.vertices && m.count ? m : null;
-        state.readyFor = m.zone;
-        stats.builds++; stats.buildMs = Math.round(m.ms); stats.tris = m.count / 3; stats.regions = m.regions;
-        // Upload when idle, then (telescope up) one fresh frame so it shows with the camera still.
-        if (state.ready) { state.wantRedraw = true; idle(); }
-      } else if (m.type === 'error') { api.error = 'worker: ' + m.message; state.readyFor = m.zone; state.ready = null; }
+      const m = e.data, L = state.layout;
+      if (m.type === 'layout') {
+        if (!L || m.serial !== L.serial) return;
+        if (m.empty) { L.empty = true; return; }
+        Object.assign(L, { origin: m.origin, nv: m.nv, ni: m.ni, bands: m.bands, sea: m.sea, ready: true, pending: [], gpu: null, chunks: m.chunks, done: 0, upl: 0 });
+        stats.chunks = m.chunks; stats.tris = m.tris; stats.layoutMs = Math.round(m.ms); stats.built = 0; stats.uploaded = 0;
+        idle();
+      } else if (m.type === 'chunk') {
+        if (!L || m.serial !== L.serial) return;
+        L.pending.push(m); L.done++; stats.built = L.done; stats.buildMs += m.ms;
+        if (!stats.firstChunkMs) stats.firstChunkMs = Math.round(performance.now() - L.asked);
+        idle();
+      } else if (m.type === 'error') api.error = 'worker: ' + m.message;
     };
     w.onerror = e => { api.error = 'worker: ' + (e.message || 'failed'); };
     return w;
@@ -195,10 +360,20 @@
     try { const v = typeof window.BrowserlandsBaseWaterLevel === 'function' ? Number(window.BrowserlandsBaseWaterLevel()) : NaN; if (v > 0 && v < 4000) return v; } catch {}
     return 440;
   }
+  let serial = 0;
   function ask(zone) {
     if (state.asked === zone) return;
-    state.asked = zone; state.ready = null; state.readyFor = '';
-    worker().postMessage({ type: 'build', zone, base: TILE_BASE, sea: seaLevel() });
+    state.asked = zone;
+    freeGpu(state.layout);
+    state.layout = { serial: ++serial, zone, ready: false, asked: performance.now() };
+    stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0;
+    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: seaLevel(), serial: state.layout.serial });
+  }
+  // The worker builds only while the telescope is up; it hears where the view points.
+  function view(up, bearing) {
+    if (!state.worker) return;
+    state.worker.postMessage({ type: 'view', up, bearing });
+    state.lastView = performance.now(); state.lastBearing = bearing;
   }
 
   // ---------------------------------------------------------------- telescope
@@ -210,9 +385,10 @@
 
   // ---------------------------------------------------------------- projection
   // The camera's rows from one building's matrix rows (see the top). Returns
-  // { P0: [x, y, w], P1: [x, y, z, w], D: [x, y, w] } with
+  // { P0: [x, y, w], P1: [x, y, z, w], D: [x, y, w], E: [x, y] } with
   //   sample x = ofx + (P0 . (x, y, 1) - ofx) / dist, dist = D . (x, y, 1)
-  //   sample y = ofy + (P1 . (x, y, z, 1) - ofy) / dist,  height = z.
+  //   sample y = ofy + (P1 . (x, y, z, 1) - ofy) / dist,  height = z,
+  // in the current region's own frame; E is the camera's ground position.
   const DRAW_WORDS = 29;
   function projection(i32, u32, f32, f, k) {
     const count = i32[f + 6], base = u32[f + 7] >> 2;
@@ -241,10 +417,18 @@
       const mw0 = f32[v + 3] - P0w, mwd = f32[v + 15] - Dw, dd = P0[0] * D[1] - P0[1] * D[0];
       const tx = (mw0 * D[1] - P0[1] * mwd) / dd, ty = (P0[0] * mwd - mw0 * D[0]) / dd, tz = f32[v + 11];
       const P1w = f32[v + 7] - (P1[0] * tx + P1[1] * ty + P1z * tz);
-      return { P0: [P0[0], P0[1], P0w], P1: [P1[0], P1[1], P1z, P1w], D: [D[0], D[1], Dw], fwd: [D[0] / len, D[1] / len] };
+      return { P0: [P0[0], P0[1], P0w], P1: [P1[0], P1[1], P1z, P1w], D: [D[0], D[1], Dw], fwd: [D[0] / len, D[1] / len], E: [ex, ey] };
     }
     return null;
   }
+  // Bearing (radians, atan2 of the region frame) of the ground line seen in screen column X.
+  function columnBearing(p, X, ofx) {
+    const nx = (X - ofx) * p.D[0] - p.P0[0], ny = (X - ofx) * p.D[1] - p.P0[1];
+    let vx = -ny, vy = nx;
+    if (p.D[0] * vx + p.D[1] * vy < 0) { vx = -vx; vy = -vy; }
+    return Math.atan2(vy, vx);
+  }
+  const wrapAngle = a => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
   // Once per telescope session: the pass's GPU terrain records are ground
   // points the engine projected itself; back-projected with a camera K metres
   // behind the pose, they must lie on the ground (GetTerrainHeightAt). Keeps
@@ -283,36 +467,57 @@
   // ---------------------------------------------------------------- GL
   const VS = `#version 300 es
 precision highp float;precision highp int;
-in vec3 a_p;in vec4 a_c;in vec4 a_n;
-uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;
+in vec3 a_p;in vec4 a_c;in vec4 a_n;in vec2 a_q;
+uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
 uniform vec4 u_light;uniform vec3 u_sun;
-out float v_h;out vec3 v_rgb;out float v_dif;out float v_lit;
+out float v_h;out vec3 v_rgb;out float v_dif;out float v_lit;out vec2 v_xy;out vec2 v_c;out float v_skip;
 void main(){
- float dist=dot(u_D,vec3(a_p.xy,1.0));
- float A=dot(u_P0,vec3(a_p.xy,1.0)),B=dot(u_P1,vec4(a_p,1.0));
+ vec2 xy=a_p.xy-u_origin;
+ float dist=dot(u_D,vec3(xy,1.0));
+ float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,a_p.z,1.0));
  float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
  gl_Position=vec4(2.0*cx/u_size.x-dist,2.0*cy/u_size.y-dist,0.0,dist);
- v_h=a_p.z;v_rgb=a_c.rgb*255.0;
+ v_h=a_p.z;v_rgb=a_c.rgb*255.0;v_xy=xy;v_skip=a_n.w;
+ v_c=vec2(1472.0*(a_q.x+0.5*a_q.y),-1274.7895*a_q.y)-u_origin;
  vec3 n=normalize(a_n.xyz);
  // As a mesh face's light in the pass (MESH_VS): diffuse and sun.
  v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
  v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
   const FS = depth => `#version 300 es
 precision highp float;precision highp int;
-in float v_h;in vec3 v_rgb;in float v_dif;in float v_lit;
+in float v_h;in vec3 v_rgb;in float v_dif;in float v_lit;in vec2 v_xy;in vec2 v_c;in float v_skip;
+uniform vec2 u_eye;uniform vec2 u_fade;uniform vec3 u_sky;uniform vec3 u_D;
 out uvec4 o;${depth}
 void main(){
+ // The game draws its own region's map (the 2048 m square): never there.
+ if(abs(v_xy.x)<1024.0&&abs(v_xy.y)<1024.0)discard;
+ // Each region only inside its own hexagon (skirts and the sea excepted).
+ vec2 d=v_xy-v_c;
+ if(v_skip<0.5&&(abs(d.x)>736.25||abs(0.5*d.x+0.8660254*d.y)>736.25||abs(-0.5*d.x+0.8660254*d.y)>736.25))discard;
+ // Fog depth: the game hazes a mesh face by its distance (word 3, 1/dist) and tops out at
+ // 78 % horizon colour by ~1-2 km, so true distance would turn all far land into a flat
+ // sky-grey sheet. Far land instead reports the distance of the map's edge along its ray (the
+ // haze the game's own land has where it stops), and fades on toward the sky itself below.
+ vec2 r=v_xy-u_eye;float L=length(r);vec2 dir=r/max(L,1e-3);
+ vec2 tt=(sign(dir)*1024.0-u_eye)/(abs(dir)+1e-6)*sign(dir+1e-9);
+ float te=max(min(abs(tt.x),abs(tt.y)),1.0);
+ float edgeDist=max(dot(u_D,vec3(u_eye+dir*te,1.0)),1.0);
+ float fogW=1.0/min(1.0/gl_FragCoord.w,edgeDist);
+ // Air between: light falls off with distance past the edge (e-folding u_fade.x metres),
+ // and the last stretch to u_fade.y goes all the way to the sky, so no edge ever shows.
+ float fade=1.0-exp(-max(L-te,0.0)/u_fade.x);
+ fade=max(fade,smoothstep(0.75*u_fade.y,u_fade.y,L));
+ if(fade>0.985)discard;
  ivec2 p=ivec2(gl_FragCoord.xy);
- // gl_FragCoord.w is 1/dist (clip w is dist): the fog depth a mesh face writes.
- uvec3 c=(uvec3(clamp(floor(v_rgb),0.0,255.0))*249u+1014u)>>11u;
- uint dif=uint(v_dif*255.0);
- o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(dif<<16u)|(0x09u<<24u),floatBitsToUint(v_h),uint(v_lit),floatBitsToUint(gl_FragCoord.w));
+ uvec3 c=(uvec3(clamp(floor(mix(v_rgb,u_sky,fade)),0.0,255.0))*249u+1014u)>>11u;
+ uint dif=uint(mix(v_dif,1.0,fade)*255.0);
+ o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(dif<<16u)|(0x09u<<24u),floatBitsToUint(v_h),uint(v_lit),floatBitsToUint(fogW));
  gl_FragDepth=depthAt(v_h,p.y);}`;
+  const UNIFORMS = ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_origin', 'u_light', 'u_sun', 'u_flip', 'u_eye', 'u_fade', 'u_sky'];
 
-  // Starts the compile and link; finishGl checks them and sets up the rest (it waits if they are not done).
+  // Starts the compile and link; finishGl checks them (it waits if they are not done).
   function setupGl(gl, depth) {
-    const g = { prog: gl.createProgram(), sh: [], ready: false, u: {}, vao: gl.createVertexArray(), vbuf: gl.createBuffer(), ibuf: gl.createBuffer(), count: 0, zone: '', depth,
-      par: gl.getExtension('KHR_parallel_shader_compile') };
+    const g = { prog: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
     for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS(depth)]]) {
       const sh = gl.createShader(type);
       gl.shaderSource(sh, src); gl.compileShader(sh);
@@ -329,27 +534,52 @@ void main(){
     }
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
-    for (const name of ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_light', 'u_sun', 'u_flip']) g.u[name] = gl.getUniformLocation(prog, name);
-    gl.bindVertexArray(g.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, g.vbuf);
-    const at = name => gl.getAttribLocation(prog, name);
-    gl.enableVertexAttribArray(at('a_p')); gl.vertexAttribPointer(at('a_p'), 3, gl.FLOAT, false, 20, 0);
-    gl.enableVertexAttribArray(at('a_c')); gl.vertexAttribPointer(at('a_c'), 4, gl.UNSIGNED_BYTE, true, 20, 12);
-    gl.enableVertexAttribArray(at('a_n')); gl.vertexAttribPointer(at('a_n'), 4, gl.BYTE, true, 20, 16);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.ibuf);
-    gl.bindVertexArray(null);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    for (const name of UNIFORMS) g.u[name] = gl.getUniformLocation(prog, name);
+    for (const name of ['a_p', 'a_c', 'a_n', 'a_q']) g.a[name] = gl.getAttribLocation(prog, name);
     g.ready = true;
   }
-  function upload(gl, g, data) {
+  // The layout's buffers (zero indices draw nothing until each region arrives).
+  function allocate(gl, g, L) {
+    const vao = gl.createVertexArray(), vbuf = gl.createBuffer(), ibuf = gl.createBuffer();
     gl.bindVertexArray(null);
-    gl.bindBuffer(gl.ARRAY_BUFFER, g.vbuf);
-    gl.bufferData(gl.ARRAY_BUFFER, data.vertices, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
+    gl.bufferData(gl.ARRAY_BUFFER, L.nv * VERT_BYTES, gl.STATIC_DRAW);
+    gl.bindVertexArray(vao);
+    const at = g.a;
+    gl.enableVertexAttribArray(at.a_p); gl.vertexAttribPointer(at.a_p, 3, gl.FLOAT, false, VERT_BYTES, 0);
+    gl.enableVertexAttribArray(at.a_c); gl.vertexAttribPointer(at.a_c, 4, gl.UNSIGNED_BYTE, true, VERT_BYTES, 12);
+    gl.enableVertexAttribArray(at.a_n); gl.vertexAttribPointer(at.a_n, 4, gl.BYTE, true, VERT_BYTES, 16);
+    gl.enableVertexAttribArray(at.a_q); gl.vertexAttribPointer(at.a_q, 2, gl.SHORT, false, VERT_BYTES, 20);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, L.ni * 4, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    gl.bindVertexArray(g.vao);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
+    L.gpu = { gl, vao, vbuf, ibuf };
+    stats.gpuBytes = L.nv * VERT_BYTES + L.ni * 4;
+  }
+  function freeGpu(L) {
+    const G = L && L.gpu;
+    if (G && !G.gl.isContextLost()) { try { G.gl.deleteBuffer(G.vbuf); G.gl.deleteBuffer(G.ibuf); G.gl.deleteVertexArray(G.vao); } catch {} }
+    if (L) L.gpu = null;
+  }
+  // Uploads built regions for up to UPLOAD_MS; true if anything went up.
+  function uploadSome(gl, L) {
+    const G = L.gpu;
+    if (!G || !L.pending.length) return false;
+    const t0 = performance.now();
+    // The index buffer through the layout's own VAO (an element buffer can be bound nowhere else).
+    gl.bindVertexArray(G.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, G.vbuf);
+    while (L.pending.length && performance.now() - t0 < UPLOAD_MS) {
+      const m = L.pending.shift();
+      gl.bufferSubData(gl.ARRAY_BUFFER, m.voff * VERT_BYTES, new Uint8Array(m.vertices));
+      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, m.ioff * 4, m.indices);
+      L.upl++; stats.uploaded = L.upl;
+    }
     gl.bindVertexArray(null);
-    g.count = data.count; g.zone = data.zone; g.uploaded = data;
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    if (L.upl === L.chunks + 1 && !stats.allLoadedMs) stats.allLoadedMs = Math.round(performance.now() - L.asked);
+    return true;
   }
   // The program, ready to draw with (made now if idle time has not done it yet), or null after a failure.
   function program(gl) {
@@ -364,7 +594,8 @@ void main(){
   // ---------------------------------------------------------------- idle time
   // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
   function noteGl(gl, depth) {
-    if (state.glData && state.gl && !state.gl.isContextLost()) { try { const g = state.glData; state.gl.deleteBuffer(g.vbuf); state.gl.deleteBuffer(g.ibuf); state.gl.deleteVertexArray(g.vao); state.gl.deleteProgram(g.prog); } catch {} }
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); } catch {} }
+    if (state.layout) { freeGpu(state.layout); if (state.layout.ready) state.layout.pending = []; state.asked = ''; }
     state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
     idle();
   }
@@ -374,8 +605,9 @@ void main(){
     const run = () => { state.idle = false; try { warm(); } catch (e) { api.error = String(e && e.message || e); } };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 250 }); else setTimeout(run, 50);
   }
-  // One idle step: start the compile; once the driver says it is done (asked again at a later idle moment, so
-  // nothing waits), check it and set up the buffers; upload a finished land; then the one fresh frame.
+  // One idle step: start the compile; once the driver says it is done (asked again at a later idle
+  // moment, so nothing waits), check it; allocate the layout's buffers; upload built regions for a
+  // few ms; then (telescope up) a fresh frame, at most every REDRAW_MS.
   function warm() {
     const gl = state.gl;
     if (!gl || gl.isContextLost() || state.glFailed) return;
@@ -385,31 +617,45 @@ void main(){
       if (g.par && !gl.getProgramParameter(g.prog, g.par.COMPLETION_STATUS_KHR)) { idle(); return; }
       if (!program(gl)) return;
     }
-    const data = state.ready;
-    if (data && g.uploaded !== data) { upload(gl, g, data); stats.idleUploads++; }
-    if (state.wantRedraw) {
-      state.wantRedraw = false;
-      if (data && telescopeUp()) redraw();
-    }
+    const L = state.layout;
+    if (!L || !L.ready) return;
+    if (!L.gpu) { allocate(gl, g, L); idle(); return; }
+    if (uploadSome(gl, L) && telescopeUp()) wantRedraw();
+    if (L.pending.length) idle();
   }
-  // One fresh frame from the engine (camera still), see the top. Never per frame.
+  function wantRedraw() {
+    if (state.redrawTimer) return;
+    const wait = Math.max(0, REDRAW_MS - (performance.now() - state.lastRedraw));
+    state.redrawTimer = setTimeout(() => { state.redrawTimer = 0; if (telescopeUp()) redraw(); }, wait);
+  }
+  // One fresh frame from the engine (camera still), see the top.
   function redraw() {
+    state.lastRedraw = performance.now();
     if (typeof window.__asciiwrapsFarTerrainRedraw === 'function' && window.__asciiwrapsFarTerrainRedraw()) stats.redraws++;
   }
 
   // ---------------------------------------------------------------- draw
+  function skyColour() {
+    try {
+      const env = window.Browserlands && window.Browserlands.effects && window.Browserlands.effects.environment();
+      const s = env && env.skyHorizon, day = env && Number.isFinite(env.day) ? env.day : 1;
+      // The engine hazes far land towards skyHorizon * mix(0.9, 1, day) (scene-effects.js): the same colour.
+      if (s && s.length === 3) { const m = (0.9 + 0.1 * day) * 255; return [s[0] * m, s[1] * m, s[2] * m]; }
+    } catch {}
+    return [184, 212, 237];
+  }
   function draw(gl, framePtr, depth) {
     if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
     const up = telescopeUp();
-    if (!up) { if (state.telescopeWas) { state.telescopeWas = false; } return; }
-    if (!state.telescopeWas) state.telescopeWas = true;
+    if (!up) { if (state.telescopeWas) { state.telescopeWas = false; view(false, state.lastBearing); } return; }
+    const now = performance.now();
+    if (!state.telescopeWas) { state.telescopeWas = true; state.upSince = now; state.lastView = 0; }
     if (window.akZoneTransferActive) return;
     const zone = window.ak_wsState && typeof window.ak_wsState.currentZoneId === 'string' ? window.ak_wsState.currentZoneId : '';
     if (!zone) return;
     stats.zone = zone;
     ask(zone);
-    const data = state.ready;
-    if (!data || data.zone !== zone) { stats.skipped++; return; }
+    const L = state.layout;
     const heap = Module.HEAPU8.buffer, i32 = new Int32Array(heap), u32 = new Uint32Array(heap), f32 = new Float32Array(heap);
     const f = framePtr >> 2, w = i32[f], h = i32[f + 1];
     if (!i32[f + 5]) return;   // the telescope view is a perspective one
@@ -417,29 +663,59 @@ void main(){
     if (state.calibratedFor !== key && calibrate(i32, u32, f32, f)) state.calibratedFor = key;
     const p = projection(i32, u32, f32, f, state.k);
     if (!p) { stats.skipped++; return; }
+    const ofx = f32[f + 20];
+    const ac = columnBearing(p, w / 2, ofx);
+    if (!state.lastView || now - state.lastView > VIEW_MS && Math.abs(wrapAngle(ac - state.lastBearing)) > 0.05 || now - state.lastView > 2000) view(true, ac);
+    if (!L || !L.ready || !L.gpu || L.zone !== zone) { stats.skipped++; return; }
     const g = program(gl);
     if (!g) return;
-    if (g.uploaded !== data) upload(gl, g, data);
     gl.useProgram(g.prog);
     gl.uniform2f(g.u.u_size, w, h);
-    gl.uniform2f(g.u.u_ofs, f32[f + 20], f32[f + 21]);
+    gl.uniform2f(g.u.u_ofs, ofx, f32[f + 21]);
     gl.uniform3f(g.u.u_P0, p.P0[0], p.P0[1], p.P0[2]);
     gl.uniform4f(g.u.u_P1, p.P1[0], p.P1[1], p.P1[2], p.P1[3]);
     gl.uniform3f(g.u.u_D, p.D[0], p.D[1], p.D[2]);
+    gl.uniform2f(g.u.u_origin, L.origin[0], L.origin[1]);
     gl.uniform4f(g.u.u_light, f32[f + 13], f32[f + 14], f32[f + 15], f32[f + 16]);
     gl.uniform3f(g.u.u_sun, f32[f + 17], f32[f + 18], f32[f + 19]);
     gl.uniform1i(g.u.u_flip, i32[f + 30]);
-    gl.bindVertexArray(g.vao);
-    gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
+    gl.uniform2f(g.u.u_eye, p.E[0], p.E[1]);
+    gl.uniform2f(g.u.u_fade, FADE_AIR, FADE_TO);
+    const sky = skyColour();
+    gl.uniform3f(g.u.u_sky, sky[0], sky[1], sky[2]);
+    gl.bindVertexArray(L.gpu.vao);
+    // Which bearing sectors of each band can be in view: the screen's edge columns on the ground,
+    // seen from the region's centre (the layout's origin), widened by each band's own margin.
+    const a0 = columnBearing(p, 0, ofx), a1 = columnBearing(p, w, ofx);
+    const half = Math.max(Math.abs(wrapAngle(a0 - ac)), Math.abs(wrapAngle(a1 - ac))) + 0.02;
+    const rE = Math.hypot(p.E[0], p.E[1]);
+    let calls = 0, drawn = 0;
+    const range = (first, count) => { if (count > 0) { gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); calls++; drawn += count; } };
+    const step = 2 * Math.PI / SECTORS;
+    for (const B of L.bands) {
+      if (!B.count) continue;
+      const margin = (rE + 850) / B.dmin >= 1 ? Math.PI : Math.asin((rE + 850) / B.dmin);
+      const hw = half + margin;
+      if (hw >= Math.PI * 0.97) { range(B.first, B.count); continue; }
+      let s0 = Math.floor((ac - hw + Math.PI) / step), s1 = Math.floor((ac + hw + Math.PI) / step);
+      if (s1 - s0 + 1 >= SECTORS) { range(B.first, B.count); continue; }
+      const sec = B.sectors, span = (a, b) => range(sec[a], sec[b + 1] - sec[a]);
+      if (s0 < 0) { span(s0 + SECTORS, SECTORS - 1); span(0, s1); }
+      else if (s1 >= SECTORS) { span(s0, SECTORS - 1); span(0, s1 - SECTORS); }
+      else span(s0, s1);
+    }
+    range(L.sea.first, L.sea.count);
     gl.bindVertexArray(null);
-    stats.draws++;
+    stats.draws++; stats.calls = calls; stats.drawnTris = drawn / 3;
   }
   function stop() {
     if (state.worker) { try { state.worker.terminate(); } catch {} }
-    const shown = !!state.ready && telescopeUp();
-    state.worker = null; state.asked = ''; state.ready = null; state.readyFor = ''; state.wantRedraw = false;
+    const shown = !!(state.layout && state.layout.gpu) && telescopeUp();
+    freeGpu(state.layout);
+    state.worker = null; state.asked = ''; state.layout = null;
+    if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteBuffer(g.vbuf); gl.deleteBuffer(g.ibuf); gl.deleteVertexArray(g.vao); gl.deleteProgram(g.prog); } catch {} }
+    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();

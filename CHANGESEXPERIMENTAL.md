@@ -251,6 +251,36 @@ the game's own JavaScript loops, and are upper bounds.
   the first telescope frame (it needs the frame's own GPU terrain points).
 - **Evidence:** measured (above); projection checked against the engine's own GPU terrain points
   (86% within 1 m of `GetTerrainHeightAt`).
+- **Reworked (9 Dec 2026, version 1.1.0), four problems:**
+  - **Contour stripes on stone (cause found):** the game draws its own region's map, the whole
+    2048 m square (`AK_GetTerrainHeightAt` answers out to +-1024 m), not only the hexagon. The far
+    land started at the hexagon (+24 m), so between about 760 and 1024 m (more in the corners) the
+    game's 2 m surface and the far 16 m one covered the same ground and crossed every few metres;
+    the height depth rule took one or the other, giving stripes. Measured: with the old version the
+    samples near the horizon alternate between far land and the game's own terrain (ownership
+    mask); now every far fragment inside the square is discarded, the boundary is one clean line,
+    and no gap opened (0 sky samples below land in 20 views, pitch 8 to 18).
+  - **Horizon over the far land at some pitches:** the same overlap band; which surface won there
+    flipped as its rows crossed the depth rule's flip row with the pitch. Gone with the overlap.
+    The far land also wrote its true distance as fog depth, so the engine's haze (78 % horizon
+    colour from 1 to 2 km, sooner at steeper pitches) laid the horizon colour over all of it; it now
+    writes the fog depth of the map's edge along its ray, the haze the game's own land has where it
+    stops (far-land fog depth about 1.0 km against 1.6 to 1.7 km before).
+  - **Range:** every land region within 60 km (the whole map from most places: 966 regions), LOD
+    by distance from the region: 16 m under 1.5 km, then 32, 64, 128 m, 256 m from 15 km; the open
+    sea is one flat plane. Each region is cut to its own hexagon in the fragment shader and hangs a
+    skirt, so no overlaps and no cracks. The far edge melts into the horizon sky colour of the
+    moment (e-folding 16 km past the map edge, wholly sky from 45 to 60 km), no hard cut.
+  - **Culling and loading:** a worker plans the layout (band, 32 bearing sectors) and builds the
+    regions only while the telescope is up, in view and nearest first; telescope down, it stops and
+    what is built stays (one layout, 13 MB of GPU buffers). Per frame the page draws only the
+    sectors in view (6 draw calls, about 128,000 of 474,000 triangles in a typical view), uploads
+    in idle callbacks (4 ms budget). All built 1.5 s after the telescope went up.
+  - **Measured** (9 Dec 2026, region 20,-11, telescope up, camera turning, the mod on and off
+    every 30 frames, 260 frames each, two runs per version; the machine was busy with another game
+    instance, so the baseline readback was 4 to 5 ms): before, mesh pass 4.55 / 5.30 ms on against
+    4.57 / 5.22 ms off; after, 5.27 / 5.42 ms on against 5.12 / 5.26 ms off (the draw itself
+    0.18 against 0.11 ms). Page script per frame: median 0 to 0.1 ms, max 0.3 ms.
 
 ## Checked and dropped
 
