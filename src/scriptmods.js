@@ -7,9 +7,13 @@
      scripts, checked against the key in mod-signing-key.js; the signature
      is checked again at every start, and a mod whose signature no longer
      matches is switched off with a problem.
-   - Installed mods live in userData\scriptmods\<id>\; userData\scriptmods.json
+   - Installed mods live in the mods folder, userData\mods\<id>\ (any
+     subfolder holding manifest.json; not the reserved names of the
+     player's own layer, mod-folder.js RESERVED); userData\mods\mods.json
      holds { allowUnsigned, mods: { <id>: { enabled, approvedHash,
-     approvedSigned } } }. approvedHash is the hash of the signed message
+     approvedSigned } }, builtins: { <id>: { seeded, deleted, modified } } }.
+     (Older versions used userData\scriptmods\ and userData\scriptmods.json:
+     prepare() moves them once.) approvedHash is the hash of the signed message
      (scriptmod-format.js), so any change to a mod means it has to be
      approved again; approvedSigned records whether it was Verified then, so
      a signed mod whose signature is later removed (the message is the same)
@@ -26,12 +30,26 @@
      is allowed. The state feed reads what position-reader.js writes, so
      that runs while any script mod is on, even with the readout hidden.
 
+   - A mod can also change the game's own code (format 2: patches, page,
+     css). Only Verified mods may: anything else naming those is refused at
+     inspect/install and never runs. Their patches go to mods.js
+     (activePatches()), which applies them to the game's scripts as they
+     load; page and css go in through mods.js's registry (gamemod:<id>), in
+     the game's own world. A mod that is turned off while the game runs sets
+     window.__asciilandsPerfOff[offKey] at once, so its patched code runs the
+     game's own code again; its patches go at the next load (perfOffKeys()
+     tells mods.js which keys every new game document starts with).
+   - The bundled mods (builtin-mods\<id>\) are put into the mods folder at
+     every start (seedBuiltins(), mod-folder.js), before the launcher shows.
+
    Changes reach the game page at its next load: switching a mod on or off
    says { applies: 'reload' } while the game is open (or 'restart' for a mod
    installed after the game window was made, whose world the window's
    preload does not know), and 'now' before the game window exists.
 
    The API main.js and the launcher use:
+     prepare()                             -> moves the old scriptmods folder and state file (once)
+     seedBuiltins({ legacySettings })      -> [{ id, action }] (before init)
      init({ mods, getGameContents })
      list()                                -> [mod summary]
      inspect(file)                         -> plan (throws ModError)
@@ -44,7 +62,8 @@
      confirmInstall(parent, plan)          -> Promise<boolean>
      approvalDialog(parent, id)            -> Promise<boolean>
    and for main.js, preload and the broker: preloadArgument(), runnable(id),
-   anyRunning(), themeChanged(), installablePath(p). */
+   anyRunning(), themeChanged(), installablePath(p); for mods.js:
+   activePatches(), perfOffKeys(). */
 const { app, dialog } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -54,11 +73,15 @@ const crypto = require('crypto');
 const paths = require('./paths.js');
 const format = require('./scriptmod-format.js');
 const runtime = require('./scriptmod-runtime.js');
+const modFolder = require('./mod-folder.js');
 const { PUBLIC_KEY_PEM } = require('./mod-signing-key.js');
 
 const { ModError } = format;
-const modsRoot = paths.scriptModsDir;
-const stateFile = path.join(paths.userData, 'scriptmods.json');
+const modsRoot = paths.modsDir;
+const stateFile = path.join(modsRoot, 'mods.json');
+// Where older versions kept them (moved once by prepare()).
+const OLD_DIR = path.join(paths.userData, 'scriptmods');
+const OLD_STATE_FILE = path.join(paths.userData, 'scriptmods.json');
 const EXTENSION = '.asciimod';
 
 // ---------------------------------------------------------------- trusted keys
@@ -79,11 +102,19 @@ function trustedKeys() {
 }
 
 // ---------------------------------------------------------------- state file
-let state = { allowUnsigned: false, mods: {} };
+let state = { allowUnsigned: false, mods: {}, builtins: {} };
+let stateLoaded = false;
 function loadState() {
   let saved = null;
-  try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
-  const out = { allowUnsigned: false, mods: {} };
+  let old = false;
+  try { saved = JSON.parse(fs.readFileSync(stateFile, 'utf8')); }
+  catch (err) {
+    // No mods.json yet: the old scriptmods.json, read once.
+    if (err.code === 'ENOENT') {
+      try { saved = JSON.parse(fs.readFileSync(OLD_STATE_FILE, 'utf8')); old = true; } catch {}
+    }
+  }
+  const out = { allowUnsigned: false, mods: {}, builtins: {} };
   if (saved && typeof saved === 'object') {
     out.allowUnsigned = saved.allowUnsigned === true;
     if (saved.mods && typeof saved.mods === 'object') {
@@ -96,17 +127,38 @@ function loadState() {
         };
       }
     }
+    if (saved.builtins && typeof saved.builtins === 'object') {
+      for (const [id, entry] of Object.entries(saved.builtins)) {
+        if (!format.isModId(id) || !entry || typeof entry !== 'object') continue;
+        out.builtins[id] = {
+          seeded: typeof entry.seeded === 'string' && /^[0-9a-f]{64}$/.test(entry.seeded) ? entry.seeded : null,
+          deleted: entry.deleted === true,
+          modified: entry.modified === true,
+        };
+      }
+    }
   }
   state = out;
+  stateLoaded = true;
+  if (old) {
+    // Written to the new place, then the old file goes.
+    if (saveState()) {
+      try { fs.unlinkSync(OLD_STATE_FILE); console.log('scriptmods: moved scriptmods.json to', stateFile); }
+      catch (err) { console.error('scriptmods: could not remove the old scriptmods.json:', err.message); }
+    }
+  }
 }
+const ensureState = () => { if (!stateLoaded) loadState(); };
 function saveState() {
   try {
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
     const temp = stateFile + '.' + crypto.randomBytes(3).toString('hex') + '.tmp';
     fs.writeFileSync(temp, JSON.stringify(state, null, 2));
     fs.renameSync(temp, stateFile);
+    return true;
   } catch (err) {
-    console.error('scriptmods: could not save scriptmods.json:', err.message);
+    console.error('scriptmods: could not save mods.json:', err.message);
+    return false;
   }
 }
 const entryFor = id => (state.mods[id] = state.mods[id] || { enabled: false, approvedHash: null, approvedSigned: false });
@@ -123,13 +175,18 @@ const listeners = new Set();
 
 function syntaxProblem(info) {
   const m = info.manifest;
-  try { vm.compileFunction(info.scripts[m.main].toString('utf8'), ['asciiwraps'], { filename: m.main }); }
-  catch (err) { return `${m.main} has a syntax error: ${String(err.message).slice(0, 200)}`; }
-  if (m.worker) {
-    try { new vm.Script(info.scripts[m.worker].toString('utf8'), { filename: m.worker }); }
-    catch (err) { return `${m.worker} has a syntax error: ${String(err.message).slice(0, 200)}`; }
+  const asScript = (code, filename) => {
+    try { new vm.Script(code, { filename }); return null; }
+    catch (err) { return `${filename} has a syntax error: ${String(err.message).slice(0, 200)}`; }
+  };
+  if (m.main) {
+    try { vm.compileFunction(info.scripts[m.main].toString('utf8'), ['asciiwraps'], { filename: m.main }); }
+    catch (err) { return `${m.main} has a syntax error: ${String(err.message).slice(0, 200)}`; }
   }
-  return null;
+  return (m.worker && asScript(info.scripts[m.worker].toString('utf8'), m.worker))
+    || (m.page && asScript(info.scripts[m.page].toString('utf8'), m.page))
+    || (m.pageOff && asScript(m.pageOff, 'pageOff'))
+    || null;
 }
 
 // Reads one installed mod's folder and checks it (signature included).
@@ -141,7 +198,7 @@ function readInstalled(id) {
     info = format.readFolder(dir, trustedKeys());
     if (info.manifest.id !== id) problem = `Its manifest says id "${info.manifest.id}", but it is installed as "${id}".`;
     else if (info.signed && !info.verified) problem = 'Its signature does not match: it was changed after it was signed, or signed with another key.';
-    else problem = syntaxProblem(info);
+    else problem = format.gameCodeProblem(info) || syntaxProblem(info);
   } catch (err) {
     problem = err instanceof ModError ? err.message : `It could not be read: ${err.message}`;
   }
@@ -165,12 +222,91 @@ function register(rec) {
     isolated: () => scriptsFor(rec.id),
     enabled: () => runs(rec.id),
   });
+  // The game-code half (format 2 page/css, and the live off switch of its
+  // patches), in the game's own world.
+  const id = rec.id;
+  modsApi.addInjection({
+    id: 'gamemod:' + id,
+    always: true,
+    main: () => gamePageCode(id),
+    css: () => gameCss(id),
+    stopMain: () => gameStopCode(id),
+    offMain: () => offFlagCode(installed.get(id)),
+    enabled: () => gameCodeRuns(id),
+  });
+}
+
+// ---------------------------------------------------------------- game code
+const manifestOf = rec => (rec && rec.info ? rec.info.manifest : null);
+const offFlagCode = rec => {
+  const m = manifestOf(rec);
+  return m && m.offKeys.length
+    ? `(function (o) { ${m.offKeys.map(k => `o[${JSON.stringify(k)}] = true;`).join(' ')} })(window.__asciilandsPerfOff = window.__asciilandsPerfOff || {}); true`
+    : null;
+};
+function gamePageCode(id) {
+  const rec = installed.get(id);
+  const m = manifestOf(rec);
+  if (!m) return null;
+  // On again: its patched code (if this page has it) runs again.
+  const clear = m.offKeys.length
+    ? `try { (function (o) { if (o) { ${m.offKeys.map(k => `delete o[${JSON.stringify(k)}];`).join(' ')} } })(window.__asciilandsPerfOff); } catch (e) {}\n;`
+    : '';
+  const page = m.page ? rec.info.scripts[m.page].toString('utf8') : '';
+  return clear + page || null;
+}
+function gameCss(id) {
+  const rec = installed.get(id);
+  const m = manifestOf(rec);
+  return m && m.css ? rec.info.scripts[m.css].toString('utf8') : null;
+}
+function gameStopCode(id) {
+  const rec = installed.get(id);
+  const m = manifestOf(rec);
+  if (!m) return null;
+  const stop = m.pageOff ? `try {\n${m.pageOff}\n} catch (e) {}\n;` : '';
+  return (stop + (offFlagCode(rec) || '')) || null;
+}
+// Whether a mod's game-code parts run: on, approved, Verified (readInstalled
+// gives anything else that names them a problem) and nothing in the way.
+function gameCodeRuns(id) {
+  const rec = installed.get(id);
+  const m = manifestOf(rec);
+  const entry = state.mods[id];
+  return !!m && (m.changesGameCode || m.offKeys.length > 0) && !blockedBy(rec) && !!rec.info.verified
+    && !!entry && entry.enabled && isApproved(entry, rec.info);
+}
+// For mods.js: the patches of every mod whose game code runs, mods in id
+// order, each mod's patches in its own order. Each is { id, file, edits,
+// append?, mod, offKeys }.
+function activePatches() {
+  const out = [];
+  for (const id of [...installed.keys()].sort()) {
+    if (!gameCodeRuns(id)) continue;
+    const { info } = installed.get(id);
+    for (const p of info.patches || []) out.push({ ...p, mod: id, offKeys: info.manifest.offKeys.slice() });
+  }
+  return out;
+}
+// For mods.js: the offKeys every new game document starts with switched off
+// (window.__asciilandsPerfOff[key] = true): those of mods that are installed
+// (or bundled) but not running, unless a running mod uses the same key. A
+// script the browser cached while a mod was on then runs the game's own code.
+function perfOffKeys() {
+  const on = new Set();
+  const off = new Set();
+  for (const rec of installed.values()) {
+    const m = manifestOf(rec);
+    if (m) for (const k of m.offKeys) (gameCodeRuns(rec.id) ? on : off).add(k);
+  }
+  for (const b of bundled) if (!installed.has(b.id)) for (const k of b.info.manifest.offKeys) off.add(k);
+  return [...off].filter(k => !on.has(k)).sort();
 }
 
 const builtCache = new Map();       // hash -> [prelude, main]
 function scriptsFor(id) {
   const rec = installed.get(id);
-  if (!rec || !rec.info) return null;
+  if (!rec || !rec.info || !rec.info.manifest.main) return null;
   const { info } = rec;
   if (!builtCache.has(info.hash)) {
     const m = info.manifest;
@@ -190,23 +326,31 @@ function blockedBy(rec) {
   if (!rec.info.signed && !state.allowUnsigned) return 'it is unsigned, and "Allow unsigned mods" is off';
   return null;
 }
+// Whether a mod's script (main) runs in its own world.
 function runs(id) {
   const rec = installed.get(id);
   const entry = state.mods[id];
-  return !!rec && !blockedBy(rec) && !!entry && entry.enabled && isApproved(entry, rec.info) && exposed.has(id);
+  return !!rec && !blockedBy(rec) && !!rec.info.manifest.main && !!entry && entry.enabled && isApproved(entry, rec.info) && exposed.has(id);
 }
 const anyRunning = () => [...installed.keys()].some(runs);
 
 function scan() {
   let names = [];
-  try { names = fs.readdirSync(modsRoot, { withFileTypes: true }).filter(e => e.isDirectory() && format.isModId(e.name)).map(e => e.name); }
-  catch {}
+  try {
+    names = fs.readdirSync(modsRoot, { withFileTypes: true })
+      .filter(e => e.isDirectory() && modFolder.isUsableId(e.name) && fs.existsSync(path.join(modsRoot, e.name, format.MANIFEST)))
+      .map(e => e.name);
+  } catch {}
   let changed = false;
   for (const id of names) {
     const rec = readInstalled(id);
     register(rec);
     const entry = state.mods[id];
-    if (rec.problem && entry && entry.enabled) {
+    // A bundled mod as the app ships it keeps its switch: a problem there
+    // (not signed yet, in a build from source) is the app's, and it does not
+    // run anyway (blockedBy).
+    const shipped = bundledIds.has(id) && !builtinNote(id);
+    if (rec.problem && entry && entry.enabled && !shipped) {
       entry.enabled = false;
       changed = true;
       console.warn(`scriptmods: ${id} switched off: ${rec.problem}`);
@@ -218,6 +362,7 @@ function scan() {
 
 function emit() {
   if (modsApi && modsApi.setStateFeed) modsApi.setStateFeed(anyRunning());
+  if (modsApi && modsApi.gameModsChanged) modsApi.gameModsChanged();
   for (const fn of [...listeners]) { try { fn(); } catch (err) { console.error('scriptmods: listener failed:', err.message); } }
 }
 
@@ -225,14 +370,70 @@ function emit() {
 function appliesFor(id) {
   const contents = getGameContents();
   if (!contents || contents.isDestroyed()) return 'now';
+  const m = manifestOf(installed.get(id));
+  // A mod with a script needs the world the window's preload was given;
+  // game code only needs the next load.
+  if (m && !m.main) return 'reload';
   return exposed.has(id) ? 'reload' : 'restart';
 }
+const gameOpen = () => { const c = getGameContents(); return !!c && !c.isDestroyed(); };
+// Its page script and the live off switch go in (or stop) now.
+const updateGameCode = id => { if (modsApi) modsApi.updateInjection('gamemod:' + id); };
+
+// ---------------------------------------------------------------- startup: the mods folder
+// The one-time move from userData\scriptmods\ (older versions). Run before
+// seedBuiltins and init.
+function prepare() {
+  ensureState();
+  const moved = modFolder.moveOldMods(OLD_DIR, modsRoot);
+  if (!moved) return null;
+  if (moved.moved.length) console.log(`scriptmods: moved ${moved.moved.length} mod(s) from ${OLD_DIR} to ${modsRoot}: ${moved.moved.join(', ')}`);
+  for (const e of moved.errors) console.error('scriptmods: old mod folder not moved:', e);
+  if (moved.removed) console.log('scriptmods: removed the old folder', OLD_DIR);
+  return moved;
+}
+
+// The bundled mods: read once (from the app, or its archive), then put into
+// the mods folder (mod-folder.js seed). legacySettings: the old Performance
+// switches ({ gamePatches, instantPanels }); one that is off turns the
+// matching mods off when they are first put in.
+let bundled = [];
+let bundledIds = new Set();
+function seedBuiltins({ legacySettings = {}, dir = paths.builtinModsDir } = {}) {
+  ensureState();
+  const errors = [];
+  bundled = modFolder.listBundled(dir, trustedKeys(), errors);
+  bundledIds = new Set(bundled.map(b => b.id));
+  for (const e of errors) console.error('scriptmods: bundled mod not read:', e);
+  const legacyOff = id => {
+    const key = modFolder.LEGACY_SETTINGS[id];
+    return !!key && legacySettings[key] === false;
+  };
+  let actions = [];
+  try {
+    fs.mkdirSync(modsRoot, { recursive: true });
+    actions = modFolder.seed({ bundled, modsDir: modsRoot, keys: trustedKeys(), state, legacyOff });
+  } catch (err) {
+    console.error('scriptmods: could not put the bundled mods in the mods folder:', err.message);
+  }
+  saveState();
+  const by = {};
+  for (const a of actions) (by[a.action] = by[a.action] || []).push(a.id);
+  for (const a of actions) if (a.error) console.error(`scriptmods: bundled mod ${a.id}: ${a.error}`);
+  if (actions.length) console.log('scriptmods: bundled mods: ' + Object.entries(by).map(([k, ids]) => `${k} ${ids.join(', ')}`).join('; '));
+  return actions;
+}
+const builtinNote = id => {
+  const b = state.builtins[id];
+  return bundledIds.has(id) && !!b && b.modified === true;
+};
 
 // ---------------------------------------------------------------- API
 function init(options) {
   modsApi = options.mods;
   getGameContents = options.getGameContents || getGameContents;
-  loadState();
+  ensureState();
+  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys });
   scan();
   require('./mod-broker.js').register({
     scriptmods: module.exports, getGameContents, isGamePage: modsApi.isGamePage,
@@ -241,6 +442,8 @@ function init(options) {
   emit();
   const running = [...installed.keys()].filter(id => state.mods[id] && state.mods[id].enabled);
   if (installed.size) console.log(`scriptmods: ${installed.size} installed, ${running.length} on${running.length ? ': ' + running.join(', ') : ''}`);
+  const blocked = [...installed.values()].filter(rec => state.mods[rec.id] && state.mods[rec.id].enabled && blockedBy(rec));
+  for (const rec of blocked) console.warn(`scriptmods: ${rec.id} is on but does not run: ${blockedBy(rec)}`);
 }
 
 function summary(rec) {
@@ -249,12 +452,20 @@ function summary(rec) {
   const m = info ? info.manifest : null;
   const approved = isApproved(entry, info);
   const network = m ? m.network.slice() : [];
+  const builtin = bundledIds.has(rec.id);
   return {
     id: rec.id,
     name: m ? m.name : rec.id,
     version: m ? m.version : '',
     author: m ? m.author : '',
     description: m ? m.description : '',
+    type: m ? m.type : 'Other',
+    details: m ? m.details : '',
+    experimental: !!(m && m.experimental),
+    changesGameCode: !!(m && m.changesGameCode),
+    script: !!(m && m.main),
+    builtin,
+    modifiedBuiltin: builtinNote(rec.id),
     signed: !!(info && info.signed),
     verified: !!(info && info.verified),
     enabled: entry.enabled,
@@ -264,7 +475,8 @@ function summary(rec) {
     networkIgnored: !!info && !info.verified && network.length > 0,
     worker: !!(m && m.worker),
     problem: blockedBy(rec),
-    running: runs(rec.id),
+    // Game code runs in the open game (from its next load, after a change).
+    running: runs(rec.id) || (gameCodeRuns(rec.id) && gameOpen()),
   };
 }
 const list = () => [...installed.values()].sort((a, b) => a.id.localeCompare(b.id)).map(summary);
@@ -280,12 +492,16 @@ async function inspect(file) {
   if (!st.isFile()) throw new ModError('That is not a file.');
   const info = await format.readPackage(source, trustedKeys());
   if (info.signed && !info.verified) throw new ModError('It carries a signature that does not match: it was changed after it was signed, or signed by someone else. It was not installed.');
+  const gameCode = format.gameCodeProblem(info);
+  if (gameCode) throw new ModError(`${gameCode} It was not installed.`);
+  if (!modFolder.isUsableId(info.manifest.id)) throw new ModError(`The id "${info.manifest.id}" is kept for the mods folder's own files; it was not installed.`);
   const problem = syntaxProblem(info);
   if (problem) throw new ModError(problem);
   const m = info.manifest;
   const target = path.join(modsRoot, m.id);
   return {
     id: m.id, name: m.name, version: m.version, author: m.author, description: m.description,
+    type: m.type, details: m.details, experimental: m.experimental, changesGameCode: m.changesGameCode, script: !!m.main,
     signed: info.signed, verified: info.verified, network: m.network.slice(),
     networkIgnored: !info.verified && m.network.length > 0, worker: !!m.worker,
     hash: info.hash, bytes: info.bytes, source, target, exists: fs.existsSync(target),
@@ -307,6 +523,8 @@ async function install(plan) {
   if (!plan || !format.isModId(plan.id)) throw new ModError('Nothing to install.');
   const info = await format.readPackage(plan.source, trustedKeys());
   if (info.hash !== plan.hash || info.manifest.id !== plan.id || info.verified !== plan.verified) throw new ModError('The file changed after it was looked at; it was not installed.');
+  const gameCode = format.gameCodeProblem(info);
+  if (gameCode) throw new ModError(`${gameCode} It was not installed.`);
   const target = path.join(modsRoot, plan.id);
   await fsp.mkdir(modsRoot, { recursive: true });
   const stamp = Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex');
@@ -333,7 +551,10 @@ async function install(plan) {
   // A changed mod is switched off until it is approved again.
   const entry = state.mods[plan.id];
   if (entry && entry.enabled && !isApproved(entry, info)) entry.enabled = false;
+  // A bundled mod's id: the installed one is the player's now.
+  if (state.builtins[plan.id]) state.builtins[plan.id].modified = true;
   saveState();
+  updateGameCode(plan.id);
   emit();
   console.log(`scriptmods: installed ${plan.id} ${info.manifest.version} (${info.verified ? 'verified' : 'unsigned'})`);
   return { id: plan.id, replaced: backedUp, applies: appliesFor(plan.id) };
@@ -346,7 +567,10 @@ async function remove(id) {
   const applies = appliesFor(id);
   delete state.mods[id];
   installed.delete(id);
+  // A bundled mod the player removed is not put back at the next start.
+  if (bundledIds.has(id) || state.builtins[id]) state.builtins[id] = { ...(state.builtins[id] || { seeded: null }), deleted: true, modified: false };
   saveState();
+  updateGameCode(id);
   try { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
   catch (err) { emit(); return { ok: false, error: `The folder could not be removed: ${err.message}`, applies }; }
   emit();
@@ -362,6 +586,7 @@ async function setEnabled(id, on, { confirm = true, parent = null } = {}) {
     const was = entry.enabled;
     entry.enabled = false;
     saveState();
+    updateGameCode(id);             // its off switch, at once
     emit();
     return { ok: true, enabled: false, applies: was ? appliesFor(id) : 'now' };
   }
@@ -371,7 +596,9 @@ async function setEnabled(id, on, { confirm = true, parent = null } = {}) {
   }
   const approved = isApproved(entry, rec.info);
   if (!confirm && !approved) return { ok: false, enabled: false, needsApproval: true, error: 'It has to be approved first.' };
-  if (confirm) {
+  // A bundled mod as the app ships it was approved with the app.
+  const shipped = approved && bundledIds.has(id) && !builtinNote(id) && rec.info.verified;
+  if (confirm && !shipped) {
     const yes = await approvalDialog(parent, id);
     if (!yes) return { ok: false, enabled: entry.enabled, cancelled: true };
     entry.approvedHash = rec.info.hash;
@@ -379,6 +606,7 @@ async function setEnabled(id, on, { confirm = true, parent = null } = {}) {
   }
   entry.enabled = true;
   saveState();
+  updateGameCode(id);
   emit();
   console.log(`scriptmods: ${id} switched on (${rec.info.verified ? 'verified' : 'unsigned'})`);
   return { ok: true, enabled: true, applies: appliesFor(id) };
@@ -429,11 +657,14 @@ const onChange = fn => {
 function showBox(parent, options) {
   return parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
 }
-const asks = ({ worker, network, verified }) => {
-  const lines = [
+const asks = ({ worker, network, verified, script = true, changesGameCode = false }) => {
+  const lines = [];
+  if (changesGameCode) lines.push('- change the game\'s own code and page as they load (only Verified mods may)');
+  if (!script) return lines.join('\n') || '- nothing';
+  lines.push(
     '- read your region, position and the theme in use (read-only)',
     '- add its own display over the game',
-  ];
+  );
   if (worker) lines.push('- run a background worker');
   if (verified) {
     lines.push(network.length
@@ -460,7 +691,9 @@ async function approvalDialog(parent, id) {
       `${head}\nVerified: signed with the Asciiwraps mod key.`,
       s.description && `\n${s.description}`,
       `\nIt can:\n${asks(s)}`,
-      '\nIt runs in the game page, apart from the game\'s own code, and starts when the game next loads.',
+      s.script
+        ? '\nIt runs in the game page, apart from the game\'s own code, and starts when the game next loads.'
+        : '\nIt starts when the game next loads.',
     ].filter(Boolean).join('\n'),
     buttons: ['Turn on', 'Cancel'],
     defaultId: 0,
@@ -517,7 +750,8 @@ async function confirmInstall(parent, plan) {
 // and world. Mods switched on later (before a reload) then already have
 // their bridge.
 function preloadArgument() {
-  const listForPreload = [...installed.values()].map(rec => ({ id: rec.id, world: rec.world }));
+  // Mods without a script (game code only) need no world or bridge.
+  const listForPreload = [...installed.values()].filter(rec => !rec.info || rec.info.manifest.main).map(rec => ({ id: rec.id, world: rec.world }));
   for (const { id } of listForPreload) exposed.add(id);
   // Mods can run from now on, so the state feed's reader is needed.
   if (modsApi && modsApi.setStateFeed) modsApi.setStateFeed(anyRunning());
@@ -531,6 +765,7 @@ function runnable(id) {
   if (!rec) return { ok: false, reason: 'the mod is not installed' };
   const why = blockedBy(rec);
   if (why) return { ok: false, reason: why };
+  if (!rec.info.manifest.main) return { ok: false, reason: 'the mod has no script' };
   const entry = state.mods[id];
   if (!entry || !entry.enabled) return { ok: false, reason: 'the mod is switched off' };
   if (!isApproved(entry, rec.info)) return { ok: false, reason: 'the mod has not been approved in its current form' };
@@ -552,7 +787,8 @@ function installablePath(p) {
 }
 
 module.exports = {
-  init, list, inspect, install, remove, setEnabled, getAllowUnsigned, setAllowUnsigned, onChange,
+  prepare, seedBuiltins, init, list, inspect, install, remove, setEnabled, getAllowUnsigned, setAllowUnsigned, onChange,
   confirmInstall, approvalDialog,
   preloadArgument, runnable, anyRunning, themeChanged, installablePath, trustedKeys, ModError, EXTENSION,
+  activePatches, perfOffKeys, modsDir: modsRoot,
 };

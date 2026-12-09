@@ -1,40 +1,70 @@
 'use strict';
 /* The .asciimod format: reading, checking and the signed message. Kept free
-   of Electron, so the app (scriptmods.js), the signing script
-   (scripts/sign-mod.js) and plain-node tests (scripts/scriptmod-tests.js)
-   share exactly the same code.
+   of Electron, so the app (scriptmods.js), the signing scripts
+   (scripts/sign-mod.js, scripts/build-builtin-mods.js) and plain-node tests
+   (scripts/scriptmod-tests.js) share exactly the same code.
 
    An .asciimod file is a zip (read with pack-install.js's own zip reader and
    all its checks) holding, at its top and nothing else:
-     manifest.json   { format: 1, id, name, version, author, description,
-                       main: "mod.js", worker?: "worker.js",
+     manifest.json   format 1: { format: 1, id, name, version, author,
+                       description, main: "mod.js", worker?: "worker.js",
                        network?: ["https://api.example.com", "wss://..."] }
-     the scripts     only the .js files the manifest names (main, worker)
+                     format 2: the same, plus
+                       type: "Game Optimization" | "Interface" | "Utility" | "Other"  (required)
+                       details?: longer text, defaultEnabled?: bool,
+                       experimental?: bool, offKey?: "lazyState" or ["a", "b"],
+                       patches?: "patches.json", page?: "page.js",
+                       pageOff?: "<short stop code>", css?: "style.css"
+                     and "main" becomes optional (a mod names at least one of
+                     main, patches, page and css).
+     the files       only the files the manifest names (main, worker,
+                     patches, page, css)
      signature.txt   optional: base64 Ed25519 signature (signed mods)
 
    The signed message is
-     "asciimod-v1\n"
+     "asciimod-v1\n" (format 1) or "asciimod-v2\n" (format 2)
      + sha256 hex of the canonical manifest JSON (keys sorted at every level,
        no whitespace) + "\n"
-     + for each script, sorted by name: "<name>\t<sha256 hex>\n"
-   so a signature covers the scripts and the whole manifest, its network list
+     + for each file the manifest names, sorted by name: "<name>\t<sha256 hex>\n"
+   so a signature covers every file and the whole manifest, its network list
    included. The hash of that message (messageHash) is what the player
-   approves; a mod that changes in any way must be approved again. */
+   approves; a mod that changes in any way must be approved again.
+
+   Trust rule: patches, page and css change the game's own code or page
+   (changesGameCode). Only a mod whose signature verifies against a trusted
+   key may do that; the app refuses to install any other such mod and never
+   runs those parts (gameCodeProblem). */
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const policy = require('./mod-policy.js');
 
-const FORMAT = 1;
+const FORMAT = 2;                   // the newest; 1 is still read
+const FORMATS = [1, 2];
 const MAGIC = 'asciimod-v1\n';
+const MAGIC_V2 = 'asciimod-v2\n';
 const MANIFEST = 'manifest.json';
 const SIGNATURE = 'signature.txt';
 const ID = /^[a-z0-9][a-z0-9_-]{1,47}$/;
-const SCRIPT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.js$/;
+const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.(js|json|css)$/;
 const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
-const LIMITS = { manifest: 64 * 1024, script: 2 * 1024 * 1024, total: 4 * 1024 * 1024, signature: 1024, network: 16, entries: 4 };
-const FIELDS = new Set(['format', 'id', 'name', 'version', 'author', 'description', 'main', 'worker', 'network', 'license', 'homepage']);
+// What the "__asciilandsPerfOff" part a mod checks may be called: a plain
+// property name (camelCase, as the game patches use).
+const OFF_KEY = /^[a-z][A-Za-z0-9]{0,40}$/;
+const TYPES = ['Game Optimization', 'Interface', 'Utility', 'Other'];
+const LIMITS = {
+  manifest: 64 * 1024, script: 2 * 1024 * 1024, total: 4 * 1024 * 1024, signature: 1024, network: 16, entries: 7,
+  details: 4000, pageOff: 4000,
+  patches: 64, edits: 64, find: 64 * 1024, replace: 512 * 1024,
+};
+const FIELDS_V1 = ['format', 'id', 'name', 'version', 'author', 'description', 'main', 'worker', 'network', 'license', 'homepage'];
+const FIELDS = {
+  1: new Set(FIELDS_V1),
+  2: new Set([...FIELDS_V1, 'type', 'details', 'defaultEnabled', 'experimental', 'offKey', 'patches', 'page', 'pageOff', 'css']),
+};
+// The files a manifest can name, and the extension each must have.
+const FILE_KINDS = { main: '.js', worker: '.js', patches: '.json', page: '.js', css: '.css' };
 
 class ModError extends Error {}
 const refuse = message => { throw new ModError(message); };
@@ -58,10 +88,12 @@ function canonicalJson(value) {
   return refuse('manifest.json holds a value JSON cannot hold.');
 }
 
-// scripts: { name: Buffer|string }. Returns the message as a Buffer.
+// files: { name: Buffer|string }, every file the manifest names. Returns
+// the message as a Buffer. The prefix follows the manifest's format.
 function signedMessage(manifest, scripts) {
   const names = Object.keys(scripts).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  let text = MAGIC + sha256(canonicalJson(manifest)) + '\n';
+  const magic = manifest && manifest.format === 2 ? MAGIC_V2 : MAGIC;
+  let text = magic + sha256(canonicalJson(manifest)) + '\n';
   for (const name of names) text += `${name}\t${sha256(scripts[name])}\n`;
   return Buffer.from(text, 'utf8');
 }
@@ -106,17 +138,25 @@ const text = (v, field, most, required) => {
   return s;
 };
 const isModId = id => typeof id === 'string' && ID.test(id) && !DEVICE.test(id);
-const isScriptName = name => typeof name === 'string' && SCRIPT.test(name) && !DEVICE.test(name.slice(0, -3));
+const isFileName = (name, ext) => typeof name === 'string' && FILE_NAME.test(name) && !DEVICE.test(name.slice(0, name.lastIndexOf('.')))
+  && (!ext || name.toLowerCase().endsWith(ext) && name.endsWith(ext));
+const isScriptName = name => isFileName(name, '.js');
+const flag = (v, field) => {
+  if (v === undefined) return false;
+  if (typeof v !== 'boolean') refuse(`manifest.json: "${field}" must be true or false.`);
+  return v;
+};
 
 // The manifest, checked: returns a clean copy (the signed message is made
 // from the manifest as written, not from this copy).
 function validateManifest(manifest) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) refuse('manifest.json must be an object ({ ... }).');
-  for (const key of Object.keys(manifest)) if (!FIELDS.has(key)) refuse(`manifest.json has a field this app does not know: "${short(key)}".`);
-  if (manifest.format !== FORMAT) refuse(`manifest.json must say "format": ${FORMAT}.`);
+  if (!FORMATS.includes(manifest.format)) refuse(`manifest.json must say "format": ${FORMATS.join(' or ')}.`);
+  const v2 = manifest.format === 2;
+  for (const key of Object.keys(manifest)) if (!FIELDS[manifest.format].has(key)) refuse(`manifest.json has a field this app does not know: "${short(key)}".`);
   if (!isModId(manifest.id)) refuse('manifest.json: "id" must be 2 to 48 lower-case letters, digits, "_" or "-", starting with a letter or digit.');
   const out = {
-    format: FORMAT,
+    format: manifest.format,
     id: manifest.id,
     name: text(manifest.name, 'name', 80, true),
     version: text(manifest.version, 'version', 32, true),
@@ -124,14 +164,62 @@ function validateManifest(manifest) {
     description: text(manifest.description, 'description', 1000, false),
     license: text(manifest.license, 'license', 80, false),
     homepage: text(manifest.homepage, 'homepage', 200, false),
-    main: manifest.main,
+    // Format 1 had no type: it reads as "Other".
+    type: 'Other',
+    details: '',
+    defaultEnabled: false,
+    experimental: false,
+    offKey: null,                   // the first of offKeys (or null)
+    offKeys: [],
+    main: manifest.main === undefined && v2 ? null : manifest.main,
     worker: manifest.worker === undefined ? null : manifest.worker,
+    patches: null,
+    page: null,
+    pageOff: '',
+    css: null,
     network: [],
+    changesGameCode: false,
   };
-  if (!isScriptName(out.main)) refuse('manifest.json: "main" must name a .js file at the top of the mod (letters, digits, "_" or "-").');
+  if (v2) {
+    if (manifest.type === undefined) refuse(`manifest.json needs a "type": one of ${TYPES.map(t => `"${t}"`).join(', ')}.`);
+    if (!TYPES.includes(manifest.type)) refuse(`manifest.json: "type" must be one of ${TYPES.map(t => `"${t}"`).join(', ')}.`);
+    out.type = manifest.type;
+    out.details = text(manifest.details, 'details', LIMITS.details, false);
+    out.defaultEnabled = flag(manifest.defaultEnabled, 'defaultEnabled');
+    out.experimental = flag(manifest.experimental, 'experimental');
+    if (manifest.offKey !== undefined) {
+      // One name, or a list of up to 8 (a mod whose patches check several).
+      const list = Array.isArray(manifest.offKey) ? manifest.offKey : [manifest.offKey];
+      const bad = !list.length || list.length > 8 || new Set(list).size !== list.length
+        || list.some(k => typeof k !== 'string' || !OFF_KEY.test(k) || k === 'all');
+      if (bad) refuse('manifest.json: "offKey" must be a name (or a list of up to 8 different names) of 1 to 41 letters and digits, starting with a lower-case letter (not "all").');
+      out.offKeys = list.slice();
+      out.offKey = list[0];
+    }
+    for (const kind of ['patches', 'page', 'css']) {
+      if (manifest[kind] === undefined) continue;
+      if (!isFileName(manifest[kind], FILE_KINDS[kind])) refuse(`manifest.json: "${kind}" must name a ${FILE_KINDS[kind]} file at the top of the mod (letters, digits, "_" or "-").`);
+      out[kind] = manifest[kind];
+    }
+    if (manifest.pageOff !== undefined) {
+      if (out.page === null) refuse('manifest.json: "pageOff" needs a "page".');
+      if (typeof manifest.pageOff !== 'string') refuse('manifest.json: "pageOff" must be text (a short script).');
+      if (manifest.pageOff.length > LIMITS.pageOff) refuse(`manifest.json: "pageOff" is longer than ${LIMITS.pageOff} characters.`);
+      if (/[\x00-\x08\x0b-\x1f\x7f]/.test(manifest.pageOff)) refuse('manifest.json: "pageOff" holds control characters.');
+      out.pageOff = manifest.pageOff;
+    }
+    out.changesGameCode = !!(out.patches || out.page || out.css);
+    if (out.main === null && !out.changesGameCode) refuse('manifest.json must name at least one of "main", "patches", "page" and "css".');
+  }
+  if (out.main !== null && !isScriptName(out.main)) refuse('manifest.json: "main" must name a .js file at the top of the mod (letters, digits, "_" or "-").');
   if (out.worker !== null) {
     if (!isScriptName(out.worker)) refuse('manifest.json: "worker" must name a .js file at the top of the mod.');
-    if (out.worker.toLowerCase() === out.main.toLowerCase()) refuse('manifest.json: "worker" and "main" must be different files.');
+    if (out.main === null) refuse('manifest.json: "worker" needs a "main".');
+  }
+  const named = fileNames(out).map(n => n.toLowerCase());
+  if (new Set(named).size !== named.length) {
+    if (out.worker && out.worker.toLowerCase() === out.main.toLowerCase()) refuse('manifest.json: "worker" and "main" must be different files.');
+    refuse('manifest.json names the same file twice.');
   }
   if (manifest.network !== undefined) {
     if (!Array.isArray(manifest.network)) refuse('manifest.json: "network" must be a list of addresses.');
@@ -144,7 +232,56 @@ function validateManifest(manifest) {
   }
   return out;
 }
-const scriptNames = m => (m.worker ? [m.main, m.worker] : [m.main]);
+// Every file a (checked) manifest names, in a fixed order.
+const fileNames = m => Object.keys(FILE_KINDS).map(kind => m[kind]).filter(Boolean);
+const scriptNames = fileNames;
+
+// ---------------------------------------------------------------- patches.json
+// [{ id, file, edits: [{ find, replace }], append? }], checked strictly.
+// file: "game_web_app.js" or "browserlands/<name>.js". Returns a clean copy.
+const PATCH_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const PATCH_FILE = /^(game_web_app\.js|browserlands\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.js)$/;
+function validatePatches(value, name = 'patches.json') {
+  if (!Array.isArray(value)) refuse(`${name} must be a list ([ ... ]) of patches.`);
+  if (!value.length) refuse(`${name} holds no patches.`);
+  if (value.length > LIMITS.patches) refuse(`${name} holds more than ${LIMITS.patches} patches.`);
+  const ids = new Set();
+  return value.map((patch, i) => {
+    const where = `${name}, patch ${i + 1}`;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) refuse(`${where} must be an object.`);
+    for (const key of Object.keys(patch)) if (!['id', 'file', 'edits', 'append'].includes(key)) refuse(`${where} has a field this app does not know: "${short(key)}".`);
+    if (typeof patch.id !== 'string' || !PATCH_ID.test(patch.id)) refuse(`${where}: "id" must be 1 to 48 lower-case letters, digits or "-".`);
+    if (ids.has(patch.id)) refuse(`${name} has the patch id "${patch.id}" twice.`);
+    ids.add(patch.id);
+    if (typeof patch.file !== 'string' || !PATCH_FILE.test(patch.file)) refuse(`${where}: "file" must be "game_web_app.js" or "browserlands/<name>.js".`);
+    if (!Array.isArray(patch.edits) || !patch.edits.length) refuse(`${where}: "edits" must be a list of at least one { "find", "replace" }.`);
+    if (patch.edits.length > LIMITS.edits) refuse(`${where} has more than ${LIMITS.edits} edits.`);
+    const edits = patch.edits.map((edit, j) => {
+      const at = `${where}, edit ${j + 1}`;
+      if (!edit || typeof edit !== 'object' || Array.isArray(edit)) refuse(`${at} must be an object.`);
+      for (const key of Object.keys(edit)) if (key !== 'find' && key !== 'replace') refuse(`${at} has a field this app does not know: "${short(key)}".`);
+      if (typeof edit.find !== 'string' || !edit.find) refuse(`${at}: "find" must be text that is not empty.`);
+      if (edit.find.length > LIMITS.find) refuse(`${at}: "find" is longer than ${LIMITS.find} characters.`);
+      if (typeof edit.replace !== 'string') refuse(`${at}: "replace" must be text.`);
+      if (edit.replace.length > LIMITS.replace) refuse(`${at}: "replace" is longer than ${LIMITS.replace} characters.`);
+      return { find: edit.find, replace: edit.replace };
+    });
+    const out = { id: patch.id, file: patch.file, edits };
+    if (patch.append !== undefined) {
+      if (typeof patch.append !== 'string') refuse(`${where}: "append" must be text.`);
+      if (patch.append.length > LIMITS.replace) refuse(`${where}: "append" is longer than ${LIMITS.replace} characters.`);
+      out.append = patch.append;
+    }
+    return out;
+  });
+}
+
+// Why a mod's game-code parts may not run (or be installed), or null.
+const GAME_CODE_REFUSAL = 'Only Verified mods may change the game\'s code';
+function gameCodeProblem(info) {
+  if (!info || !info.manifest.changesGameCode || info.verified) return null;
+  return `${GAME_CODE_REFUSAL}: it names ${['patches', 'page', 'css'].filter(k => info.manifest[k]).map(k => `"${k}"`).join(', ')}, but it is not signed with a trusted key.`;
+}
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 function parseManifest(bytes) {
@@ -154,18 +291,26 @@ function parseManifest(bytes) {
   return value;
 }
 function checkScriptText(name, bytes) {
-  try { decoder.decode(bytes); } catch { refuse(`${name} is not UTF-8 text.`); }
+  try { return decoder.decode(bytes); } catch { return refuse(`${name} is not UTF-8 text.`); }
+}
+function parsePatchesFile(name, bytes) {
+  let value;
+  try { value = JSON.parse(decoder.decode(bytes).replace(/^\uFEFF/, '')); }
+  catch (err) { return refuse(`${name} is not valid UTF-8 JSON: ${short(err.message)}`); }
+  return validatePatches(value, name);
 }
 
 // What a mod is, from its parts. raw: the parsed manifest as written;
-// scripts: { name: Buffer }; signature: text or null.
+// scripts: { name: Buffer }, every file it names; signature: text or null.
+// patches: the checked patches.json, or null.
 function describe(raw, scripts, signature, keys) {
   const manifest = validateManifest(raw);
   const message = signedMessage(raw, scripts);
   const signed = signature !== null && signature !== undefined;
   const verified = signed && verifySignature(message, signature, keys);
+  const patches = manifest.patches ? parsePatchesFile(manifest.patches, scripts[manifest.patches]) : null;
   return {
-    manifest, scripts, signature: signed ? String(signature).trim() : null,
+    manifest, scripts, files: scripts, patches, signature: signed ? String(signature).trim() : null,
     signed, verified, message, hash: messageHash(message),
   };
 }
@@ -181,7 +326,7 @@ async function readPackage(file, keys) {
     try { index = await zip.readZipIndex(fh); }
     catch (err) { return refuse(String(err && err.message || err)); }
     const { entries, fileSize } = index;
-    if (entries.length > LIMITS.entries) refuse(`It holds ${entries.length} entries; an .asciimod holds only manifest.json, its scripts and signature.txt.`);
+    if (entries.length > LIMITS.entries) refuse(`It holds ${entries.length} entries; an .asciimod holds only manifest.json, the files it names and signature.txt.`);
     const byName = new Map();
     for (const e of entries) {
       if (e.dir || e.name.includes('/')) refuse(`"${short(e.name)}" is in a folder; an .asciimod keeps its files at the top.`);
@@ -204,8 +349,8 @@ async function readPackage(file, keys) {
       if (e.name === MANIFEST || e.name === SIGNATURE) continue;
       if (!wanted.includes(e.name)) {
         refuse(path.extname(e.name).toLowerCase() === '.js'
-          ? `${e.name} is a script the manifest does not name; only "main" and "worker" are allowed.`
-          : `${e.name} is not allowed in an .asciimod (only manifest.json, the scripts it names and signature.txt).`);
+          ? `${e.name} is a script the manifest does not name; only the files it names ("main", "worker", "page") are allowed.`
+          : `${e.name} is not allowed in an .asciimod (only manifest.json, the files it names and signature.txt).`);
       }
     }
     const scripts = {};
@@ -214,7 +359,7 @@ async function readPackage(file, keys) {
       const e = entries.find(x => x.name === name);
       if (!e) refuse(`The manifest names ${name}, which is not in it.`);
       total += e.size;
-      if (total > LIMITS.total) refuse(`Its scripts are larger than ${LIMITS.total / 1048576} MB.`);
+      if (total > LIMITS.total) refuse(`Its files are larger than ${LIMITS.total / 1048576} MB.`);
       scripts[name] = await read(e, LIMITS.script);
       checkScriptText(name, scripts[name]);
     }
@@ -226,7 +371,8 @@ async function readPackage(file, keys) {
 
 // An installed mod's folder, or the folder sign-mod.js packs. Only
 // manifest.json, signature.txt (unless withoutSignature) and the named
-// scripts are read; anything else in the folder is ignored.
+// files are read; anything else in the folder (patches.src.js, notes) is
+// ignored.
 function readFolder(dir, keys, { withoutSignature = false } = {}) {
   const readLimited = (name, most) => {
     const file = path.join(dir, name);
@@ -241,9 +387,12 @@ function readFolder(dir, keys, { withoutSignature = false } = {}) {
   const raw = parseManifest(rawBytes);
   const manifest = validateManifest(raw);
   const scripts = {};
+  let total = 0;
   for (const name of scriptNames(manifest)) {
     try { scripts[name] = readLimited(name, LIMITS.script); }
     catch (err) { refuse(err instanceof ModError ? err.message : `The manifest names ${name}, which is missing.`); }
+    total += scripts[name].length;
+    if (total > LIMITS.total) refuse(`Its files are larger than ${LIMITS.total / 1048576} MB.`);
     checkScriptText(name, scripts[name]);
   }
   let signature = null;
@@ -255,7 +404,8 @@ function readFolder(dir, keys, { withoutSignature = false } = {}) {
 }
 
 module.exports = {
-  FORMAT, MAGIC, MANIFEST, SIGNATURE, LIMITS, ModError,
+  FORMAT, FORMATS, MAGIC, MAGIC_V2, MANIFEST, SIGNATURE, LIMITS, TYPES, OFF_KEY, ModError, GAME_CODE_REFUSAL,
   canonicalJson, signedMessage, messageHash, verifySignature, sign, publicKeys,
-  validateManifest, scriptNames, isModId, isScriptName, readPackage, readFolder, describe, sha256,
+  validateManifest, validatePatches, gameCodeProblem, fileNames, scriptNames, isModId, isScriptName, isFileName,
+  readPackage, readFolder, describe, sha256,
 };

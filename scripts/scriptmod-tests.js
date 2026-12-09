@@ -1,8 +1,10 @@
 'use strict';
 /* Tests for script mods: the .asciimod format and its signature
-   (src/scriptmod-format.js), the broker's address policy and the backstop's
-   list (src/mod-policy.js), and the leak check's private-key rule. Plain
-   node, no Electron. Run by scripts/check.js (npm run check).
+   (src/scriptmod-format.js), format 2 (type, patches.json, page, css and the
+   trust rule), the mods folder's seeding of bundled mods and the move of the
+   old scriptmods folder (src/mod-folder.js), the broker's address policy and
+   the backstop's list (src/mod-policy.js), and the leak check's private-key
+   rule. Plain node, no Electron. Run by scripts/check.js (npm run check).
 
    Every key here is made fresh for the run (crypto.generateKeyPairSync);
    the real signing key is never read. */
@@ -12,6 +14,7 @@ const path = require('path');
 const crypto = require('crypto');
 const format = require('../src/scriptmod-format.js');
 const policy = require('../src/mod-policy.js');
+const modFolder = require('../src/mod-folder.js');
 const { zipEntries } = require('./zip.js');
 
 const results = { passed: 0, failed: 0 };
@@ -171,7 +174,8 @@ async function tests() {
     await refused(() => unsigned({ ...MANIFEST, worker: 'mod.js' }), /different/);
   });
   await test('format, unknown fields and missing fields are refused', async () => {
-    await refused(() => unsigned({ ...MANIFEST, format: 2 }), /format/);
+    await refused(() => unsigned({ ...MANIFEST, format: 3 }), /format/);
+    await refused(() => unsigned({ ...MANIFEST, format: '1' }), /format/);
     await refused(() => unsigned({ ...MANIFEST, permissions: ['all'] }), /does not know/);
     const { name, ...noName } = MANIFEST;
     await refused(() => unsigned(noName), /"name"/);
@@ -194,6 +198,9 @@ async function tests() {
     fs.writeFileSync(file, 'just text, not a zip at all');
     await refused(() => format.readPackage(file, keys), /zip/);
   });
+
+  await formatTwo(key, other, keys);
+  await seeding(key, other);
 
   // ---------------------------------------------------------------- URL policy
   const declared = ['https://example.com', 'wss://ws.example.com'];
@@ -274,6 +281,238 @@ async function tests() {
     assert(!leak.report(leak.check(app)).failed, 'clean folder failed');
     fs.writeFileSync(path.join(app, 'resources', 'key.bin'), Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(key.privateKey.export({ type: 'pkcs8', format: 'pem' }))]));
     assert(leak.report(leak.check(app)).failed, 'a private key was not found');
+  });
+}
+
+// ---------------------------------------------------------------- format 2
+const PATCHES = [
+  { id: 'one', file: 'game_web_app.js', edits: [{ find: 'var a = 1;', replace: 'var a = 2;' }] },
+  { id: 'two', file: 'browserlands/ui-game.js', edits: [{ find: 'x()', replace: 'y()' }, { find: 'z', replace: '' }], append: '\n;window.__t = 1;' },
+];
+const V2 = {
+  format: 2, id: 'opt-mod', name: 'Opt Mod', version: '1.0.0', author: 'tester', type: 'Game Optimization',
+  description: 'A test.', details: 'Longer\ntext.', defaultEnabled: true, offKey: 'optMod',
+  patches: 'patches.json', page: 'page.js', pageOff: 'window.__optOff = true;', css: 'style.css',
+};
+const V2_FILES = {
+  'patches.json': Buffer.from(JSON.stringify(PATCHES, null, 2)),
+  'page.js': Buffer.from('window.__opt = 1;\n'),
+  'style.css': Buffer.from('#x { contain: strict; }\n'),
+};
+
+async function formatTwo(key, other, keys) {
+  const pkg = (manifest, files, privateKey, extra = []) => format.readPackage(writeMod(signedEntries(manifest, files, privateKey, extra)), keys);
+
+  await test('v2: a signed optimization mod verifies, with its type, details and patches read', async () => {
+    const info = await pkg(V2, V2_FILES, key.privateKey);
+    assert(info.verified, 'not verified');
+    const m = info.manifest;
+    assert(m.type === 'Game Optimization' && m.details === 'Longer\ntext.' && m.defaultEnabled === true && m.experimental === false, JSON.stringify(m));
+    assert(m.offKey === 'optMod' && m.main === null && m.changesGameCode === true && m.pageOff === 'window.__optOff = true;', JSON.stringify(m));
+    assert(info.patches.length === 2 && info.patches[1].append === '\n;window.__t = 1;' && info.patches[1].edits[1].replace === '', JSON.stringify(info.patches));
+    assert(!format.gameCodeProblem(info), 'a verified mod may change the game code');
+  });
+  await test('v2: the message is "asciimod-v2", the manifest hash, then every named file, sorted', () => {
+    const lines = format.signedMessage(V2, V2_FILES).toString().split('\n');
+    assert(lines[0] === 'asciimod-v2', lines[0]);
+    assert(lines[1] === format.sha256(format.canonicalJson(V2)), 'manifest hash');
+    assert(lines[2] === 'page.js\t' + format.sha256(V2_FILES['page.js']), lines[2]);
+    assert(lines[3] === 'patches.json\t' + format.sha256(V2_FILES['patches.json']), lines[3]);
+    assert(lines[4] === 'style.css\t' + format.sha256(V2_FILES['style.css']), lines[4]);
+    assert(lines[5] === '' && lines.length === 6, 'ends with one newline');
+    assert(format.signedMessage(MANIFEST, SCRIPTS).toString().startsWith('asciimod-v1\n'), 'v1 keeps its prefix');
+  });
+  await test('v2: type is required and must be one of the four', async () => {
+    const { type, ...noType } = V2;
+    await refused(() => pkg(noType, V2_FILES, key.privateKey), /"type"/);
+    await refused(() => pkg({ ...V2, type: 'Cheats' }, V2_FILES, key.privateKey), /"type"/);
+    for (const t of format.TYPES) assert((await pkg({ ...V2, type: t }, V2_FILES, key.privateKey)).manifest.type === t, t);
+  });
+  await test('v1: no type reads as "Other"; the v2 fields are unknown in v1', async () => {
+    const info = await format.readPackage(writeMod(signedEntries(MANIFEST, SCRIPTS, key.privateKey)), keys);
+    assert(info.manifest.type === 'Other' && info.verified && !info.manifest.changesGameCode, JSON.stringify(info.manifest));
+    for (const field of ['type', 'details', 'patches', 'offKey']) await refused(() => pkg({ ...MANIFEST, [field]: 'x' }, SCRIPTS, null), /does not know/);
+  });
+  const tamper = async name => {
+    const message = format.signedMessage(V2, V2_FILES);
+    const files = { ...V2_FILES, [name]: Buffer.concat([V2_FILES[name], Buffer.from(name === 'patches.json' ? ' ' : '\n/* changed */\n')]) };
+    const entries = [
+      { name: 'manifest.json', data: JSON.stringify(V2) },
+      ...Object.entries(files).map(([n, data]) => ({ name: n, data })),
+      { name: 'signature.txt', data: format.sign(message, key.privateKey) },
+    ];
+    return format.readPackage(writeMod(entries), keys);
+  };
+  for (const name of Object.keys(V2_FILES)) {
+    await test(`v2: tampering with ${name} breaks the signature, and its game code may not run`, async () => {
+      const info = await tamper(name);
+      assert(info.signed && !info.verified, 'still verified');
+      assert(/Only Verified mods may change the game's code/.test(format.gameCodeProblem(info) || ''), 'no game-code problem');
+    });
+  }
+  await test('v2: an installed folder signs over every named file (readFolder)', async () => {
+    const dir = path.join(scratch, 'installed-v2');
+    fs.mkdirSync(dir);
+    for (const e of signedEntries(V2, V2_FILES, key.privateKey)) fs.writeFileSync(path.join(dir, e.name), e.data);
+    fs.writeFileSync(path.join(dir, 'patches.src.js'), 'module.exports = [];');   // not named: ignored
+    assert(format.readFolder(dir, keys).verified, 'not verified');
+    fs.appendFileSync(path.join(dir, 'page.js'), '// edited\n');
+    assert(!format.readFolder(dir, keys).verified, 'still verified after editing page.js');
+  });
+  await test('trust rule: an unsigned or untrusted mod with patches, page or css is refused', async () => {
+    const msg = /Only Verified mods may change the game's code/;
+    assert(msg.test(format.gameCodeProblem(await pkg(V2, V2_FILES, null))), 'unsigned');
+    assert(msg.test(format.gameCodeProblem(await pkg(V2, V2_FILES, other.privateKey))), 'another key');
+    for (const kind of ['patches', 'page', 'css']) {
+      const only = { format: 2, id: 'one-part', name: 'One', version: '1', author: 'a', type: 'Other', [kind]: V2[kind] };
+      const info = await pkg(only, { [V2[kind]]: V2_FILES[V2[kind]] }, null);
+      assert(msg.test(format.gameCodeProblem(info) || ''), kind + ' alone');
+    }
+    const script = { format: 2, id: 'script-only', name: 'S', version: '1', author: 'a', type: 'Interface', main: 'mod.js' };
+    assert(format.gameCodeProblem(await pkg(script, { 'mod.js': SCRIPTS['mod.js'] }, null)) === null, 'an unsigned script-only v2 mod is not a game-code mod');
+  });
+  await test('v2: file names, offKey, pageOff and the parts a mod needs', async () => {
+    await refused(() => pkg({ ...V2, patches: 'patches.js' }, V2_FILES, null), /"patches"/);
+    await refused(() => pkg({ ...V2, css: '../style.css' }, V2_FILES, null), /"css"/);
+    await refused(() => pkg({ ...V2, page: 'page.JS' }, V2_FILES, null), /"page"/);
+    for (const offKey of ['Opt', 'opt-mod', 'all', '', 5, 'a'.repeat(42), [], ['a', 'a'], ['a', 'B'], Array.from({ length: 9 }, (_, i) => 'k' + i)]) {
+      await refused(() => pkg({ ...V2, offKey }, V2_FILES, null), /"offKey"/);
+    }
+    const two = (await pkg({ ...V2, offKey: ['menuClose', 'timers'] }, V2_FILES, key.privateKey)).manifest;
+    assert(two.offKeys.join() === 'menuClose,timers' && two.offKey === 'menuClose', JSON.stringify(two.offKeys));
+    assert((await pkg(V2, V2_FILES, key.privateKey)).manifest.offKeys.join() === 'optMod', 'one name: a list of one');
+    const { page, ...noPage } = V2;
+    await refused(() => pkg(noPage, { 'patches.json': V2_FILES['patches.json'], 'style.css': V2_FILES['style.css'] }, null), /"pageOff" needs a "page"/);
+    await refused(() => pkg({ ...V2, pageOff: 'x'.repeat(format.LIMITS.pageOff + 1) }, V2_FILES, null), /"pageOff"/);
+    await refused(() => pkg({ ...V2, defaultEnabled: 'yes' }, V2_FILES, null), /"defaultEnabled"/);
+    await refused(() => pkg({ ...V2, details: 'x'.repeat(format.LIMITS.details + 1) }, V2_FILES, null), /"details"/);
+    const bare = { format: 2, id: 'bare', name: 'B', version: '1', author: 'a', type: 'Other' };
+    await refused(() => pkg(bare, {}, null), /at least one/);
+    await refused(() => pkg({ ...bare, worker: 'w.js' , css: 'style.css' }, { 'w.js': Buffer.from('1'), 'style.css': V2_FILES['style.css'] }, null), /"worker" needs a "main"/);
+    await refused(() => pkg({ ...bare, main: 'page.js', page: 'page.js' }, { 'page.js': V2_FILES['page.js'] }, null), /same file twice/);
+    await refused(() => pkg(V2, V2_FILES, null, [{ name: 'extra.css', data: 'x' }]), /not allowed/);
+  });
+  await test('patches.json: checked strictly', async () => {
+    const bad = [
+      [{}, /must be a list/], [[], /no patches/],
+      [[{ ...PATCHES[0], id: 'Bad_Id' }], /"id"/], [[{ ...PATCHES[0], id: '' }], /"id"/],
+      [[PATCHES[0], { ...PATCHES[1], id: 'one' }], /twice/],
+      [[{ ...PATCHES[0], file: '../game_web_app.js' }], /"file"/], [[{ ...PATCHES[0], file: 'browserlands/a/b.js' }], /"file"/],
+      [[{ ...PATCHES[0], file: 'other.js' }], /"file"/], [[{ ...PATCHES[0], file: 'browserlands/x.json' }], /"file"/],
+      [[{ ...PATCHES[0], file: 'browserlands/.js' }], /"file"/],
+      [[{ ...PATCHES[0], edits: [] }], /"edits"/], [[{ ...PATCHES[0], edits: 'x' }], /"edits"/],
+      [[{ ...PATCHES[0], edits: [{ find: '', replace: 'x' }] }], /"find"/],
+      [[{ ...PATCHES[0], edits: [{ find: 'x' }] }], /"replace"/],
+      [[{ ...PATCHES[0], edits: [{ find: 'x', replace: 'y', flags: 'g' }] }], /does not know/],
+      [[{ ...PATCHES[0], match: '.*' }], /does not know/],
+      [[{ ...PATCHES[0], append: 5 }], /"append"/],
+      [[{ ...PATCHES[0], edits: [{ find: 'x'.repeat(format.LIMITS.find + 1), replace: '' }] }], /"find" is longer/],
+      [Array.from({ length: format.LIMITS.patches + 1 }, (_, i) => ({ ...PATCHES[0], id: 'p' + i })), /more than/],
+    ];
+    for (const [value, pattern] of bad) await refused(() => format.validatePatches(value), pattern);
+    assert(JSON.stringify(format.validatePatches(PATCHES)) === JSON.stringify(PATCHES), 'a good list changes');
+    await refused(() => pkg(V2, { ...V2_FILES, 'patches.json': Buffer.from('[{ nope') }, key.privateKey), /not valid/);
+    await refused(() => pkg(V2, { ...V2_FILES, 'patches.json': Buffer.from(JSON.stringify([{ ...PATCHES[0], file: 'x.js' }])) }, key.privateKey), /"file"/);
+  });
+}
+
+// ---------------------------------------------------------------- the mods folder
+async function seeding(key, other) {
+  const keys = [key.publicPem];
+  const root = path.join(scratch, 'seed');
+  const bundledDir = path.join(root, 'bundled');
+  const modsDir = path.join(root, 'mods');
+  const writeBundled = (id, version, { defaultEnabled = true, page = 'window.__x = 1;\n', signWith = key.privateKey } = {}) => {
+    const manifest = { format: 2, id, name: id, version, author: 'tester', type: 'Game Optimization', defaultEnabled, offKey: 'k' + id.replace(/[^a-z]/g, ''), page: 'page.js', patches: 'patches.json' };
+    const files = { 'page.js': Buffer.from(page), 'patches.json': Buffer.from(JSON.stringify(PATCHES)) };
+    const dir = path.join(bundledDir, id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    for (const e of signedEntries(manifest, files, signWith)) fs.writeFileSync(path.join(dir, e.name), e.data);
+    fs.writeFileSync(path.join(dir, 'patches.src.js'), '// source, not copied');
+  };
+  const state = { mods: {}, builtins: {} };
+  const run = (legacyOff = () => false) => {
+    const bundled = modFolder.listBundled(bundledDir, keys);
+    const out = modFolder.seed({ bundled, modsDir, keys, state, legacyOff });
+    return Object.fromEntries(out.map(a => [a.id, a.action]));
+  };
+
+  await test('seeding: missing bundled mods are copied in, on as defaultEnabled says (and old settings turn them off)', () => {
+    writeBundled('alpha', '1.0.0');
+    writeBundled('beta', '1.0.0', { defaultEnabled: false });
+    writeBundled('gamma', '1.0.0');
+    writeBundled('themes', '1.0.0');            // a reserved name: never a mod
+    const actions = run(id => id === 'gamma');
+    assert(actions.alpha === 'added' && actions.beta === 'added' && actions.gamma === 'added' && !actions.themes, JSON.stringify(actions));
+    assert(state.mods.alpha.enabled === true && state.mods.beta.enabled === false && state.mods.gamma.enabled === false, JSON.stringify(state.mods));
+    const info = format.readFolder(path.join(modsDir, 'alpha'), keys);
+    assert(info.verified && state.mods.alpha.approvedHash === info.hash && state.mods.alpha.approvedSigned, 'approved as shipped');
+    assert(!fs.existsSync(path.join(modsDir, 'alpha', 'patches.src.js')), 'the source was copied');
+    assert(!fs.existsSync(path.join(modsDir, 'themes')), 'a reserved name was used');
+  });
+  await test('seeding: an unchanged copy stays; the player\'s on/off stays', () => {
+    state.mods.alpha.enabled = false;
+    const actions = run();
+    assert(actions.alpha === 'current' && actions.beta === 'current', JSON.stringify(actions));
+    assert(state.mods.alpha.enabled === false, 'switched back on');
+  });
+  await test('seeding: an older, unchanged copy is updated in place, keeping on/off', () => {
+    writeBundled('alpha', '1.1.0', { page: 'window.__x = 2;\n' });
+    const actions = run();
+    assert(actions.alpha === 'updated', JSON.stringify(actions));
+    const info = format.readFolder(path.join(modsDir, 'alpha'), keys);
+    assert(info.manifest.version === '1.1.0' && info.verified, 'not updated');
+    assert(state.mods.alpha.enabled === false && state.mods.alpha.approvedHash === info.hash, JSON.stringify(state.mods.alpha));
+    assert(!fs.readdirSync(modsDir).some(n => n.startsWith('.')), 'temporary folders left: ' + fs.readdirSync(modsDir).join());
+  });
+  await test('seeding: a copy the player changed is left alone and noted', () => {
+    fs.appendFileSync(path.join(modsDir, 'beta', 'page.js'), '// mine\n');
+    writeBundled('beta', '1.1.0', { defaultEnabled: false, page: 'window.__y = 1;\n' });
+    const actions = run();
+    assert(actions.beta === 'modified' && state.builtins.beta.modified === true, JSON.stringify(actions));
+    assert(fs.readFileSync(path.join(modsDir, 'beta', 'page.js'), 'utf8').includes('// mine'), 'overwritten');
+    assert(run().beta === 'modified', 'not modified the second time');
+  });
+  await test('seeding: a bundled mod the player deleted is not put back', () => {
+    fs.rmSync(path.join(modsDir, 'gamma'), { recursive: true });
+    assert(run().gamma === 'deleted' && state.builtins.gamma.deleted, 'not recorded');
+    assert(!fs.existsSync(path.join(modsDir, 'gamma')), 'put back');
+    writeBundled('gamma', '2.0.0');
+    assert(run().gamma === 'deleted' && !fs.existsSync(path.join(modsDir, 'gamma')), 'put back by an update');
+  });
+  await test('seeding: a signature-only change (signed later) updates an unchanged copy', () => {
+    writeBundled('delta', '1.0.0', { signWith: null });
+    assert(run().delta === 'added', 'not added');
+    assert(!format.readFolder(path.join(modsDir, 'delta'), keys).verified, 'verified unsigned');
+    writeBundled('delta', '1.0.0');
+    assert(run().delta === 'updated', 'not updated');
+    const info = format.readFolder(path.join(modsDir, 'delta'), keys);
+    assert(info.verified && state.mods.delta.approvedSigned, 'not verified after the update');
+  });
+  await test('moving the old scriptmods folder: everything copied, then the old folder removed', () => {
+    const oldDir = path.join(root, 'scriptmods');
+    const newDir = path.join(root, 'mods-2');
+    assert(modFolder.moveOldMods(oldDir, newDir) === null, 'no old folder: nothing to do');
+    for (const id of ['one-mod', 'two-mod']) {
+      fs.mkdirSync(path.join(oldDir, id, 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(oldDir, id, 'manifest.json'), '{}');
+      fs.writeFileSync(path.join(oldDir, id, 'sub', 'x.txt'), id);
+    }
+    fs.mkdirSync(path.join(oldDir, '.installing-x-1'));
+    const r = modFolder.moveOldMods(oldDir, newDir);
+    assert(r.moved.sort().join() === 'one-mod,two-mod' && r.removed && !r.errors.length, JSON.stringify(r));
+    assert(fs.readFileSync(path.join(newDir, 'two-mod', 'sub', 'x.txt'), 'utf8') === 'two-mod', 'not copied');
+    assert(!fs.existsSync(oldDir), 'old folder kept');
+  });
+  await test('moving the old scriptmods folder: a clash keeps the old folder', () => {
+    const oldDir = path.join(root, 'scriptmods-b');
+    const newDir = path.join(root, 'mods-3');
+    for (const id of ['one-mod', 'two-mod', 'themes']) { fs.mkdirSync(path.join(oldDir, id), { recursive: true }); fs.writeFileSync(path.join(oldDir, id, 'manifest.json'), id); }
+    fs.mkdirSync(path.join(newDir, 'two-mod'), { recursive: true });
+    const r = modFolder.moveOldMods(oldDir, newDir);
+    assert(r.moved.join() === 'one-mod' && r.kept.sort().join() === 'themes,two-mod' && !r.removed, JSON.stringify(r));
+    assert(fs.existsSync(path.join(oldDir, 'two-mod', 'manifest.json')) && fs.existsSync(path.join(oldDir, 'one-mod')), 'old folder touched');
   });
 }
 

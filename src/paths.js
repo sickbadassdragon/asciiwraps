@@ -5,10 +5,16 @@
    normally %APPDATA%\Asciilands Desktop, or --user-data-dir=...):
      themes\       installed themes, one folder per theme
      mods\         your own custom.css, palette.json, assets, active-theme.json
-                   and per-theme overrides (mods\themes\<id>\...)
+                   and per-theme overrides (mods\themes\<id>\...), and the
+                   installed mods, one folder per mod (mods\<id>\manifest.json),
+                   with mods\mods.json (which are on, what was approved)
      sounds\       sound packs, one folder per pack
-     scriptmods\   installed script mods, one folder per mod
-   plus settings.json, logins and caches.
+   plus settings.json, logins and caches. (Older versions kept script mods in
+   scriptmods\ and scriptmods.json; scriptmods.js moves them once.)
+
+   The mods shipped with the app (builtin-mods\<id>\, read-only; inside the
+   app archive in the released app) are put into mods\ at every start when
+   missing or out of date (mod-folder.js).
 
    The themes shipped with the app are read-only and read from
      <app>\resources\themes\   the released app
@@ -36,13 +42,13 @@ const fromEnv = (name, fallback) => (process.env[name] ? path.resolve(process.en
 const themesDir = fromEnv('ASCIILANDS_THEMES_DIR', path.join(userData, 'themes'));
 const modsDir = fromEnv('ASCIILANDS_MODS_DIR', path.join(userData, 'mods'));
 const soundsDir = fromEnv('ASCIILANDS_SOUNDS_DIR', path.join(userData, 'sounds'));
-const scriptModsDir = path.join(userData, 'scriptmods');
+const builtinModsDir = path.join(__dirname, '..', 'builtin-mods');
 const bundledThemesDir = app.isPackaged
   ? path.join(process.resourcesPath, 'themes')
   : path.join(__dirname, '..', 'themes');
 
 module.exports = {
-  appRoot, userData, themesDir, modsDir, soundsDir, scriptModsDir, bundledThemesDir,
+  appRoot, userData, themesDir, modsDir, soundsDir, builtinModsDir, bundledThemesDir,
   // Where an installed theme goes.
   themesInstallDir: () => themesDir,
 };

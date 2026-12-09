@@ -27,7 +27,9 @@ Changes show up as soon as you save a file. Replaced images need a reload
 
 Where this folder is: %APPDATA%\Asciilands Desktop\mods, beside the
 installed themes (themes) and sound packs (sounds). Alt > Mods > Open mods
-folder opens it. A new version of the app never changes anything here.
+folder opens it. A new version of the app never changes anything you put
+here; it only brings the mods it put here up to date while you have not
+changed them.
 
 In the world the game keeps Alt for itself (hold Alt to free the mouse), so
 Ctrl+Shift+M opens the app's whole menu where the mouse is. The game never
@@ -47,6 +49,12 @@ What can be in this folder
   themes\<id>\        files that replace a theme's own, at the same paths:
                       theme.json, custom.css, palette.json, sounds.json,
                       music.json, assets\...
+  <mod id>\           an installed mod, one folder each (with its
+                      manifest.json), and mods.json, which of them are on.
+                      The game optimizations come with the app and are put
+                      here when it starts; switch them on and off in
+                      Configure themes and mods. A mod folder you delete is
+                      not put back.
   README.txt          this file.
 
 

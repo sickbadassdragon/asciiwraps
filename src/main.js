@@ -17,7 +17,10 @@
    window sooner, with a loading line, while the game waits for the server.
    Script mods (scriptmods.js) run only when the player has switched them on
    and approved them, each in its own isolated world; signed ones reach the
-   network only through the broker (mod-broker.js).
+   network only through the broker (mod-broker.js). Mods live in the mods
+   folder; the ones shipped with the app (builtin-mods\, the game
+   optimizations) are put there at every start before the launcher shows.
+   Only Verified mods may change the game's code (patches, page, css).
    The app starts with the launcher (launcher/): Play, Configure themes and
    mods, Recommended settings (recommend.js: the game's own video settings,
    written only when the player presses Apply) and Uninstall. The Configure
@@ -145,7 +148,8 @@ const host = {
   isGameUrl: url => isGameUrl(url),
   paths: {
     appRoot: paths.appRoot, themes: paths.themesDir, bundledThemes: paths.bundledThemesDir, mods: paths.modsDir,
-    sounds: paths.soundsDir, scriptMods: paths.scriptModsDir, userData: app.getPath('userData'),
+    // Script mods share the mods folder now (one folder per mod).
+    sounds: paths.soundsDir, scriptMods: paths.modsDir, userData: app.getPath('userData'),
   },
   defineSetting(key, value) {
     if (Object.hasOwn(defaults, key)) throw new Error('setting ' + key + ' belongs to the app');
@@ -578,9 +582,12 @@ function registerLauncherIpc() {
     if (!mod) return { ok: false, error: 'No such mod.' };
     const { response } = await box(win, {
       type: 'warning',
-      title: 'Script mod',
-      message: `Remove the script mod "${mod.name}"?`,
-      detail: `Its files are deleted from ${path.join(paths.scriptModsDir, mod.id)}. You can install it again from its .asciimod file, and approve it again.`,
+      title: 'Mod',
+      message: `Remove the mod "${mod.name}"?`,
+      detail: `Its files are deleted from ${path.join(paths.modsDir, mod.id)}. `
+        + (mod.builtin
+          ? 'It came with the app; it is not put back when the app starts again. You can switch it off instead to keep it.'
+          : 'You can install it again from its .asciimod file, and approve it again.'),
       buttons: ['Remove', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
@@ -1056,6 +1063,11 @@ function buildMenu() {
       label: 'Performance',
       submenu: withExtras('Performance', [
         { label: 'Frame rate limit', submenu: frameCapMenu() },
+        // The game optimizations are mods now (Configure, Game Optimization).
+        { label: 'Game optimizations...', click: () => openConfigureWindow() },
+        // TEMPORARY BRIDGE (mods.js "game patches"): the patches not yet
+        // moved into mods. Part (b) removes this item and "Open panels
+        // instantly" once every patch is a bundled mod.
         {
           label: 'Game performance patches',
           type: 'checkbox',
@@ -1152,6 +1164,14 @@ if (!app.requestSingleInstanceLock()) {
     console.log('accessibility support:', app.isAccessibilitySupportEnabled() ? 'on' : 'off');
     settings.frameCap = fitFrameCap(settings.frameCap);
     saveSettings();                 // writes out a migrated or new settings file
+    // The mods folder, with its mods: made with its README if new, the old
+    // scriptmods folder moved in (once), then the bundled mods put in, all
+    // before mods.js and the launcher read them. An old setting that turned
+    // the game performance patches off turns the matching mods off the
+    // first time they are put in.
+    if (!fs.existsSync(paths.modsDir)) mods.ensureModsDir();
+    scriptmods.prepare();
+    scriptmods.seedBuiltins({ legacySettings: { gamePatches: settings.gamePatches, instantPanels: settings.instantPanels } });
     mods.serveThemeAudio();
     mods.init(settings.mods, {
       themeAudio: settings.themeAudio,

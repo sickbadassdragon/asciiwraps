@@ -1,13 +1,15 @@
 'use strict';
 /* npm run check: a syntax check (node --check) of every JavaScript file in
-   src\, scripts\ and, when present, personal\ (optional local extras, not
+   src\, scripts\, builtin-mods\ and, when present, personal\ (optional local extras, not
    part of this repository), then the install tests (scripts/install-tests.js:
    the zip reader and its refusals, sound pack detection, sounds.json "order"
    and the sound pack layering), the recolour tests (scripts/recolor-tests.js:
    palette.json's colour map, and the theme creator's copy of the recolour)
    and the script mod tests (scripts/scriptmod-tests.js: the .asciimod format
-   and its signature, the broker's address policy, the backstop's list and
-   the leak check's private-key rule) and the recommended settings tests
+   and its signature, format 2 and its trust rule, patches.json, the mods
+   folder's seeding and move, the broker's address policy, the backstop's
+   list and the leak check's private-key rule), the bundled mods check
+   (scripts/build-builtin-mods.js --check) and the recommended settings tests
    (scripts/recommend-tests.js: the preset, glyph density and resolution
    rules, and the GPU type) and the uninstaller tests
    (scripts/uninstall-tests.js: checkTarget's refusals, shipped-files.json
@@ -27,7 +29,7 @@ const walk = dir => {
     else if (/\.(c|m)?js$/.test(e.name)) files.push(full);
   }
 };
-for (const dir of ['src', 'scripts', 'personal']) walk(path.join(ROOT, dir));
+for (const dir of ['src', 'scripts', 'builtin-mods', 'personal']) walk(path.join(ROOT, dir));
 
 let failed = 0;
 for (const file of files) {
@@ -47,6 +49,18 @@ try {
 } catch (err) {
   failed++;
   console.error('FAIL web/sound/catalog.js is out of date: run node scripts/build-web-catalog.js\n' + String(err.stderr || ''));
+}
+
+// The bundled mods (builtin-mods\): each patches.json is what its
+// patches.src.js makes, and each signature verifies with the app's key
+// (ASCIIWRAPS_ALLOW_UNSIGNED_BUILTINS=1 allows a missing or stale signature
+// while they are not signed yet).
+{
+  const { problems, warnings, mods } = require('./build-builtin-mods.js').check();
+  for (const w of warnings) console.warn('bundled mods: warning (ASCIIWRAPS_ALLOW_UNSIGNED_BUILTINS=1): ' + w);
+  for (const p of problems) console.error('FAIL bundled mods: ' + p);
+  if (problems.length) failed++;
+  else console.log(`bundled mods: ${mods} up to date${warnings.length ? ' (unsigned allowed)' : ' and signed'}`);
 }
 
 (async () => {

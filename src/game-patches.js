@@ -1,6 +1,21 @@
 'use strict';
 /* Small, local changes to the official client's own code, applied as it
-   loads. Each belongs to one switch in the Performance menu (its group), and
+   loads.
+
+   The engine (scriptPatterns, forUrl, apply, applyAll) takes a list of
+   patches: { id, file, edits: [{ find, replace }], append?, match? }. The
+   patches come from enabled, Verified mods (scriptmods.activePatches(),
+   patches.json, see docs/script-mod-format.md) and, for now, from PATCHES
+   below.
+
+   TEMPORARY BRIDGE: PATCHES is the list from before the patches moved into
+   mods. It is still applied (mods.js legacyPatches(), gated by the two old
+   Performance-menu switches) until part (b) of the move has ported every
+   patch into its bundled mod (builtin-mods/<id>/patches.src.js); then
+   PATCHES, the constants it uses and the group field go, and this file
+   keeps only the engine. lazy-state is already ported (builtin-mods/lazy-state).
+
+   Each belongs to one switch in the Performance menu (its group), and
    each one:
      - finds its target by exact text or by name, and when the target is not
        there (the game changed) does nothing at all, with one console note;
@@ -60,10 +75,7 @@
       "menu-refresh"    the refresh every 150 ms rebuilt the Use and Rest
                         buttons and the cursor hint; they are rebuilt only
                         when what they show changes.
-   7. game_web_app.js "lazy-state": each state change is published to about
-      26 listeners with a full copy of the game's state, which none of them
-      reads from the message (they ask for what they need). The copy is made
-      the first time something reads it, from the same state.
+   7. (lazy-state: now the bundled mod builtin-mods/lazy-state.)
    8. browserlands/zone-boundary.js "zone-rect": the region-edge guide asked
       the canvas for its position every frame; it uses the game's own cached
       copy (akCanvasRect), as the rest of the game does.
@@ -363,31 +375,6 @@ const MC_REPLACE = lines(
   `              if (${OFF('menuClose')} || ak_uiState.travelOpen || !${hiddenEl('travel-modal')}) closeTravelModal();`,
   `              if (${OFF('menuClose')} || ak_uiState.marketOpen) closeMarketModal();`,
   '              closeSettingsModal();',
-);
-
-// The published state copy, made when first read. Defined in the same order
-// as the game's object literal, so its keys list the same.
-const LS_FIND = lines(
-  '        var payload = {',
-  "          reason: String(reason || 'state'),",
-  '          snapshot: window.Browserlands.state.snapshot()',
-  '        };',
-);
-const LS_REPLACE = lines(
-  `        var payload;`,
-  `        if (${OFF('lazyState')}) payload = {`,
-  "          reason: String(reason || 'state'),",
-  '          snapshot: window.Browserlands.state.snapshot()',
-  '        };',
-  '        else {',
-  "          payload = { reason: String(reason || 'state') };",
-  '          (function (api, target) {',
-  '            var value, made = false;',
-  "            Object.defineProperty(target, 'snapshot', { enumerable: true, configurable: true,",
-  '              get: function () { if (!made) { made = true; value = api.snapshot(); } return value; },',
-  '              set: function (next) { made = true; value = next; } });',
-  '          })(window.Browserlands.state, payload);',
-  '        }',
 );
 
 // ---------------------------------------------------------------- game-menu.js
@@ -1064,7 +1051,6 @@ const PATCHES = [
     }],
   },
   { id: 'menu-close', group: 'gamePatches', file: 'game_web_app.js', match: GAME_WEB_APP, edits: [{ find: MC_FIND, replace: MC_REPLACE }] },
-  { id: 'lazy-state', group: 'gamePatches', file: 'game_web_app.js', match: GAME_WEB_APP, edits: [{ find: LS_FIND, replace: LS_REPLACE }] },
   { id: 'menu-focus', group: 'gamePatches', file: 'browserlands/game-menu.js', match: script('game-menu.js'), edits: [{ find: MF_FIND, replace: MF_REPLACE }] },
   {
     id: 'menu-refresh',
@@ -1155,15 +1141,28 @@ const count = (text, find) => {
   return n;
 };
 
-// isOn(group) says whether a group of patches is switched on.
-const active = isOn => PATCHES.filter(p => !isOn || isOn(p.group));
+// The URL test for a patch's file ("game_web_app.js" or
+// "browserlands/<name>.js"), made once per file.
+const matchers = new Map();
+function matcherFor(file) {
+  let re = matchers.get(file);
+  if (!re) {
+    re = file === 'game_web_app.js' ? GAME_WEB_APP : new RegExp('/play/' + String(file).replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&') + '(\\?|$)');
+    matchers.set(file, re);
+  }
+  return re;
+}
+const matches = (patch, url) => (patch.match || matcherFor(patch.file)).test(String(url).split('#')[0]);
 
-// URL patterns (for the request interception) of every script a patch that
-// is switched on changes.
-const scriptPatterns = (root, isOn) => [...new Set(active(isOn).map(p => root + p.file + '*'))];
+// The bridge's list: PATCHES whose group isOn(group) says is switched on.
+const legacyPatches = isOn => PATCHES.filter(p => !isOn || isOn(p.group));
 
-// The patches (switched on) for a script URL, in order.
-const forUrl = (url, isOn) => active(isOn).filter(p => p.match.test(String(url).split('#')[0]));
+// URL patterns (for the request interception) of every script a patch in
+// the list changes.
+const scriptPatterns = (root, patches) => [...new Set(patches.map(p => root + p.file + '*'))];
+
+// The patches in the list for a script URL, in order.
+const forUrl = (url, patches) => patches.filter(p => matches(p, url));
 
 // Applies one patch to a script's text. Every target must occur exactly once,
 // or nothing of the patch is applied.
@@ -1193,4 +1192,4 @@ function applyAll(patches, text) {
   return { text, applied: results.some(r => r.applied), results };
 }
 
-module.exports = { PATCHES, scriptPatterns, forUrl, apply, applyAll, SAME_JSON };
+module.exports = { PATCHES, legacyPatches, matcherFor, scriptPatterns, forUrl, apply, applyAll, SAME_JSON };

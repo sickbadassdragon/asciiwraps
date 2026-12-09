@@ -23,8 +23,16 @@
    laid over the theme's sounds and music.
 
    Page scripts (frame-rate limit, game performance patches, instant panels,
-   and any registered by optional extras) go through one small registry: each is put
-   into every new game page and can be switched on and off live. */
+   the page and css of game-code mods, and any registered by optional extras)
+   go through one small registry: each is put into every new game page and
+   can be switched on and off live.
+
+   The game's own scripts are patched as they load (game-patches.js's engine)
+   with the patches of enabled, Verified mods (scriptmods.activePatches(),
+   through setGameMods), plus, for now, the bridge's built-in list (see "game
+   patches" below). The mods folder's mod subfolders (mods\<id>\) are not
+   theme files: only custom.css, palette.json, active-theme.json, assets\ and
+   themes\ there are read or watched here. */
 const { app, net, protocol, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -248,25 +256,31 @@ function applyInjection(contents, entry) {
   page.injected.set(entry.id, state);
   const on = injectionOn(entry);
   const jobs = [];
+  // Each part may be text or a function giving text (or nothing).
+  const text = v => (typeof v === 'function' ? v() : v);
   if (on) {
     state.ran = true;
-    const code = typeof entry.main === 'function' ? entry.main() : entry.main;
-    const iso = typeof entry.isolated === 'function' ? entry.isolated() : entry.isolated;
+    const code = text(entry.main);
+    const iso = text(entry.isolated);
     if (code) jobs.push(contents.executeJavaScript(code));
     // An array runs as separate scripts, one after the other (script mods:
     // the prelude has finished before the mod's own file is even parsed).
     if (iso && iso.length) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, (Array.isArray(iso) ? iso : [iso]).map(text => ({ code: text }))));
-    if (entry.css && !state.cssKey) {
-      jobs.push(contents.insertCSS(typeof entry.css === 'function' ? entry.css() : entry.css, { cssOrigin: entry.cssOrigin || 'author' })
+    const css = !state.cssKey && text(entry.css);
+    if (css) {
+      jobs.push(contents.insertCSS(css, { cssOrigin: entry.cssOrigin || 'author' })
         .then(key => { state.cssKey = key; }));
     }
   } else if (state.ran) {
     state.ran = false;
-    if (entry.stopMain) jobs.push(contents.executeJavaScript(entry.stopMain));
-    if (entry.stopIsolated) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, [{ code: entry.stopIsolated }]));
+    const stop = text(entry.stopMain);
+    const stopIso = text(entry.stopIsolated);
+    if (stop) jobs.push(contents.executeJavaScript(stop));
+    if (stopIso) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, [{ code: stopIso }]));
   } else if (entry.offMain && !state.offRan) {
     state.offRan = true;
-    jobs.push(contents.executeJavaScript(entry.offMain));
+    const off = text(entry.offMain);
+    if (off) jobs.push(contents.executeJavaScript(off));
   }
   if (!on && state.cssKey) {
     const key = state.cssKey;
@@ -354,24 +368,52 @@ function setFrameCap(value) {
 }
 
 // ---------------------------------------------------------------- game patches
-// Performance > Game performance patches and Performance > Open panels
-// instantly (game-patches.js; each patch there names its switch). Script text
-// is patched through the same request interception that serves theme files;
-// the page halves (page/hud-dedup.js, page/instant-panels.js) go in through
-// the registry.
+// The game's scripts are patched through the same request interception that
+// serves theme files, with:
+//   - the patches of enabled, Verified mods (scriptmods.activePatches()),
+//     whose page and css halves scriptmods.js puts in through the registry
+//     (gamemod:<id>);
+//   - TEMPORARY BRIDGE: the built-in list from before the move to mods
+//     (game-patches.js PATCHES, legacyPatches()), still switched by
+//     Performance > Game performance patches (gamePatches) and Performance >
+//     Open panels instantly (instantPanels), with its page halves
+//     (page/hud-dedup.js, page/contain.js, page/instant-panels.js) as the
+//     injections 'game-patches' and 'instant-panels' below. Part (b) moves
+//     each of these into its bundled mod (builtin-mods/<id>/), then removes
+//     patchGroups, legacyPatches(), LEGACY_OFF_KEYS, the two injections,
+//     setGamePatches/setInstantPanels and the two menu items in main.js.
 const patchGroups = { gamePatches: true, instantPanels: true };
 const groupOn = group => !!patchGroups[group];
-const anyPatchesOn = () => Object.values(patchGroups).some(Boolean);
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once
+// scriptmods.js: { activePatches(), perfOffKeys() } (setGameMods).
+let gameMods = { activePatches: () => [], perfOffKeys: () => [] };
+const modPatches = () => { try { return gameMods.activePatches(); } catch (err) { console.error('mods: mod patches:', err.message); return []; } };
+// Every patch in force: the bridge's (in their old order), then the mods'.
+const allPatches = () => [...gamePatches.legacyPatches(groupOn), ...modPatches()];
 const hudDedupCode = readScript(path.join('page', 'hud-dedup.js'));
 const containCode = readScript(path.join('page', 'contain.js'));
-// The patched scripts check window.__asciilandsPerfOff: switched off, they
-// run the game's own code at once, without waiting for a reload.
-const PERF_OFF_CODE = 'window.__asciilandsPerfOff = { all: true }; true';
-// The same, before any script of a new game document runs (syncOverrides
-// registers it with the debugger while game patches are off).
-const PERF_OFF_EARLY = 'if (/^(www\\.)?asciilands\\.io$/.test(location.hostname)) window.__asciilandsPerfOff = { all: true };';
+// The patched scripts check window.__asciilandsPerfOff (.all, or the part's
+// own key: a mod's offKey): switched off, they run the game's own code at
+// once, without waiting for a reload.
+// The bridge's parts, every key its patches and page halves check (all but
+// lazy-state's, which is a mod now). Set together while gamePatches is off.
+const LEGACY_OFF_KEYS = ['interior', 'menuClose', 'timers', 'effects', 'groundWearDiff', 'groundWearSlices', 'discoveryCache',
+  'travelPush', 'minimapDefer', 'forgeClock', 'forgeKeys', 'forgePortrait', 'hud', 'contain'];
+const setOffKeys = keys => `(function (o) { ${keys.map(k => `o[${JSON.stringify(k)}] = true;`).join(' ')} })(window.__asciilandsPerfOff = window.__asciilandsPerfOff || {});`;
+const clearOffKeys = keys => `try { (function (o) { if (o) { ${keys.map(k => `delete o[${JSON.stringify(k)}];`).join(' ')} } })(window.__asciilandsPerfOff); } catch (e) {}`;
+const PERF_OFF_CODE = setOffKeys(LEGACY_OFF_KEYS) + ' true';
+// The keys every new game document starts with, before any of its scripts
+// run (syncOverrides registers it with the debugger): the bridge's while
+// gamePatches is off, and those of mods that are not running.
+function perfOffKeys() {
+  const keys = new Set(patchGroups.gamePatches ? [] : LEGACY_OFF_KEYS);
+  try { for (const k of gameMods.perfOffKeys()) keys.add(k); } catch {}
+  return [...keys];
+}
+const perfOffEarly = keys => (keys.length
+  ? 'if (/^(www\\.)?asciilands\\.io$/.test(location.hostname)) ' + setOffKeys(keys)
+  : null);
 const CONTAIN_CSS = `
 html.asciilands-contain-hud #hud-root .hud-floating-layer, html.asciilands-contain-hud #hud-root .hud-harvest-layer { contain: strict; }
 html.asciilands-contain-hud #hud-root .hud-floating-label, html.asciilands-contain-hud #hud-root .hud-harvest-popup { contain: layout style; }
@@ -381,9 +423,9 @@ html.asciilands-contain-tags #player-tags .player-tag { contain: layout style; }
 addInjection({
   id: 'game-patches',
   always: true,
-  main: () => 'try { delete window.__asciilandsPerfOff; } catch {}\n;' + hudDedupCode + '\n;' + containCode,
+  main: () => clearOffKeys(LEGACY_OFF_KEYS) + '\n;' + hudDedupCode + '\n;' + containCode,
   css: CONTAIN_CSS,
-  stopMain: 'window.__asciilandsPerfOff = { all: true }; window.__hudDedup && window.__hudDedup.stop(); window.__asciilandsContain && window.__asciilandsContain.stop(); true',
+  stopMain: setOffKeys(LEGACY_OFF_KEYS) + ' window.__hudDedup && window.__hudDedup.stop(); window.__asciilandsContain && window.__asciilandsContain.stop(); true',
   // Switched off before this page loaded: the browser's cache may still hand
   // it a script patched earlier, so every patch is told to run the game's code.
   offMain: PERF_OFF_CODE,
@@ -414,6 +456,14 @@ function setInstantPanels(value) {
 }
 // Whether the game script now running got a patch (false when unknown).
 const patchApplied = id => !!(patchState.scripts[id] && patchState.scripts[id].applied);
+
+// scriptmods.js, at its init: where the mods' patches and off keys come from.
+function setGameMods(provider) {
+  if (provider && typeof provider.activePatches === 'function' && typeof provider.perfOffKeys === 'function') gameMods = provider;
+}
+// scriptmods.js, after any change to the mods: the interception's patterns
+// and the early off script follow.
+const gameModsChanged = () => syncOverrides();
 
 function track(contents) {
   pages.set(contents, { sheets: [], queue: Promise.resolve(), audioInjected: false, injected: new Map() });
@@ -864,38 +914,43 @@ function collectOverrides() {
 function wantedPatterns() {
   const patterns = [...overrides.keys()].map(rel => ({ urlPattern: ASSET_ROOT + rel + '*', requestStage: 'Request' }));
   if (localPrefixes) for (const p of LOCAL_PREFIXES) patterns.push({ urlPattern: ASSET_ROOT + p + '*', requestStage: 'Request' });
-  for (const p of gamePatches.scriptPatterns(ASSET_ROOT, groupOn)) patterns.push({ urlPattern: p, requestStage: 'Response' });
+  for (const p of gamePatches.scriptPatterns(ASSET_ROOT, allPatches())) patterns.push({ urlPattern: p, requestStage: 'Response' });
   return patterns;
 }
 
-// The debugger is also kept while game patches are off, only to tell every
-// new game document so before its scripts run (PERF_OFF_EARLY): the browser's
-// cache may hand it a script patched earlier, and every patch then runs the
-// game's own code. (A script run from dom-ready would come too late.)
-const wantDebugger = () => wantedPatterns().length > 0 || !patchGroups.gamePatches;
+// The debugger is also kept while some patched part is off, only to tell
+// every new game document so before its scripts run (perfOffEarly): the
+// browser's cache may hand it a script patched earlier, and those patches
+// then run the game's own code. (A script run from dom-ready would come too
+// late.)
+const wantDebugger = () => wantedPatterns().length > 0 || perfOffKeys().length > 0;
 
 let syncedPatterns = '';
-let perfOffScript = null;           // its id with the debugger, 'pending', or null
+let perfOffScript = null;           // { id, source } with the debugger, 'pending', or null
 let detaching = false;              // the app itself is letting go of the debugger
 async function syncPerfOffScript(dbg) {
-  const want = !patchGroups.gamePatches;
-  if (want && !perfOffScript) {
-    perfOffScript = 'pending';
-    try {
-      // The script only runs while the Page domain is on.
-      await dbg.sendCommand('Page.enable');
-      const { identifier } = await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PERF_OFF_EARLY });
-      perfOffScript = identifier;
-    } catch (err) {
-      perfOffScript = null;
-      throw err;
-    }
-  } else if (!want && perfOffScript && perfOffScript !== 'pending') {
-    const identifier = perfOffScript;
+  if (perfOffScript === 'pending') return;
+  const source = perfOffEarly(perfOffKeys());
+  if (perfOffScript && perfOffScript.source === source) return;
+  const old = perfOffScript;
+  if (old) {
     perfOffScript = null;
-    await dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
-    await dbg.sendCommand('Page.disable').catch(() => {});
+    await dbg.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: old.id }).catch(() => {});
+    if (!source) await dbg.sendCommand('Page.disable').catch(() => {});
   }
+  if (!source) return;
+  perfOffScript = 'pending';
+  try {
+    // The script only runs while the Page domain is on.
+    await dbg.sendCommand('Page.enable');
+    const { identifier } = await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source });
+    perfOffScript = { id: identifier, source };
+  } catch (err) {
+    perfOffScript = null;
+    throw err;
+  }
+  // Changed while it was being added: once more.
+  if (perfOffEarly(perfOffKeys()) !== source) await syncPerfOffScript(dbg);
 }
 
 async function syncOverrides() {
@@ -930,8 +985,8 @@ async function syncOverrides() {
 // the answer. Anything unexpected lets the original through untouched.
 async function patchResponse(contents, params) {
   const pass = () => contents.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
-  if (!anyPatchesOn() || params.responseStatusCode !== 200) return pass();
-  const patches = gamePatches.forUrl(params.request.url, groupOn);
+  if (params.responseStatusCode !== 200) return pass();
+  const patches = gamePatches.forUrl(params.request.url, allPatches());
   if (!patches.length) return pass();
   try {
     const { body, base64Encoded } = await contents.debugger.sendCommand('Fetch.getResponseBody', { requestId: params.requestId });
@@ -1266,6 +1321,7 @@ module.exports = {
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout, setStateFeed,
   packState, setSoundPack, rescan,
   setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
+  setGameMods, gameModsChanged,
   setDefaultTheme, MIN_FRAME_CAP,
   diagnostics,
 };

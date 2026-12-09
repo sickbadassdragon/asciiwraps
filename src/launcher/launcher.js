@@ -66,7 +66,7 @@
     box.hidden = !text;
   }
   const appliesText = applies => (applies === 'reload'
-    ? 'Reload the game to apply this: script mods start and stop when the game page loads.'
+    ? 'Reload the game to apply this: mods start and stop when the game page loads.'
     : applies === 'restart'
       ? 'Restart the app to apply this: the game window was opened before this mod was installed.'
       : '');
@@ -97,14 +97,20 @@
     }));
   }
 
+  // The order of the type headings; anything else goes last.
+  const TYPES = ['Game Optimization', 'Interface', 'Utility', 'Other'];
+
   function modItem(m) {
     const badge = m.verified
       ? el('span', { class: 'badge verified', text: 'Verified', title: 'Signed with the Asciiwraps mod key' })
       : el('span', { class: 'badge unsigned', text: 'Unsigned', title: 'Nobody has checked this mod' });
     const asks = el('ul', { class: 'mod-asks' },
-      el('li', { text: 'State feed: your region, position and the theme in use (read-only)' }),
+      m.changesGameCode && el('li', { class: 'game-code', text: 'Changes the game\'s code (only Verified mods may)' }),
+      m.script && el('li', { text: 'State feed: your region, position and the theme in use (read-only)' }),
       m.worker && el('li', { text: 'A background worker' }));
-    if (m.verified) {
+    if (!m.script) {
+      // Game code only: no world of its own, so no state feed or network.
+    } else if (m.verified) {
       if (m.network.length) for (const addr of m.network) asks.append(el('li', {}, 'Network: ', el('code', { text: addr })));
       else asks.append(el('li', { text: 'No network access' }));
     } else {
@@ -131,10 +137,15 @@
       el('div', { class: 'mod-head' },
         el('span', { class: 'mod-name', text: m.name }),
         el('span', { class: 'mod-meta', text: [m.version && 'version ' + m.version, m.author && 'by ' + m.author].filter(Boolean).join(' ') }),
+        el('span', { class: 'badge type', text: m.type || 'Other', title: 'Type' }),
         badge,
+        m.experimental && el('span', { class: 'badge experimental', text: 'Experimental', title: 'Not measured in the world yet; off unless you turn it on' }),
+        m.builtin && el('span', { class: 'badge builtin', text: 'Built in', title: 'Comes with the app' }),
         m.running && el('span', { class: 'badge running', text: 'Running' })),
       m.description && el('p', { class: 'mod-desc', text: m.description }),
+      m.details && el('details', { class: 'mod-details' }, el('summary', { text: 'Details' }), el('p', { text: m.details })),
       asks,
+      m.modifiedBuiltin && el('p', { class: 'mod-note', text: 'Its files differ from the copy that came with the app, so app updates leave it as it is. Remove it to stop using it.' }),
       m.problem && el('p', { class: 'mod-problem', text: 'Not running: ' + m.problem }),
       el('div', { class: 'mod-controls' },
         el('label', { class: 'switch', for: switchId }, toggle, el('span', { class: 'track' }), el('span', { text: m.enabled ? 'On' : 'Off' })),
@@ -148,9 +159,27 @@
       radioList($('theme-list'), 'theme', [{ id: null, name: 'Original' }, ...state.themes.list], state.themes.active, id => api.setTheme(id));
       radioList($('pack-list'), 'pack', [{ id: null, name: 'None' }, ...state.packs.list], state.packs.active, id => api.setSoundPack(id));
 
+      // Grouped by type, under a heading each; Game Optimization first.
       const list = $('mod-list');
-      if (!state.scriptMods.length) list.replaceChildren(el('li', { class: 'empty', text: 'No script mods installed.' }));
-      else list.replaceChildren(...state.scriptMods.map(modItem));
+      const groups = new Map();
+      for (const m of state.scriptMods) {
+        const type = TYPES.includes(m.type) ? m.type : 'Other';
+        if (!groups.has(type)) groups.set(type, []);
+        groups.get(type).push(m);
+      }
+      const order = TYPES.filter(t => groups.has(t));
+      if (!order.length) list.replaceChildren(el('li', { class: 'empty', text: 'No mods installed.' }));
+      else {
+        list.replaceChildren(...order.map(type => {
+          const headingId = 'mod-type-' + type.toLowerCase().replace(/[^a-z]+/g, '-');
+          const items = groups.get(type).slice().sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+          const group = el('li', { class: 'mod-group' },
+            el('h4', { id: headingId, text: type }),
+            el('ul', { class: 'mods' }, ...items.map(modItem)));
+          group.setAttribute('aria-labelledby', headingId);
+          return group;
+        }));
+      }
 
       const allow = $('allow-unsigned');
       allow.checked = state.allowUnsigned;

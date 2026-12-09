@@ -77,10 +77,10 @@ Asciilands Desktop\                the app folder (or just Asciilands-Desktop.ex
 %APPDATA%\Asciilands Desktop\
   themes\           installed themes, one folder each
   sounds\           installed sound packs, one folder each
-  mods\             your custom.css and file overrides
-  scriptmods\       installed script mods, one folder each
+  mods\             your custom.css and file overrides, and the mods,
+                    one folder each (the game optimizations come with the app)
+  mods\mods.json    which mods are on, and what you approved
   settings.json     settings
-  scriptmods.json   which script mods are on, and what you approved
                     (logins and caches are here too)
 ```
 

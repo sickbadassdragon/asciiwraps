@@ -1,0 +1,12 @@
+[
+  {
+    "id": "lazy-state",
+    "file": "game_web_app.js",
+    "edits": [
+      {
+        "find": "        var payload = {\n          reason: String(reason || 'state'),\n          snapshot: window.Browserlands.state.snapshot()\n        };",
+        "replace": "        var payload;\n        if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.lazyState))) payload = {\n          reason: String(reason || 'state'),\n          snapshot: window.Browserlands.state.snapshot()\n        };\n        else {\n          payload = { reason: String(reason || 'state') };\n          (function (api, target) {\n            var value, made = false;\n            Object.defineProperty(target, 'snapshot', { enumerable: true, configurable: true,\n              get: function () { if (!made) { made = true; value = api.snapshot(); } return value; },\n              set: function (next) { made = true; value = next; } });\n          })(window.Browserlands.state, payload);\n        }"
+      }
+    ]
+  }
+]

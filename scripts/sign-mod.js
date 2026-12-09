@@ -4,25 +4,26 @@
      npm run sign-mod -- <mod folder> [out.asciimod]
      node scripts/sign-mod.js <mod folder> [out.asciimod]
 
-   The folder holds manifest.json and the scripts it names (see
-   src/scriptmod-format.js); anything else in it is left out. The manifest is
-   checked the way the app checks it, the signed message is made from the
-   manifest and the scripts, and the .asciimod (a zip: manifest.json, the
-   scripts, signature.txt) is written, then read back and verified.
+   The folder holds manifest.json and the files it names (see
+   src/scriptmod-format.js: main, worker, patches, page, css); anything else
+   in it is left out. The manifest is checked the way the app checks it, the
+   signed message is made from the manifest and every file it names
+   (asciimod-v2 for a format 2 manifest, asciimod-v1 for format 1), and the
+   .asciimod (a zip: manifest.json, the files, signature.txt) is written,
+   then read back and verified.
 
    The private key (Ed25519, PEM) is read from the file named by
-   ASCIIWRAPS_MOD_KEY, else %USERPROFILE%\.asciiwraps\mod-signing-key.pem. It is
-   never printed or copied anywhere. The app trusts only the public key in
+   ASCIIWRAPS_MOD_KEY, else %USERPROFILE%\.asciiwraps\mod-signing-key.pem
+   (scripts/mod-signing.js). It is never printed or copied anywhere. The app trusts only the public key in
    src/mod-signing-key.js (and, run from source, a test key named by
    ASCIIWRAPS_TEST_MOD_PUBKEY), so a mod signed with another key installs
    only where that key is trusted.
 
    scripts\ is not part of the released app. */
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const crypto = require('crypto');
 const format = require('../src/scriptmod-format.js');
+const signing = require('./mod-signing.js');
 const { zipEntries } = require('./zip.js');
 const { PUBLIC_KEY_PEM } = require('../src/mod-signing-key.js');
 
@@ -37,21 +38,14 @@ async function main() {
   const folder = path.resolve(folderArg);
   if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) fail(`${folder} is not a folder`);
 
-  const keyFile = process.env.ASCIIWRAPS_MOD_KEY
-    ? path.resolve(process.env.ASCIIWRAPS_MOD_KEY)
-    : path.join(os.homedir(), '.asciiwraps', 'mod-signing-key.pem');
-  let privateKey;
-  try { privateKey = crypto.createPrivateKey(fs.readFileSync(keyFile)); }
-  catch (err) { fail(`could not read the private key from ${keyFile}: ${err.message}`); }
-  if (privateKey.asymmetricKeyType !== 'ed25519') fail(`${keyFile} is not an Ed25519 private key`);
-  const publicPem = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString();
+  let key;
+  try { key = signing.loadKey(); } catch (err) { fail(err.message); }
+  const { publicPem } = key;
 
-  let info;
-  try { info = format.readFolder(folder, [publicPem], { withoutSignature: true }); }
+  let info, signature;
+  try { ({ info, signature } = signing.signFolder(folder, key)); }
   catch (err) { fail(err instanceof format.ModError ? err.message : err.stack); }
   const m = info.manifest;
-  const signature = format.sign(info.message, privateKey);
-  if (!format.verifySignature(info.message, signature, [publicPem])) fail('the signature did not verify (this should not happen)');
 
   const out = path.resolve(outArg || path.join(path.dirname(folder), `${m.id}-${m.version}.asciimod`));
   if (path.extname(out).toLowerCase() !== '.asciimod') fail('the output file must end in .asciimod');
@@ -68,7 +62,7 @@ async function main() {
   const official = format.verifySignature(back.message, back.signature, [PUBLIC_KEY_PEM]);
   console.log(`sign-mod: wrote ${out}`);
   console.log(`  ${m.name} ${m.version} (${m.id}) by ${m.author}`);
-  console.log(`  scripts: ${Object.keys(info.scripts).join(', ')}`);
+  console.log(`  type: ${m.type}; files: ${Object.keys(info.scripts).join(', ')}${m.changesGameCode ? ' (changes the game code)' : ''}`);
   console.log(`  network: ${m.network.length ? m.network.join(', ') : '(none)'}`);
   console.log(`  approval hash: ${back.hash}`);
   console.log(official

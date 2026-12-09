@@ -8,8 +8,26 @@ It can't call the game's code or reach the game's servers.
 Mods must keep to the game developer's rule: no AFK resource automation and nothing that harms the
 game's economy. Only mods that do are signed (see [Signing](#signing)).
 
-Installed mods live in `%APPDATA%\Asciilands Desktop\scriptmods\<id>\`; which ones are on and what
-the player approved is in `scriptmods.json` beside it.
+A mod can also be a **game optimization** (format 2, [below](#format-2-type-and-game-code)):
+small, exact changes to the game's own scripts as they load, a script and a stylesheet in the
+game's page. Only Verified mods may do that.
+
+Installed mods live in the mods folder, `%APPDATA%\Asciilands Desktop\mods\<id>\` (any folder
+there holding a `manifest.json`), beside the player's own `custom.css`, `palette.json`, `assets\`
+and `themes\`. Which ones are on and what the player approved is in `mods\mods.json`. (Versions
+before this kept them in `scriptmods\` and `scriptmods.json`; the app moves them into `mods\` once,
+and removes the old folder only when every mod was copied.) The ids `themes` and `assets` are
+kept for the mods folder's own use.
+
+The mods that come with the app (the game optimizations, `builtin-mods\` in the source) are put
+into the mods folder when the app starts, before the launcher shows:
+
+- one that isn't there is copied in, on if its manifest says `"defaultEnabled": true` (an old
+  **Game performance patches** or **Open panels instantly** switch that was off turns the
+  matching ones off the first time);
+- one the player hasn't changed is brought up to date with the app, keeping its on/off;
+- one the player changed is left as it is, with a note in Configure;
+- one the player deleted (or removed in Configure) is not put back.
 
 ## The .asciimod file
 
@@ -19,13 +37,16 @@ A zip with these files at its top, and nothing else:
 manifest.json     the manifest (below)
 mod.js            the main script (the manifest's "main")
 worker.js         optional: the worker script (the manifest's "worker")
+patches.json      format 2, optional: patches to the game's scripts ("patches")
+page.js           format 2, optional: a script for the game's own page ("page")
+style.css         format 2, optional: a stylesheet for the game's page ("css")
 signature.txt     optional: the signature (signed mods only)
 ```
 
-- No folders, and no other files. A `.js` file the manifest doesn't name is refused, and so is
-  any other file. At most 4 entries; the same name twice (in any case) is refused.
+- No folders, and no other files. A file the manifest doesn't name is refused. At most 7
+  entries; the same name twice (in any case) is refused.
 - `manifest.json`: UTF-8 JSON (a BOM is allowed), at most 64 KB.
-- Each script: UTF-8 text, at most 2 MB; the scripts together at most 4 MB.
+- Each file: UTF-8 text, at most 2 MB; the files together at most 4 MB.
 - `signature.txt`: at most 1 KB.
 - The zip itself is read with the same reader and checks as themes (no encryption, stored or
   deflate only, no zip64, no absolute names or `..`).
@@ -50,7 +71,7 @@ Any zip tool can make one; `npm run sign-mod` makes a signed one (below).
 
 | Field | Required | Rules |
 |---|---|---|
-| `format` | yes | The number `1`. |
+| `format` | yes | The number `1`, or `2` for the fields in [Format 2](#format-2-type-and-game-code). |
 | `id` | yes | 2 to 48 characters: lower-case letters, digits, `_` and `-`, starting with a letter or digit. Not a Windows device name (`con`, `prn`, `aux`, `nul`, `com0`-`com9`, `lpt0`-`lpt9`). The mod installs to `scriptmods\<id>\`. |
 | `name` | yes | Text, at most 80 characters. |
 | `version` | yes | Text, at most 32 characters. |
@@ -58,12 +79,60 @@ Any zip tool can make one; `npm run sign-mod` makes a signed one (below).
 | `description` | no | Text, at most 1000 characters. |
 | `license` | no | Text, at most 80 characters. |
 | `homepage` | no | Text, at most 200 characters. |
-| `main` | yes | The main script's file name: 1 to 48 letters, digits, `_` or `-`, starting with a letter or digit, then `.js`. |
+| `main` | yes (format 1) | The main script's file name: 1 to 48 letters, digits, `_` or `-`, starting with a letter or digit, then `.js`. Optional in format 2 for a mod that names `patches`, `page` or `css`. |
 | `worker` | no | The worker script's file name, same rules. Must differ from `main` (also in case). |
 | `network` | no | Up to 16 addresses the mod may connect to (Verified mods only). |
 
 Text fields are trimmed and may not hold control characters (tabs and line breaks are allowed).
-Any other field is refused.
+Any other field is refused (in format 1, so are the format 2 fields).
+
+### Format 2: type and game code
+
+`"format": 2` adds these fields (all covered by the signature, like every field):
+
+| Field | Required | Rules |
+|---|---|---|
+| `type` | yes | One of `"Game Optimization"`, `"Interface"`, `"Utility"`, `"Other"`. Configure groups mods under these headings. A format 1 mod reads as `"Other"`. |
+| `details` | no | Longer text, at most 4000 characters: what it changes. Shown under **Details** in Configure. |
+| `defaultEnabled` | no | `true` or `false` (default). Only used for the mods that come with the app: whether one is on when it is first put in the mods folder. |
+| `experimental` | no | `true` or `false` (default). Configure shows an **Experimental** badge. |
+| `offKey` | no | The name its patched code checks in `window.__asciilandsPerfOff` (1 to 41 letters and digits, starting with a lower-case letter, not `all`), or a list of up to 8 such names, so turning it off works at once (below). Mods may share a name: it is set only while none of the mods using it runs. |
+| `patches` | no | A `.json` file name: the patches (below). |
+| `page` | no | A `.js` file name: a script run in the game's own page (its main world) at every load while the mod is on. |
+| `pageOff` | no | Needs `page`. Text, at most 4000 characters: a short script run in the game's page when the mod is turned off while the game runs (to stop what `page` started). |
+| `css` | no | A `.css` file name: a stylesheet put into the game's page while the mod is on. |
+
+A format 2 mod names at least one of `main`, `patches`, `page` and `css`; `worker` needs `main`.
+File names follow the same rule as `main`, with their own extension (lower case).
+
+**Only Verified mods may change the game's code.** A mod that names `patches`, `page` or `css`
+must carry a signature that verifies with a trusted key ([Signing](#signing)). Any other such mod
+is refused when it is installed ("Only Verified mods may change the game's code"), and an
+installed one whose signature no longer matches never runs those parts, even with **Allow
+unsigned mods** on.
+
+`patches.json` is a list (1 to 64) of:
+
+```json
+{ "id": "lazy-state", "file": "game_web_app.js",
+  "edits": [{ "find": "exact text in the game's script", "replace": "what goes there instead" }],
+  "append": "optional text added at the end of the script" }
+```
+
+- `id`: 1 to 48 lower-case letters, digits or `-`, once per file. `file`: `"game_web_app.js"` or
+  `"browserlands/<name>.js"` (letters, digits, `_`, `-`). No other fields.
+- `edits`: 1 to 64, each with a `find` that isn't empty (at most 64 KB) and a `replace` (at most
+  512 KB); `append` at most 512 KB.
+- When the game's script loads, each patch is applied only if every one of its `find` texts occurs
+  in it **exactly once**; otherwise the whole patch is left out and the script runs as the game
+  sent it (the console notes `<id>: target ... not found ...; left as it is`). Patches of the
+  enabled mods are applied in mod id order, each mod's in its own order.
+- Patched code should check `window.__asciilandsPerfOff` before its own code, as
+  `(globalThis.__asciilandsPerfOff && (globalThis.__asciilandsPerfOff.all || globalThis.__asciilandsPerfOff.<offKey>))`,
+  and run the game's own code when it is set. The app sets each `<offKey>` the moment the mod is turned
+  off, and on every new game page while it is off (before the game's scripts run, since the
+  browser may keep a patched copy), so turning it off works without a reload. Turning a patch on
+  needs a reload; Configure offers one.
 
 Each `network` entry is an origin, written exactly the way the app writes it:
 
@@ -232,9 +301,9 @@ named by `ASCIIWRAPS_TEST_MOD_PUBKEY`). A mod signed with any other key installs
 The signed message is the UTF-8 text:
 
 ```
-asciimod-v1
+asciimod-v1                                   (asciimod-v2 for a format 2 manifest)
 <sha256 of the canonical manifest JSON>
-<script name>\t<sha256 of the script's bytes>
+<file name>\t<sha256 of the file's bytes>
 ...
 ```
 
@@ -242,7 +311,8 @@ asciimod-v1
 - The canonical manifest JSON is `manifest.json` as written, with the keys of every object sorted
   (by UTF-16 code unit) and no whitespace; arrays keep their order, strings and numbers are written
   as `JSON.stringify` writes them. So the whole manifest is covered, the `network` list included.
-- One line per script the manifest names (`main`, and `worker` if any), sorted by file name.
+- One line per file the manifest names (`main`, `worker`, `patches`, `page`, `css`, whichever it
+  has), sorted by file name. So in format 2 every file is covered, `patches.json` included.
 
 `signature.txt` is the 64-byte signature in base64 (88 characters, ending in `==`); surrounding
 whitespace is ignored.
@@ -253,12 +323,19 @@ The maintainer signs with:
 npm run sign-mod -- <mod folder> [out.asciimod]
 ```
 
-The folder holds `manifest.json` and the scripts it names; anything else in it is left out. The
+The folder holds `manifest.json` and the files it names; anything else in it is left out. The
 manifest is checked the way the app checks it, the file is written (by default beside the folder,
 as `<id>-<version>.asciimod`), read back and verified. The private key (Ed25519, PEM) is read from
 the file named by `ASCIIWRAPS_MOD_KEY`, else `%USERPROFILE%\.asciiwraps\mod-signing-key.pem`; it is
 never printed, never in the repository, and the leak check fails a build that holds any private
 key. The script prints the approval hash and whether the key was the official one.
+
+The mods that come with the app are signed the same way, in place: `npm run sign-builtin-mods`
+writes each `builtin-mods\<id>\patches.json` from its readable `patches.src.js`, then each
+`signature.txt`. `npm run check` (and the build) fail when a bundled mod's `patches.json` isn't
+what its source makes or its signature doesn't verify with the app's key, with "run npm run
+sign-builtin-mods". While they aren't signed yet, `ASCIIWRAPS_ALLOW_UNSIGNED_BUILTINS=1` turns the
+signature part into a warning.
 
 The app checks the signature when the mod is installed and at every start. A file whose signature
 doesn't match is refused (it is not treated as unsigned). An installed mod whose signature stops
@@ -278,13 +355,16 @@ A mod without `signature.txt` is **Unsigned**: nobody has checked it.
 ## Approval
 
 Turning a mod on always shows what it can do (the state feed, its display, a worker, the addresses
-it can connect to) and asks. The approval is stored as the hash of the signed message (above;
+it can connect to, changing the game's code) and asks. A mod that came with the app, unchanged, was
+approved with the app: Configure turns it on and off without asking. The approval is stored as the hash of the signed message (above;
 unsigned mods have one too) together with whether the mod was Verified. If anything changes (the
 manifest, a script, or the signature's presence), the mod is off until it is approved again.
 Installing a changed copy over an approved one switches it off.
 
-Installing never turns a mod on. Configure lists each mod with its Verified or Unsigned badge, what
-it can do, and **Remove**.
+Installing never turns a mod on. Configure lists the mods grouped by type (Game Optimization
+first), each with its type, its Verified or Unsigned badge, **Experimental** and **Built in** where
+they apply, its description and **Details**, what it can do ("Changes the game's code" for patch
+mods), and **Remove**.
 
 ## Example
 

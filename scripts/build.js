@@ -6,8 +6,10 @@
      node scripts/build.js --copy-to-documents   also copy the zip to Documents
 
    1. electron-builder makes the app folder (no installer, nothing signed).
-      Only package.json, src\ and mods\README.txt (the copy the app writes
-      into the player's mods folder) go into the app; never the
+      Only package.json, src\, mods\README.txt (the copy the app writes
+      into the player's mods folder) and builtin-mods\ (the bundled mods
+      the app puts in the player's mods folder, without their
+      patches.src.js sources) go into the app; never the
       optional local extras, and never web\ (the editors' web pages).
    2. The release folder is put together:
         Asciilands Desktop\Asciilands Desktop.exe (+ Electron's files)
@@ -138,6 +140,12 @@ function writeShippedList(stage) {
 async function main() {
   console.log(`Building ${APP_NAME} ${pkg.version} (${PUBLIC ? 'public: shared themes only' : 'every theme in themes\\'})`);
   if (fs.existsSync(path.join(ROOT, 'personal'))) console.log('   Optional local extras are never part of the build.');
+  // The bundled mods must be generated and signed (npm run sign-builtin-mods).
+  {
+    const { problems, warnings } = require('./build-builtin-mods.js').check();
+    for (const w of warnings) console.warn('   warning: ' + w);
+    if (problems.length) fail('The bundled mods are not ready:\n   ' + problems.join('\n   '));
+  }
 
   step('1/5  Making the app folder with electron-builder (this takes a minute)');
   const builderOut = path.join(DIST, 'builder');

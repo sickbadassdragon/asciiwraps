@@ -26,7 +26,9 @@ const { spawn } = require('child_process');
 const { planUninstall, confirmText, buildBat, basicProblem, isInside, APP_NAME } = require('./uninstall-plan.js');
 
 // The app's own files and folders in userData (see paths.js, main.js,
-// migrate.js, scriptmods.js, mods.js).
+// migrate.js, scriptmods.js, mods.js). Mods and mods.json are in mods\;
+// scriptmods\ and scriptmods.json are where older versions kept them (left
+// only if moving them failed).
 const OWN_DATA = ['themes', 'mods', 'sounds', 'scriptmods', 'recolor-cache',
   'settings.json', 'scriptmods.json', 'migration.json'];
 
