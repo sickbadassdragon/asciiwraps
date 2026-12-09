@@ -7,10 +7,11 @@ it may be useful in the game itself. File names refer to the client as served at
 writing; function names are the game's own.
 
 The game optimizations below are bundled mods: each is a folder in the mods folder
-(`builtin-mods<id>` in the source), put there on the first start, on by default and switchable one
-by one in Configure (**Performance > Game optimizations...** opens it). Each change names the mod
-that carries it as "(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console
-notes as applied.
+(`builtin-mods/<id>` in the source), put there at start when it is missing or out of date (one the
+player deleted is not put back), on by default and switchable one by one in Configure
+(**Performance > Game optimizations...** opens it). Each change names the mod that carries it as
+"(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console notes as applied.
+The Experimental mods, off by default, are in [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
 
 Ground rules for every change:
 
@@ -29,10 +30,20 @@ Ground rules for every change:
 - A change to the game's code is a small text edit applied while the script loads. It finds its
   target by exact text. If the text is not there (the game changed), the edit is skipped as a whole,
   with one console note, and the game's code runs as served.
-- Each part can be switched off (the GPU and background-throttling settings in
-  [App and Chromium settings](#app-and-chromium-settings) only by a command-line switch). Script
-  mods are off until the player installs one and turns it on. All the performance edits also check `window.__asciilandsPerfOff`
-  at run time (each mod its own keys); when its mod is turned off they run the game's own code at once, without a reload.
+- Each part can be switched off, except the GPU and background-throttling settings in
+  [App and Chromium settings](#app-and-chromium-settings), which are always set, and the built-in
+  Google sign-in there. Script mods are off until the player installs one and turns it on. The
+  performance edits also check
+  `window.__asciilandsPerfOff` at run time (each mod its own keys); when its mod is turned off they
+  run the game's own code at once, without a reload. Two have no key: structure-updates (its
+  comparison gives the game's own answer; the edit goes at the next reload) and instant-panels
+  (its page part stops at once, and the hooks then do nothing).
+- An optimization must not change how many pixels or samples are drawn: no lower resolution, glyph
+  density or level of detail. Players pick many pixels because it looks nice; an optimization
+  takes frame time away in ways that are not seen. Entries that do or recommend fewer pixels say
+  so: [Recommended settings](#recommended-settings), **Render at 100% display scale** in
+  [App and Chromium settings](#app-and-chromium-settings), and fixes 1 and 2 in
+  [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
 
 ## In short
 
@@ -113,7 +124,7 @@ the mods folder.
   hall label, and the layer's `display` is decided once, in `finish`. The labels end up exactly as
   the game's own code leaves them, and `akHallLabel` is still asked each frame. They are installed
   only when the game's methods hash to the source text they were written against.
-- **Also, `browserlands/ui-game.js` (`tidy()`):** after every `buildings.finish()` the game measures
+- **Also, `browserlands/ui-game.js` (`tidy()`, "hud-tidy"):** after every `buildings.finish()` the game measures
   every visible label with `getBoundingClientRect()` to hide those under a HUD panel. The edit:
   `try { tidy(this.pool || [], this.active | 0); } catch (e) {}` becomes
   `try { if (!(window.__asciilandsHudTidy && window.__asciilandsHudTidy.skip(this))) tidy(...); } ...`.
@@ -190,13 +201,15 @@ Five edits, each applied on its own:
 
 ### Closing the game menu (`game_web_app.js`, `browserlands/game-menu.js`) (mod: game-menu)
 
-- **`close-menus` command:** it ran `closeInventoryModal(); closeBuildModal(); closeStationCraftModal();
+Runtime switch: `__asciilandsPerfOff.menuClose`.
+
+- **`close-menus` command ("menu-close"):** it ran `closeInventoryModal(); closeBuildModal(); closeStationCraftModal();
   closeGovernanceModal(); closeTravelModal(); closeMarketModal(); closeSettingsModal();`. Now the
   inventory, build, station, travel and market closers run only when their `ak_uiState` flag is on
   or their element is not hidden (otherwise all they do is hide it again). The town and settings
   closers always run: they also reset other state (remote town, key capture, settings view) and sync
   the backdrop and pointer policy.
-- **`close()` in `game-menu.js`:** `previousFocus.focus()` / `document.activeElement.blur()` moves
+- **`close()` in `game-menu.js` ("menu-focus"):** `previousFocus.focus()` / `document.activeElement.blur()` moves
   into the next `requestAnimationFrame` (and is skipped if the menu has opened again by then). Moving
   focus right after hiding the menu forces a full style and layout pass in the same task; in the
   next frame it shares the pass the page does anyway.
@@ -204,7 +217,7 @@ Five edits, each applied on its own:
 
 ### Timers that rewrite the same DOM
 
-- **`game-menu.js` `refresh()` (every 150 ms; mod: game-menu, "menu-refresh"):** the Use button (`use.replaceChildren()` and its
+- **`game-menu.js` `refresh()` (every 150 ms; mod: game-menu, "menu-refresh", off key `timers`):** the Use button (`use.replaceChildren()` and its
   `<kbd>`), the Rest button (`rest.replaceChildren()` and its parts) and `#cursor-instruction`
   (`innerHTML`) were rebuilt every time. They are rebuilt only when what they show changes: the
   target, its label and hold progress; resting or not and its numbers; the pointer lock state. Titles
@@ -354,7 +367,7 @@ Runtime switch: `__asciilandsPerfOff.groundWearSlices`.
   while the ground is not ready (`ready()`, as the game checks), and are dropped when the region or
   the terrain generation changes (the next `sync()` then sends the whole region to the fresh ground,
   as the game does). Lists of up to 2,048 cells go at once as before. Stats:
-  `__asciilandsWearSlices.stats` (slices, cells, ms, maxMs, dropped).
+  `__asciilandsWearSlices.stats` (batches, slices, cells, ms, maxMs, dropped).
 - **Visible difference (approved):** worn paths appear over the first frames after arrival instead
   of in the arrival frame.
 - **Why:** 184 ms in one call inside `setZoneTransferActive(false)` on arrival.
@@ -491,7 +504,8 @@ instantly** switch that was off turns it off when it is first put in the mods fo
 - **Window:** dedicated GPU (`force_high_performance_gpu`), `ignore-gpu-blocklist`, and no background
   throttling (`disable-background-timer-throttling`, `disable-renderer-backgrounding`,
   `disable-backgrounding-occluded-windows`, `backgroundThrottling: false`).
-- **Frame rate limit (Performance > Frame rate limit):** Default (V-Sync) is the default. The
+- **Frame rate limit (Performance > Frame rate limit):** "Default (follow the screen, V-Sync on)" is
+  the default. The
   numbers offered are the refresh rate of the screen the window is on divided by 1, 2, 3 and 4, so
   every frame stays on screen for the same number of refreshes; a saved limit that does not divide
   the rate moves to the nearest one that does. `src/page/frame-cap.js` wraps the game's
@@ -503,25 +517,29 @@ instantly** switch that was off turns it off when it is first put in the mods fo
   (7.5 GiB as the system reports it), off below; saved, and never re-checked automatically. Needs a
   restart. Numbers: see [Measurements](#measurements).
 - **Render at 100% display scale (Performance menu):** `force-device-scale-factor=1`, off by default.
+  **Conflicts with the pixel rule:** on a high-DPI screen it draws fewer pixels. It stays as a
+  choice the player makes (off by default, never turned on by the app) until that is decided.
 - **Shortcuts:** Ctrl+Shift+M opens the app menu at the mouse, also in the world where the game
   keeps Alt. It is caught by a keydown listener in the window's preload (its own isolated world),
   which keeps only that exact key combination (and its release) from the page and tells the app by
   a message. Every other key goes to the game directly; earlier, every key event waited for the app's
   main process (`before-input-event`), which can be busy.
-- **Links:** the game's own pages and the Discord sign-in stay in the app; other links open in the
-  normal browser. The game's permission requests (fullscreen, pointer lock, keyboard lock, clipboard
+- **Links:** the game's own pages and the Discord sign-in stay in the app; other links, and the
+  game's `signin.html` (Google sign-in, below), open in the normal browser. The game's permission requests (fullscreen, pointer lock, keyboard lock, clipboard
   write, notifications) are allowed for the game's own pages only; "leave this page?" prompts are
   answered by closing the window.
-- **Google sign-in (`browserlands/account-entry.js`, "google-signin", built in and always on, not a
-  mod):** Google refuses to sign in inside an embedded browser ("This browser or app may not be
-  secure"), so Google sign-in happens in the player’s normal browser, through the game’s own
-  sign-in for frames (itch.io): its `/play/browserlands/signin.html` asks for a code shown in the
-  game, signs in, and the game continues by itself. The sign-in dialog then shows only that: the
-  steps, the code in large semi-bold type with a Copy button, an "Open sign-in page" button that is
-  greyed out for its first 3 seconds so it is read before it is pressed, and a way back to the
-  other sign-in options. The app opens that page in the normal browser. The code can’t be
-  skipped: the game’s server ties a sign-in to a cookie in the browser that started it (tested).
-  Every other sign-in, and everything the game sends, is unchanged.
+- **Google sign-in (`browserlands/account-entry.js`, "google-signin"; built in and always on, not a
+  mod: `BUILTIN_PATCHES` in `src/game-patches.js`):** Google refuses to sign in inside an embedded
+  browser ("This browser or app may not be secure"), so Google sign-in happens in the player's
+  normal browser, through the game's own sign-in for frames (itch.io): its
+  `/play/browserlands/signin.html` asks for a code shown in the game, signs in, and the game
+  continues by itself. For Google, the sign-in dialog shows only the Google steps: the 6-digit code
+  in large semi-bold type with a **Copy code** button, an **Open sign-in page** button that is
+  greyed out with a 3-second countdown so the steps are read before it is pressed, and **Back to
+  other sign-in options**. Nothing opens until the player presses it; `main.js` opens that page in
+  the normal browser. A sign-in without the code was tried live and dropped: the game's server
+  sets a `browserlands_oauth_*` cookie when a sign-in starts, which ties it to the browser that
+  started it. Every other sign-in, and everything the game sends, is unchanged.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.
 - **Uninstall (launcher):** deletes the app's data folder and the program (the single exe, or only
@@ -566,15 +584,24 @@ all of this off.
 
 ## Launcher and data location
 
-- **Launcher:** the exe opens a small local page first (`src/launcher/`), with **Play**,
-  **Configure themes and mods**, **Recommended settings** and **Uninstall**. It is sandboxed, has
-  its own in-memory session (`asciiwraps-launcher`), sees none of the game's cookies or storage, and
-  cannot navigate or open windows. Play opens the game window as before; the game page is not
-  changed by the launcher. The Configure screen is also reachable from the game (**Mods > Configure
-  themes and mods...**).
+- **Launcher:** the exe opens a small local page first (`src/launcher/`). It looks like a classic
+  game launcher: a grey dialog face, bevelled buttons, etched group boxes, an ASCII landscape picture
+  with the ASCIILANDS wordmark, and an **Exit** button. The home buttons are **Play**, **Themes and
+  mods…**, **Recommended settings…** and **Uninstall…**. It is sandboxed, has its own in-memory
+  session (`asciiwraps-launcher`), sees none of the game's cookies or storage, and cannot navigate
+  or open windows. Play opens the game window as before; the game page is not changed by the
+  launcher.
+- **Configure themes and mods** (Themes and mods… in the launcher; from the game, **Mods >
+  Configure themes and mods...** or **Performance > Game optimizations...**, without Play and
+  Uninstall): the theme and sound pack, then the mods grouped by type. Each mod is a frame with its
+  name, type and tags (Verified or Unsigned, Experimental, Built in, Not running) and an
+  **Enable**/**Disable** button. An arrow opens its description, details, what it changes (the
+  game's code, a state feed, a worker, network), version and author, and **Remove**.
 - **Data location:** everything the app writes is in Electron's profile folder
-  (`%APPDATA%\Asciilands Desktop`): installed themes, the player's `mods\` folder, sound packs,
-  script mods (`scriptmods\`, `scriptmods.json`) and `settings.json`. The themes that come with the
+  (`%APPDATA%\Asciilands Desktop`): installed themes, the player's `mods\` folder (also every
+  installed mod, bundled ones included, one folder each, and `mods\mods.json` with which are on and
+  what was approved), sound packs and `settings.json`. Mods that older versions kept in
+  `scriptmods\` and `scriptmods.json` are moved into `mods\` once. The themes that come with the
   app are read-only in `resources\themes\`. Versions up to 1.2 kept `themes\`, `mods\` and
   `sounds\` beside the exe; on the first start of a newer release build they are copied into the
   profile once (`src/migrate.js`), never replacing a file already there and never deleting
@@ -583,11 +610,19 @@ all of this off.
 
 ## Recommended settings
 
-Launcher: **Recommended settings**. It proposes the game's own video settings for this PC, shows
+Launcher: **Recommended settings…**. It proposes the game's own video settings for this PC, shows
 them next to the current values with a reason for each, and writes them only when the player
-presses **Apply**. Why: the High and Ultra presets also raise glyph density, which multiplies the
-cells the engine draws on the CPU, and Half resolution is off by default even where it pays off
-(see [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md), 1 and 2).
+presses **Apply**. Only the settings table scrolls; **Apply** and **Cancel** (and **Undo**, **Try
+again** or **Reload the game** when they apply) stay at the bottom right. Why: the High and Ultra
+presets also raise glyph density, which multiplies the cells the engine draws on the CPU, and Half
+resolution is off by default even where it pays off (see
+[CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md), 1 and 2).
+
+**Conflicts with the pixel rule (pending the user's decision):** this is a settings helper, not an
+optimization: nothing changes until the player presses Apply. But it recommends fewer pixels:
+glyph density Standard on High, and Half resolution on tall screens and integrated GPUs. The same
+goes for [docs/browser-settings.md](docs/browser-settings.md), which recommends Standard glyph
+density.
 
 - **What it reads about the PC:** processor cores, memory, the active GPU (from Chromium's GPU
   info: Intel and Qualcomm count as integrated, NVIDIA as discrete, AMD as integrated only for
@@ -627,8 +662,8 @@ cells the engine draws on the CPU, and Half resolution is off by default even wh
 
 ## Script mods
 
-Configure: **Script mods**. Nothing runs until the player installs an `.asciimod` file and turns it
-on. Format and API for mod authors: [docs/script-mod-format.md](docs/script-mod-format.md).
+Configure: **Mods** (with **Allow unsigned mods** under the list). Nothing runs until the player
+installs an `.asciimod` file and turns it on. Format and API for mod authors: [docs/script-mod-format.md](docs/script-mod-format.md).
 
 - **Where a mod runs:** in its own isolated world on the game page (Electron's
   `executeJavaScriptInIsolatedWorld`), never in the game's own world. Its JavaScript globals are
@@ -833,6 +868,20 @@ Patched (all three parts, 30 pairs per Δ and input): 0 % at every Δ, mouse and
 Strikes (Space) in bursts every 60-300 ms behave as before (strikes never used the old gate): at
 most one sent per tick, the others held back by the game's own one-action-per-tick check.
 
+### Looking at buildings, in the world (9 Dec 2026)
+
+One PC: RTX 3070, 3840x2160 at 175 %, Ultra preset, canvas 2304x1222, all mods on.
+
+- Looking at a group of buildings (about 665-720 mesh draws in about 100 batches): 120 fps drops to
+  15-25 fps. Looking away, or zoomed in, it is 120 fps.
+- The game's phase timer (`Module._AK_RenderPhaseMs`): the "post" phase (phase 4: `post_ms` in
+  `render-telemetry.js`; the debug panel in `game_web_app.js` calls it "lakes") goes from 0.3 ms to
+  28-52 ms; meshes 1-7 ms; the GPU mesh pass about 3-6 ms in all.
+- An 8 s CPU profile while looking at them, inside the engine's render function: about 21 % the GPU
+  mesh pass (16 % the `gl.readPixels` stall, 3 % the readback copy), about 21 % one recursive engine
+  function (`wasm-function[284]`, a tree walk) and about 16 % one hot engine leaf
+  (`wasm-function[177]`).
+
 ## Found but not changed (suggestions for the game itself)
 
 These cost time too, but changing them from outside would be guesswork or risky, so they are left
@@ -855,6 +904,7 @@ as they are:
   about 26 subscribers (made lazy here, but most callers could pass only what changed).
 - **Synchronous `gl.readPixels` every frame** for the mesh readback, which stalls the CPU until the
   GPU has finished; an async readback (PBO + fence) or reading every few frames would avoid it.
+  Looking at buildings it was about 16 % of the engine's render function in a CPU profile.
 - **HUD bridge calls rewrite the DOM every frame** without change checks (`Module.hudOverlay`
   setters, floating labels, harvest popups); a check in each setter, or in the engine before calling,
   would do what part 1 and 2 above do.
@@ -879,5 +929,8 @@ as they are:
   three presses made after it vanish without a word. That is probably the safe choice, since they
   were aimed at a state that did not happen, but a line such as "2 queued actions dropped" would
   explain the missing blows. Left as it is here for the same reason.
+- **Building pieces in view cost per-frame engine work.** Looking at a group of buildings takes
+  120 fps down to 15-25 fps, mostly in the engine's "post" phase (see
+  [Looking at buildings](#looking-at-buildings-in-the-world-9-dec-2026)). Under investigation.
 - **The forge gates its buttons on a tick up to 100 ms old** (see "forge-clock" above); gating on a
   fresh `mt()`, as `ht()` already does, would make the two patches above unnecessary.

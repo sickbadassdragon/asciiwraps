@@ -17,6 +17,10 @@ The same ground rules as CHANGES.md apply:
 - Each change is its own mod with its own off key: switching it off in Configure runs the game's
   own code again at once (auto-half-resolution: from the next resize), and the patch goes at the
   next reload.
+- An optimization must not change how many pixels or samples are drawn: no lower resolution,
+  glyph density or level of detail. Players pick many pixels because it looks nice; an
+  optimization takes frame time away in ways that are not seen. Fixes 1 and 2 break this rule and
+  are marked so below; they stay, off, until the user decides. Fixes 3 to 9 draw the same pixels.
 
 Matching uses short, stable anchors (setting keys, function names) wherever possible, so that
 small game updates don't break the edits.
@@ -34,6 +38,8 @@ the game's own JavaScript loops, and are upper bounds.
 ## Big fixes
 
 ### 1. Presets that don't raise Glyph density
+- **Conflicts with the pixel rule (pending the user's decision):** it keeps glyph density at 1 for
+  High and Ultra, so the world is drawn with fewer, larger cells than the player's preset asks for.
 - **Built as:** `preset-density` ("Presets keep glyph density"). One edit to the Quality preset's
   change handler in `scene-effects.js`: a preset never *raises* Glyph density; when its density is
   above the current one, the density select is left alone. Everything else the preset sets still
@@ -72,11 +78,15 @@ the game's own JavaScript loops, and are upper bounds.
   - Readback loop: measured (Node).
 
 ### 2. Half resolution chosen automatically where it pays off
+- **Conflicts with the pixel rule (pending the user's decision):** it chooses Half resolution for
+  players who never picked one, so the world is drawn with about a quarter to a third of the
+  pixels.
 - **Built as:** `auto-half-resolution` ("Half resolution where it pays off"). In
   `render-resolution.js` `ratio()`: while no `browserlands.canvasScale` key exists, the game's own Half
   step is used when the buffer is taller than 1600 px or the game's own WebGL context (`ak_ctx`, no
   second context) reports an integrated GPU (`UNMASKED_RENDERER_WEBGL`: Intel HD/UHD/Iris, Radeon(TM)
-  Graphics, Radeon Vega Graphics, Adreno; Arc A, Radeon RX/Pro and NVIDIA are ruled out). The 6 px case
+  Graphics, Radeon Vega Graphics, Adreno; Intel Arc A/B, Radeon RX/Pro/R9/VII and NVIDIA are ruled
+out; an unknown name counts as not integrated). The 6 px case
   is the game's own check. The key is never written, the rule is worked out again each load and
   resize, and the `scale` value the game's /fpsreport reads stays the stored one. In `game-menu.js`
   the Resolution box shows Half while it applies, so picking Full stores the player's choice in one step.
@@ -243,6 +253,7 @@ the game's own JavaScript loops, and are upper bounds.
   land. The game also reapplies the Water reflections setting every 100 ms from `scene-effects.js`,
   so any future change here should go through that line rather than call the engine directly.
 - **A smaller effect overlay** (lowering its 1920×1200 cap). Fix 3 removes most of the redraws
-  instead, without lowering the overlay's quality.
+  instead, without lowering the overlay's quality; a smaller overlay would also break the pixel
+  rule.
 - **Character texture slots that only grow.** The slots are only a few KB; fix 4 deals with the real
   cost, the uploads.
