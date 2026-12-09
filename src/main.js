@@ -8,13 +8,14 @@
    sound the game is about to play and where the player is, and plays the
    theme's file. The position readout (Mods > Position readout) shows the
    player's own region and position in one line; it reads nothing else and
-   sends nothing. The game performance patches (Performance menu) only
-   change how much work the page does to show the same thing. The frame-rate
+   sends nothing. The game optimizations (bundled mods, switched in Configure;
+   Performance > Game optimizations... opens it) only change how much work
+   the page does to show the same thing. The frame-rate
    limit (Performance menu) paces the game's own loop, which also runs its
    network and sends the player's position 20 times a second; so it never
    goes below 20 frames a second.
-   Open panels instantly (Performance menu) only shows the game's own menu
-   window sooner, with a loading line, while the game waits for the server.
+   The instant-panels mod only shows the game's own menu window sooner, with
+   a loading line, while the game waits for the server.
    Script mods (scriptmods.js) run only when the player has switched them on
    and approved them, each in its own isolated world; signed ones reach the
    network only through the broker (mod-broker.js). Mods live in the mods
@@ -96,6 +97,9 @@ const defaults = {
   mods: true,
   themeAudio: true,
   positionReadout: true,
+  // The old Performance-menu switches, no longer in the menu: read only when
+  // the bundled mods are first put in the mods folder (off there turns the
+  // matching mods off: mod-folder.js LEGACY_SETTINGS).
   gamePatches: true,
   instantPanels: true,
   jsNursery: null,            // larger young-generation heap; decided once on the first start (see below)
@@ -316,6 +320,19 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 // ---------------------------------------------------------------- windows
+// Quiet mode, from source only (ASCIIWRAPS_QUIET=1; a packaged app ignores
+// it): for test runs on a PC that is in use. Every window is shown without
+// taking the focus (showInactive), at 1024x640, never maximized or focused,
+// and the game window is muted.
+const QUIET = !app.isPackaged && process.env.ASCIIWRAPS_QUIET === '1';
+function showWindow(win, { maximize = false } = {}) {
+  if (!liveWindow(win)) return;
+  if (QUIET) { win.setSize(1024, 640); win.showInactive(); return; }
+  if (maximize) win.maximize();
+  win.show();
+}
+const focusWindow = win => { if (!QUIET) liveWindow(win)?.focus(); };
+
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1600,
@@ -340,7 +357,8 @@ function createMainWindow() {
       additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(','), scriptmods.preloadArgument()],
     },
   });
-  mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
+  if (QUIET) mainWindow.webContents.setAudioMuted(true);
+  mainWindow.once('ready-to-show', () => showWindow(mainWindow, { maximize: true }));
   mainWindow.on('closed', () => {
     mainWindow = null;
     // Closing the game quits, as before: a Configure window opened from it
@@ -421,7 +439,7 @@ function createLauncherWindow(mode) {
   contents.on('will-navigate', block);
   contents.on('will-redirect', block);
   contents.on('will-attach-webview', block);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => showWindow(win));
   win.on('closed', () => {
     if (launcherWindow === win) launcherWindow = null;
     if (configureWindow === win) configureWindow = null;
@@ -435,7 +453,7 @@ function createLauncherWindow(mode) {
 function openConfigureWindow() {
   if (configureWindow && !configureWindow.isDestroyed()) {
     if (configureWindow.isMinimized()) configureWindow.restore();
-    configureWindow.focus();
+    focusWindow(configureWindow);
     return;
   }
   createLauncherWindow('configure');
@@ -714,7 +732,7 @@ async function installOne(source, parent = mainWindow) {
     exists && `\nA ${kind} with the id "${plan.id}" is already installed there. Replace puts this one in its place.`,
     skipped.length && `\nNot installed (types that are never installed):\n  ${listed(skipped.map(s => s.name)).join('\n  ')}`,
   ].filter(Boolean).join('\n');
-  liveWindow(parent)?.focus();
+  focusWindow(parent);
   const { response } = await box(parent, {
     type: 'question',
     title: 'Asciilands',
@@ -777,7 +795,7 @@ async function installScriptMod(source, parent = mainWindow) {
     if (!(err instanceof scriptmods.ModError)) console.error('install:', err && err.stack || err);
     return notify(`${fileName} was not installed.`, String(err && err.message || err), 'warning', parent);
   }
-  liveWindow(parent)?.focus();
+  focusWindow(parent);
   if (!(await scriptmods.confirmInstall(liveWindow(parent), plan))) return;
   let result;
   try { result = await scriptmods.install(plan); }
@@ -941,35 +959,6 @@ function frameCapMenu() {
   ];
 }
 
-async function toggleGamePatches(item) {
-  settings.gamePatches = item.checked;
-  saveSettings();
-  mods.setGamePatches(item.checked);
-  await askReloadForPatches();
-}
-
-// Performance > Open panels instantly. Off applies at once; on needs the
-// game's script patched, so a reload unless it already is.
-async function toggleInstantPanels(item) {
-  settings.instantPanels = item.checked;
-  saveSettings();
-  mods.setInstantPanels(item.checked);
-  if (item.checked && !mods.patchApplied('instant-panels')) await askReloadForPatches();
-}
-
-async function askReloadForPatches() {
-  const { response } = await dialog.showMessageBox(mainWindow, {
-    type: 'question',
-    title: 'Asciilands',
-    message: 'Reload the game to apply this fully?',
-    detail: 'Part of this applies when the game loads. Reloading takes you back to the title screen.',
-    buttons: ['Reload', 'Later'],
-    defaultId: 0,
-    cancelId: 1,
-  });
-  if (response === 0) mainWindow?.webContents.reloadIgnoringCache();
-}
-
 // Original first, then every theme in the themes folder (and any only in
 // the mods folder's themes\). The ticked item follows active-theme.json; the
 // menu is rebuilt whenever that or the list changes.
@@ -1065,26 +1054,11 @@ function buildMenu() {
         { label: 'Frame rate limit', submenu: frameCapMenu() },
         // The game optimizations are mods now (Configure, Game Optimization).
         { label: 'Game optimizations...', click: () => openConfigureWindow() },
-        // TEMPORARY BRIDGE (mods.js "game patches"): the patches not yet
-        // moved into mods. Part (b) removes this item and "Open panels
-        // instantly" once every patch is a bundled mod.
-        {
-          label: 'Game performance patches',
-          type: 'checkbox',
-          checked: settings.gamePatches,
-          click: toggleGamePatches,
-        },
         {
           label: 'Larger JS memory nursery (fewer GC pauses, uses a little more memory)',
           type: 'checkbox',
           checked: !!settings.jsNursery,
           click: item => toggleSetting('jsNursery', item),
-        },
-        {
-          label: 'Open panels instantly',
-          type: 'checkbox',
-          checked: settings.instantPanels,
-          click: toggleInstantPanels,
         },
         {
           label: 'Render at 100% display scale (fewer pixels on high-DPI screens)',
@@ -1156,7 +1130,7 @@ if (!app.requestSingleInstanceLock()) {
     const win = liveWindow(mainWindow) || liveWindow(configureWindow) || liveWindow(launcherWindow);
     if (!win) return;
     if (win.isMinimized()) win.restore();
-    win.focus();
+    focusWindow(win);
   });
   app.whenReady().then(() => {
     // Logged once, to see whether something (a screen reader, an
@@ -1176,8 +1150,6 @@ if (!app.requestSingleInstanceLock()) {
     mods.init(settings.mods, {
       themeAudio: settings.themeAudio,
       positionReadout: settings.positionReadout,
-      gamePatches: settings.gamePatches,
-      instantPanels: settings.instantPanels,
       frameCap: /^\d+(\.\d+)?$/.test(settings.frameCap) ? Number(settings.frameCap) : null,
       soundPack: settings.soundPack,
     });

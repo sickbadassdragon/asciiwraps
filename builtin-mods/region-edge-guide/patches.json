@@ -1,0 +1,12 @@
+[
+  {
+    "id": "zone-rect",
+    "file": "browserlands/zone-boundary.js",
+    "edits": [
+      {
+        "find": "const rect=canvas.getBoundingClientRect();",
+        "replace": "const rect=(!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.zoneRect))&&typeof root.akCanvasRect==='function'&&root.akCanvasRect())||canvas.getBoundingClientRect();"
+      }
+    ]
+  }
+]

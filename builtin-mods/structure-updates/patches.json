@@ -1,0 +1,13 @@
+[
+  {
+    "id": "structure-compare",
+    "file": "game_web_app.js",
+    "edits": [
+      {
+        "find": "JSON.stringify(previousStructure) !== JSON.stringify(st)",
+        "replace": "!(window.__asciilandsSameJson ? window.__asciilandsSameJson(previousStructure, st) : JSON.stringify(previousStructure) === JSON.stringify(st))"
+      }
+    ],
+    "append": "\n;(function () {\n  'use strict';\n  // True only when JSON.stringify(a) === JSON.stringify(b) is certain.\n  function same(a, b, depth) {\n    if (a === b) return true;\n    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object' || depth > 64) return false;\n    var arr = Array.isArray(a);\n    if (arr !== Array.isArray(b)) return false;\n    if (arr) {\n      if (a.length !== b.length) return false;\n      for (var i = 0; i < a.length; i++) if (!same(a[i], b[i], depth + 1)) return false;\n      return true;\n    }\n    var pa = Object.getPrototypeOf(a), pb = Object.getPrototypeOf(b);\n    if (pa !== Object.prototype || pb !== Object.prototype) return false;\n    if (typeof a.toJSON === 'function' || typeof b.toJSON === 'function') return false;\n    var ka = Object.keys(a), kb = Object.keys(b);\n    if (ka.length !== kb.length) return false;\n    for (var k = 0; k < ka.length; k++) {\n      if (ka[k] !== kb[k]) return false;\n      if (!same(a[ka[k]], b[ka[k]], depth + 1)) return false;\n    }\n    return true;\n  }\n  window.__asciilandsSameJson = function (a, b) { return same(a, b, 0); };\n})();\n"
+  }
+]

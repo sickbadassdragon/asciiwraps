@@ -39,10 +39,24 @@ const RESERVED = new Set(['themes', 'assets']);
 const isUsableId = id => format.isModId(id) && !RESERVED.has(id);
 
 // Old Performance-menu settings that, when off, turn the matching bundled
-// mod off the first time it is seeded. Part (b) of the move to mods fills
-// in the rest (each ported mod -> 'gamePatches' or 'instantPanels').
+// mod off the first time it is seeded: "Game performance patches"
+// (gamePatches) for every ported optimization, "Open panels instantly"
+// (instantPanels) for instant-panels. Every bundled mod that is not
+// experimental is listed (scripts/builtin-mods-tests.js checks it).
 const LEGACY_SETTINGS = {
+  'discovery-sync': 'gamePatches',
+  'forge-screen': 'gamePatches',
+  'game-menu': 'gamePatches',
+  'ground-wear': 'gamePatches',
+  'hud-updates': 'gamePatches',
+  'instant-panels': 'instantPanels',
+  'interior-view': 'gamePatches',
   'lazy-state': 'gamePatches',
+  'paint-containment': 'gamePatches',
+  'region-crossing': 'gamePatches',
+  'region-edge-guide': 'gamePatches',
+  'structure-updates': 'gamePatches',
+  'world-effects': 'gamePatches',
 };
 
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };

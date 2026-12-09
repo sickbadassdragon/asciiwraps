@@ -1,0 +1,30 @@
+[
+  {
+    "id": "ground-wear-diff",
+    "file": "browserlands/ground-wear.js",
+    "edits": [
+      {
+        "find": "  const want=new Map(zones.get(zone)||[]),traceWant=new Map();",
+        "replace": "  const __alSame=!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.groundWearDiff))&&sync.__alWear===appliedKey+'|'+version;\n  const want=__alSame?null:new Map(zones.get(zone)||[]),traceWant=new Map();"
+      },
+      {
+        "find": "  const list=changes(want,applied);\n  applied=new Map(want);",
+        "replace": "  const list=__alSame?[]:changes(want,applied);\n  if(!__alSame)applied=new Map(want);\n  sync.__alWear=(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.groundWearDiff))?'':appliedKey+'|'+version;"
+      }
+    ]
+  },
+  {
+    "id": "ground-wear-slices",
+    "file": "browserlands/ground-wear.js",
+    "edits": [
+      {
+        "find": " function sync(){\n  const nowMs=Date.now();",
+        "replace": " // asciiwraps \"ground-wear-slices\": large batches of worn cells go to the engine in slices over the next frames.\n const __alWq={items:[],key:'',raf:0,stats:{batches:0,slices:0,cells:0,ms:0,maxMs:0,dropped:0}};\n globalThis.__asciilandsWearSlices=__alWq;\n const __alWqSize=3*2048,__alWqBudget=6;\n function __alWqSend(M,part){\n  const t=performance.now(),r=send(M,'_AK_GroundWearApply',part),d=performance.now()-t,s=__alWq.stats;\n  s.slices++;s.cells+=part.length/3;s.ms+=d;if(d>s.maxMs)s.maxMs=d;return r;\n }\n function __alWqDrain(M,budget){\n  const t=performance.now();let r=0;\n  do{r+=__alWqSend(M,__alWq.items.shift())|0;}while(__alWq.items.length&&performance.now()-t<budget);\n  return r;\n }\n function __alWqStep(){\n  __alWq.raf=0;\n  if(!__alWq.items.length)return;\n  const M=window.Module;\n  if(!M||!M._AK_TerrainGeneration||currentZone()+'|'+M._AK_TerrainGeneration()!==__alWq.key){__alWq.stats.dropped+=__alWq.items.length;__alWq.items.length=0;return;}\n  if(ready())__alWqDrain(M,__alWqBudget);\n  if(__alWq.items.length)__alWq.raf=requestAnimationFrame(__alWqStep);\n }\n function __alWearSend(M,list){\n  const off=(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.groundWearSlices));\n  if(__alWq.items.length&&__alWq.key!==appliedKey){__alWq.stats.dropped+=__alWq.items.length;__alWq.items.length=0;}\n  if(off&&__alWq.items.length)__alWqDrain(M,Infinity);\n  if(off||typeof requestAnimationFrame!=='function'||(!__alWq.items.length&&list.length<=__alWqSize))return send(M,'_AK_GroundWearApply',list);\n  __alWq.key=appliedKey;__alWq.stats.batches++;\n  for(let i=0;i<list.length;i+=__alWqSize)__alWq.items.push(list.slice(i,i+__alWqSize));\n  if(!__alWq.raf)__alWq.raf=requestAnimationFrame(__alWqStep);\n  return 0;\n }\n function sync(){\n  const nowMs=Date.now();"
+      },
+      {
+        "find": "   const patches=send(M,'_AK_GroundWearApply',list);",
+        "replace": "   const patches=__alWearSend(M,list);"
+      }
+    ]
+  }
+]

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "forge-clock",
+    "file": "browserlands/react-shell.js",
+    "edits": [
+      {
+        "find": "let e=setInterval(mt,100);return()=>clearInterval(e)",
+        "replace": "let e=setInterval(mt,100),asciilandsClock=window.__asciilandsForgeClock?.(mt);return()=>{clearInterval(e);asciilandsClock?.()}"
+      }
+    ],
+    "append": "\n;(function () {\n  'use strict';\n  // asciiwraps \"forge-clock\": see game-patches.js. Calls the forge's own tick\n  // function once a frame while the forge screen's timer runs; the returned\n  // function stops it. Switched off, the frames pass without a call.\n  var off = function () { var o = globalThis.__asciilandsPerfOff; return !!(o && (o.all || o.forgeClock)); };\n  var stats = { started: 0, calls: 0 };\n  window.__asciilandsForgeClock = function (tick) {\n    if (typeof tick !== 'function' || typeof requestAnimationFrame !== 'function') return null;\n    var raf = 0, live = true;\n    var step = function () {\n      if (!live) return;\n      raf = requestAnimationFrame(step);\n      if (off()) return;\n      stats.calls++;\n      try { tick(); } catch (e) {}      // the game's own timer still calls it and reports\n    };\n    stats.started++;\n    raf = requestAnimationFrame(step);\n    return function () { live = false; cancelAnimationFrame(raf); };\n  };\n  window.__asciilandsForgeClock.stats = stats;\n})();\n"
+  },
+  {
+    "id": "forge-keys",
+    "file": "browserlands/react-shell.js",
+    "edits": [
+      {
+        "find": "et=z||$e||!!t&&!ue||Ge&&S<x.current.next,",
+        "replace": "et=z||$e||!!t&&!ue||Ge&&S<x.current.next,asciilandsGate=()=>{let n=mt();return z||n>=ve||!!t&&!ue||Ge&&n<x.current.next},"
+      },
+      {
+        "find": "if(et||!ht([`h`]))return;",
+        "replace": "if(et&&((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.forgeKeys))||asciilandsGate())||!ht([`h`]))return;"
+      },
+      {
+        "find": "if(et||!b.current.heat||!ht([`c`]))return;",
+        "replace": "if(et&&((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.forgeKeys))||asciilandsGate())||!b.current.heat||!ht([`c`]))return;"
+      }
+    ]
+  },
+  {
+    "id": "forge-portrait",
+    "file": "browserlands/react-shell.js",
+    "edits": [
+      {
+        "find": "className:`smith-portrait`+(a.small?` is-small`:``),dangerouslySetInnerHTML:p(s)",
+        "replace": "className:`smith-portrait`+(a.small?` is-small`:``),ref:window.__asciilandsPortraitRef,dangerouslySetInnerHTML:p(s)"
+      }
+    ],
+    "append": "\n;(function () {\n  'use strict';\n  // asciiwraps \"forge-portrait\": see game-patches.js. Switched off (or for the\n  // first content, or on any error) the browser's own innerHTML setter runs.\n  var off = function () { var o = globalThis.__asciilandsPerfOff; return !!(o && (o.all || o.forgePortrait)); };\n  var native = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');\n  if (!native || !native.set || !native.get) return;\n  var stats = { morphed: 0, native: 0, failed: 0 };\n  var tpl = null;\n  function syncAttrs(a, b) {\n    var i, at;\n    for (i = a.attributes.length - 1; i >= 0; i--) {\n      at = a.attributes[i];\n      if (!b.hasAttributeNS(at.namespaceURI, at.localName)) a.removeAttributeNS(at.namespaceURI, at.localName);\n    }\n    for (i = 0; i < b.attributes.length; i++) {\n      at = b.attributes[i];\n      if (a.getAttributeNS(at.namespaceURI, at.localName) !== at.value) a.setAttributeNS(at.namespaceURI, at.name, at.value);\n    }\n  }\n  function same(a, b) {\n    return a.nodeType === b.nodeType && (a.nodeType !== 1 || (a.namespaceURI === b.namespaceURI && a.localName === b.localName));\n  }\n  // Brings the children of the live node a to those of b (b's nodes may move into a).\n  function sync(a, b) {\n    var x = a.firstChild, y = b.firstChild, nx, ny;\n    while (x && y) {\n      nx = x.nextSibling; ny = y.nextSibling;\n      if (!same(x, y)) a.replaceChild(y, x);\n      else if (x.nodeType === 1) { syncAttrs(x, y); sync(x, y); }\n      else if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue;\n      x = nx; y = ny;\n    }\n    while (x) { nx = x.nextSibling; a.removeChild(x); x = nx; }\n    while (y) { ny = y.nextSibling; a.appendChild(y); y = ny; }\n  }\n  function set(html) {\n    if (off() || !this.firstChild) { stats.native++; native.set.call(this, html); return; }\n    try {\n      tpl = tpl || document.createElement('template');\n      native.set.call(tpl, html);\n      sync(this, tpl.content);\n      native.set.call(tpl, '');\n      stats.morphed++;\n    } catch (e) {\n      stats.failed++;\n      native.set.call(this, html);\n    }\n  }\n  window.__asciilandsPortraitRef = function (el) {\n    if (!el || Object.prototype.hasOwnProperty.call(el, 'innerHTML')) return;\n    Object.defineProperty(el, 'innerHTML', { configurable: true, get: function () { return native.get.call(this); }, set: set });\n  };\n  window.__asciilandsPortraitRef.stats = stats;\n})();\n"
+  }
+]

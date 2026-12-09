@@ -1,4 +1,5 @@
-/* Game performance patch: CSS containment for the full-screen label layers.
+/* The paint-containment mod's page script (manifest "page"): CSS containment
+   for the full-screen label layers. The rules themselves are its style.css.
 
    The building labels, harvest popups and player name tags each sit in a
    layer that covers the whole window. Their contents move every frame, and

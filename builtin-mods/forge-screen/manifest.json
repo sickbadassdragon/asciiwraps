@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "forge-screen",
+  "name": "Forge screen",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "The forge screen keeps its tick current every frame, so Heat, Cool, R and F are no longer dropped just after a new tick, and the piece's drawing is updated in place.",
+  "details": "Three edits in browserlands/react-shell.js, the forge screen (smithing). This is also a fix: the served client wrongly held back presses. \"forge-clock\": the screen kept the current 250 ms tick in a state updated every 100 ms, and disabled Heat, Cool and the hardening steps' buttons while that possibly old state said the last action's tick had not passed, so for up to 100 ms after each new tick clicks were lost, although the game's own check before sending and the server would have taken them. The game's own tick function is now also called once a frame (the timer stays), so the buttons open within a frame. \"forge-keys\": the R (heat) and F (cool) keys, refused by that same possibly old tick, are checked against the current tick with the same check the game makes before it sends. \"forge-portrait\": the drawing of the piece (about 900 SVG nodes, set as new HTML on every heat change and blow) is brought to the new markup in place instead of being parsed again; the markup is the same. What reaches the server: presses the served client dropped now reach the game's own send code, which builds the game's own message (same contents, same tick, same one-request-in-flight rule) or refuses it as it always did. Nothing is sent that the player did not press, and the server still decides. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "defaultEnabled": true,
+  "offKey": [
+    "forgeClock",
+    "forgeKeys",
+    "forgePortrait"
+  ],
+  "patches": "patches.json"
+}

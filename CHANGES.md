@@ -6,6 +6,12 @@ why. It is written mainly for the game's developer: everything here is offered f
 it may be useful in the game itself. File names refer to the client as served at the time of
 writing; function names are the game's own.
 
+The game optimizations below are bundled mods: each is a folder in the mods folder
+(`builtin-mods<id>` in the source), put there on the first start, on by default and switchable one
+by one in Configure (**Performance > Game optimizations...** opens it). Each change names the mod
+that carries it as "(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console
+notes as applied.
+
 Ground rules for every change:
 
 - No message to the game's server is made up, altered or automated by the app: everything sent is
@@ -26,7 +32,7 @@ Ground rules for every change:
 - Each part can be switched off (the GPU and background-throttling settings in
   [App and Chromium settings](#app-and-chromium-settings) only by a command-line switch). Script
   mods are off until the player installs one and turns it on. All the performance edits also check `window.__asciilandsPerfOff`
-  at run time; when the switch is off they run the game's own code at once, without a reload.
+  at run time (each mod its own keys); when its mod is turned off they run the game's own code at once, without a reload.
 
 ## In short
 
@@ -47,13 +53,13 @@ What would help most if done in the game itself, roughly in order of time saved 
 1. **`ground-wear.js` `sync()`** copies and compares the region's whole worn-ground map every frame
    while any trail cell fades (about 3 ms a frame while walking; 38 % of the main thread with the
    menu open). Skipping it when `appliedKey` and `version` are unchanged gives the same result.
-   See [Worn ground while a trail fades](#worn-ground-while-a-trail-fades-browserlandsground-wearjs-ground-wear-diff).
+   See [Worn ground while a trail fades](#worn-ground-while-a-trail-fades-browserlandsground-wearjs-ground-wear-diff-mod-ground-wear).
 2. **Crossing into a region** pushes every structure into the engine at `travel_result`, then the
    map load clears them and the map-ready reapply pushes them all again (about 250 ms of the freeze
-   in a large town). See [Crossing into a region](#crossing-into-a-region-the-first-structure-push-game_web_appjs-travel-push).
+   in a large town). See [Crossing into a region](#crossing-into-a-region-the-first-structure-push-game_web_appjs-travel-push-mod-region-crossing).
 3. **The Dollhouse mask** looks every room piece up in the hidden list with `includes` (about 6,700
    ids under a large roof), works out `openEdges` from scratch every frame, and redraws the mask even
-   when nothing moved. See [Interior view](#interior-view-browserlandsinteriorsjs-update-every-50-ms-the-dollhouse-mask-every-frame).
+   when nothing moved. See [Interior view](#interior-view-browserlandsinteriorsjs-update-every-50-ms-the-dollhouse-mask-every-frame-mod-interior-view).
 4. **`_AK_GroundWearApply`** costs about 12 ms per call whatever its size, and a whole region on
    arrival takes 184 ms in one call; a cheaper apply in the engine would shorten every crossing.
 5. **`syncIdentityToWS()`** reads, parses, merges and writes the discovered-regions list in
@@ -71,10 +77,12 @@ Contents: [In short](#in-short) · [Game performance patches](#game-performance-
 
 ## Game performance patches
 
-Menu: **Performance > Game performance patches**, on by default. Turning it off stops the page
-parts at once; the script edits fall back to the game's code at once and are gone after a reload.
+Each is a bundled mod (Configure, Game Optimization), on by default. Turning one off stops its page
+parts at once; its script edits fall back to the game's code at once and are gone after a reload.
+An old **Game performance patches** switch that was off turns them off when they are first put in
+the mods folder.
 
-### Structure comparison (`game_web_app.js`)
+### Structure comparison (`game_web_app.js`) (mod: structure-updates)
 
 - **What:** for each structure in a state message the client compared the old and new copy with
   `JSON.stringify(previousStructure) !== JSON.stringify(st)`. That one expression is replaced by a
@@ -83,7 +91,7 @@ parts at once; the script edits fall back to the game's code at once and are gon
   values); anything unusual counts as "different", which is what the game did anyway.
 - **Why:** two full serialisations per structure per message in a large town.
 
-### HUD overlay, part 1: setters called with the same values (`index.js`, `Module.hudOverlay`)
+### HUD overlay, part 1: setters called with the same values (`index.js`, `Module.hudOverlay`) (mod: hud-updates)
 
 - **What:** the engine calls these every frame. A call is skipped when its arguments equal the last
   call's and everything the method writes is still on the page exactly as that call left it:
@@ -91,11 +99,11 @@ parts at once; the script edits fall back to the game's code at once and are gon
   `updateTopStatus` (the region name it reads from the state counts as one more argument),
   `updateMenu(..., false)` only while the menu panel is already hidden and empty, and
   `updateBuilding(..., false)` only while both its parts are already hidden. The methods are wrapped
-  at run time (`src/page/hud-dedup.js`); `stop()` puts the game's own back.
+  at run time (the hud-updates mod's `page.js`); `stop()` puts the game's own back.
 - **Why:** each call rewrote the same text and styles, which makes the page redo style work and
   wakes every observer, even when nothing changed.
 
-### HUD overlay, part 2: floating labels and harvest popups (`index.js`)
+### HUD overlay, part 2: floating labels and harvest popups (`index.js`) (mod: hud-updates)
 
 - **What:** `Module.hudOverlay.buildings.begin/append/finish` and `harvest.begin/append/finish` run
   every frame. The game's `append` resets each label's `className`, assigns a new `onclick`, and
@@ -115,7 +123,7 @@ parts at once; the script edits fall back to the game's code at once and are gon
 - **Why:** estimated 0.5-2 ms a frame in towns (class-list churn, text node replacement and a forced
   layout per frame).
 
-### Interior view (`browserlands/interiors.js`: `update()` every 50 ms, the Dollhouse mask every frame)
+### Interior view (`browserlands/interiors.js`: `update()` every 50 ms, the Dollhouse mask every frame) (mod: interior-view)
 
 Five edits, each applied on its own:
 
@@ -180,7 +188,7 @@ Five edits, each applied on its own:
 - Bench (the game's `interiors.js` run with stand-ins for the page and engine, synthetic towns,
   median ms per `update()`): see [Measurements](#measurements).
 
-### Closing the game menu (`game_web_app.js`, `browserlands/game-menu.js`)
+### Closing the game menu (`game_web_app.js`, `browserlands/game-menu.js`) (mod: game-menu)
 
 - **`close-menus` command:** it ran `closeInventoryModal(); closeBuildModal(); closeStationCraftModal();
   closeGovernanceModal(); closeTravelModal(); closeMarketModal(); closeSettingsModal();`. Now the
@@ -196,15 +204,15 @@ Five edits, each applied on its own:
 
 ### Timers that rewrite the same DOM
 
-- **`game-menu.js` `refresh()` (every 150 ms):** the Use button (`use.replaceChildren()` and its
+- **`game-menu.js` `refresh()` (every 150 ms; mod: game-menu, "menu-refresh"):** the Use button (`use.replaceChildren()` and its
   `<kbd>`), the Rest button (`rest.replaceChildren()` and its parts) and `#cursor-instruction`
   (`innerHTML`) were rebuilt every time. They are rebuilt only when what they show changes: the
   target, its label and hold progress; resting or not and its numbers; the pointer lock state. Titles
   and everything else are still written as before.
-- **`zone-boundary.js` `draw()` (every frame near a region edge):**
+- **`zone-boundary.js` `draw()` (every frame near a region edge; mod: region-edge-guide, "zone-rect", off key `zoneRect`):**
   `const rect=canvas.getBoundingClientRect();` uses `root.akCanvasRect()` instead, the game's own
   cached rect (it is reset by a ResizeObserver and on resize).
-- **`game_web_app.js` `publishBrowserlandsState()`:** each state change builds a payload holding a
+- **`game_web_app.js` `publishBrowserlandsState()` (mod: lazy-state):** each state change builds a payload holding a
   full copy of the state (from `Browserlands.state`) and publishes it to about 26 listeners. None of
   them reads that copy from the message; each asks `Browserlands.state` for what it needs. The copy
   is now made the first time something reads that property (a getter, defined in the same key
@@ -213,7 +221,7 @@ Five edits, each applied on its own:
   combat labels that is already a no-op; with them, labels follow moving actors every frame and the
   loot pops measure them mid-render, so a change check would mean rewriting the function.
 
-### World effects (`browserlands/world-effects.js`)
+### World effects (`browserlands/world-effects.js`) (mod: world-effects)
 
 Runtime switch: `__asciilandsPerfOff.effects`; when it is set, the game's own code runs.
 
@@ -241,7 +249,7 @@ Runtime switch: `__asciilandsPerfOff.effects`; when it is set, the game's own co
   0.06 and 0.12 of the glow's alpha, fitted to the blurred glow in an offline render), then the
   original w·2.6 stroke, all without blur; the mark has no blur. Colours, the breathing and the underwater fade are unchanged.
 
-### Worn ground while a trail fades (`browserlands/ground-wear.js`, "ground-wear-diff")
+### Worn ground while a trail fades (`browserlands/ground-wear.js`, "ground-wear-diff") (mod: ground-wear)
 
 Runtime switch: `__asciilandsPerfOff.groundWearDiff`.
 
@@ -259,7 +267,7 @@ Runtime switch: `__asciilandsPerfOff.groundWearDiff`.
   engine calls, call for call, with the same cells, as the game's code. See
   [Measurements](#walking-crossings-and-the-menu-offline).
 
-### Discovered regions on every position update (`game_web_app.js` `syncIdentityToWS`, "discovery-cache")
+### Discovered regions on every position update (`game_web_app.js` `syncIdentityToWS`, "discovery-cache") (mod: discovery-sync)
 
 Runtime switch: `__asciilandsPerfOff.discoveryCache`.
 
@@ -282,7 +290,7 @@ Runtime switch: `__asciilandsPerfOff.discoveryCache`.
   minimap revision are identical. 78 storage writes became 24; each one skipped wrote the value
   already stored (which changes nothing and fires no `storage` event).
 
-### Crossing into a region: the first structure push (`game_web_app.js`, "travel-push")
+### Crossing into a region: the first structure push (`game_web_app.js`, "travel-push") (mod: region-crossing)
 
 Runtime switch: `__asciilandsPerfOff.travelPush`.
 
@@ -335,7 +343,7 @@ Runtime switch: `__asciilandsPerfOff.travelPush`.
   it ends up dressed. A banner piece that also carried a `boat` field would not; the server never
   sends one.
 
-### Worn ground on arrival, in slices (`browserlands/ground-wear.js`, "ground-wear-slices")
+### Worn ground on arrival, in slices (`browserlands/ground-wear.js`, "ground-wear-slices") (mod: ground-wear)
 
 Runtime switch: `__asciilandsPerfOff.groundWearSlices`.
 
@@ -358,7 +366,7 @@ Runtime switch: `__asciilandsPerfOff.groundWearSlices`.
   [the measurements](#walking-crossings-and-the-menu-in-the-world); this part trades one long
   frame for about 25 slower ones and more work in all.
 
-### Minimap rebuild on arrival (`game_web_app.js`, "minimap-defer")
+### Minimap rebuild on arrival (`game_web_app.js`, "minimap-defer") (mod: region-crossing)
 
 Runtime switch: `__asciilandsPerfOff.minimapDefer`.
 
@@ -375,7 +383,7 @@ Runtime switch: `__asciilandsPerfOff.minimapDefer`.
   `show` read again in the frame, at once inside the throttle, when nothing changed, and when
   switched off.
 
-### The forge screen's tick (`browserlands/react-shell.js`, "forge-clock")
+### The forge screen's tick (`browserlands/react-shell.js`, "forge-clock") (mod: forge-screen)
 
 Runtime switch: `__asciilandsPerfOff.forgeClock`.
 
@@ -406,7 +414,7 @@ Runtime switch: `__asciilandsPerfOff.forgeClock`.
   the same 24 messages, field for field (kind, revision, `seen_tick`, command, the same payload
   keys), and draw the same screen.
 
-### Heat and cool keys at the forge (`browserlands/react-shell.js`, "forge-keys")
+### Heat and cool keys at the forge (`browserlands/react-shell.js`, "forge-keys") (mod: forge-screen)
 
 Runtime switch: `__asciilandsPerfOff.forgeKeys`.
 
@@ -425,7 +433,7 @@ Runtime switch: `__asciilandsPerfOff.forgeKeys`.
   presses): served code 0 sent, the tick above alone 60, with this part 64; all accepted, every
   `seen_tick` the tick the key was pressed in.
 
-### The forge portrait (`browserlands/react-shell.js`, "forge-portrait")
+### The forge portrait (`browserlands/react-shell.js`, "forge-portrait") (mod: forge-screen)
 
 Runtime switch: `__asciilandsPerfOff.forgePortrait`.
 
@@ -451,7 +459,7 @@ Runtime switch: `__asciilandsPerfOff.forgePortrait`.
   of the served code, 0 and 8 patched; in the first measurement, on a busier machine, 34-42 against
   6-8.
 
-### CSS containment (injected stylesheet, `src/page/contain.js`)
+### CSS containment (injected stylesheet; mod: paint-containment, its `page.js` and `style.css`)
 
 - `contain: strict` on `#hud-root .hud-floating-layer`, `#hud-root .hud-harvest-layer` and
   `#player-tags`; `contain: layout style` on `.hud-floating-label`, `.hud-harvest-popup` and
@@ -464,14 +472,15 @@ Runtime switch: `__asciilandsPerfOff.forgePortrait`.
 
 ## Open panels instantly
 
-Menu: **Performance > Open panels instantly**, on by default.
+Mod: **instant-panels** (Configure, Game Optimization), on by default. An old **Open panels
+instantly** switch that was off turns it off when it is first put in the mods folder.
 
 - **What (`game_web_app.js`):** two one-line hooks, after the game's own code:
   `pendingStationOpen = {id:String(station.id), at:Date.now()};` gets
   `window.__asciilandsPanelOpen.sent(station)` after it, and
   `if (kind === 'station_visit') finishStationOpen(msg);` becomes
   `try { finishStationOpen(msg); } finally { ...settled(msg) }`. Both or neither.
-- `src/page/instant-panels.js` then shows a copy of the game's menu window (its heading, its section
+- Its `page.js` then shows a copy of the game's menu window (its heading, its section
   list and the page the game will open) with one "Opening the chest..." line until the server
   answers. It only shows something: every click on it is dropped and keys are left to the game. It
   goes when the answer is handled, the real window opens, the region changes or after 3 s.
@@ -710,7 +719,7 @@ native rendering. Repeated blocks of the same setting differ by about 0.1 ms.
 | --- | --- | --- | --- |
 | Outside the market | 119.9 fps, other 6.19-6.34 ms | 115.6-119.9 fps, other 6.14-6.29 ms | Capped by V-Sync; no measurable difference. One "off" block had 7 frames over 20 ms. |
 | Under the roof, Roof only (interior part on/off) | 115.0-115.7 fps, other 6.18-6.25 ms, p95 8.4 ms | 105.3-112.4 fps, other 6.64-7.01 ms, p95 16.6 ms | 836 pieces hidden |
-| Under the roof, Dollhouse (interior part on/off) | 13.4-13.5 fps, other 72.5-73.2 ms | 13.1-13.3 fps, other 73.8-74.7 ms | 6,692 pieces hidden; measured before `interior-shapes` (see [Interior view](#interior-view-browserlandsinteriorsjs-update-every-50-ms-the-dollhouse-mask-every-frame)), not yet measured in the world with it |
+| Under the roof, Dollhouse (interior part on/off) | 13.4-13.5 fps, other 72.5-73.2 ms | 13.1-13.3 fps, other 73.8-74.7 ms | 6,692 pieces hidden; measured before `interior-shapes` (see [Interior view](#interior-view-browserlandsinteriorsjs-update-every-50-ms-the-dollhouse-mask-every-frame-mod-interior-view)), not yet measured in the world with it |
 
 Each part alone outside (interior, HUD, timers, containment): 119.7-119.9 fps, other 6.11-6.17 ms;
 all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,800 setter calls a

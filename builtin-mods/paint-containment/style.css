@@ -1,0 +1,5 @@
+/* paint-containment: switched on by page.js (a class on <html>) only while each layer fills the window exactly. */
+html.asciilands-contain-hud #hud-root .hud-floating-layer, html.asciilands-contain-hud #hud-root .hud-harvest-layer { contain: strict; }
+html.asciilands-contain-hud #hud-root .hud-floating-label, html.asciilands-contain-hud #hud-root .hud-harvest-popup { contain: layout style; }
+html.asciilands-contain-tags #player-tags { contain: strict; }
+html.asciilands-contain-tags #player-tags .player-tag { contain: layout style; }

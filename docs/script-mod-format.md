@@ -23,8 +23,9 @@ The mods that come with the app (the game optimizations, `builtin-mods\` in the 
 into the mods folder when the app starts, before the launcher shows:
 
 - one that isn't there is copied in, on if its manifest says `"defaultEnabled": true` (an old
-  **Game performance patches** or **Open panels instantly** switch that was off turns the
-  matching ones off the first time);
+  **Game performance patches** switch from earlier versions that was off turns every optimization
+  but `instant-panels` off the first time, an old **Open panels instantly** switch that was off
+  turns `instant-panels` off);
 - one the player hasn't changed is brought up to date with the app, keeping its on/off;
 - one the player changed is left as it is, with a note in Configure;
 - one the player deleted (or removed in Configure) is not put back.

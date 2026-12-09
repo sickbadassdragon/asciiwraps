@@ -29,11 +29,12 @@ the app is called **Asciilands Desktop**.
 - Position readout under the minimap
 - Frame rate cap in even steps of your refresh rate (never below 20 fps: the game's loop also sends
   your position, 20 times a second)
-- Game performance patches (interior view and Dollhouse mask, HUD and timer updates, menu closing,
-  world effects, worn ground, region crossings), with no change to anything sent to the server and
-  switchable in the Performance menu. Crossing into a large town froze for about 1.1 s; now about 0.5 s
+- Game optimizations (interior view and Dollhouse mask, HUD and timer updates, menu closing,
+  world effects, worn ground, region crossings, the forge screen), each a bundled mod in your mods
+  folder, with no change to anything sent to the server and switchable one by one in Configure
+  (Performance > Game optimizations...). Crossing into a large town froze for about 1.1 s; now about 0.5 s
 - Larger JS memory nursery on PCs with 8 GB of RAM or more, for fewer garbage-collection pauses
-- Chests, stations and market stalls open instantly while the server responds
+- Chests, stations and market stalls open instantly while the server responds (the instant-panels mod)
 - **Ctrl+Shift+M** opens the app menu anywhere
 - An Uninstall button that removes the program and its data folder, and nothing else
 
@@ -107,8 +108,8 @@ files, and lists every warning (unsigned mods, and the addresses each mod can co
 - **Overriding a theme's file:** put a file at `mods\themes\<theme>\<same path>`.
 - **Turning things off:** Alt > Mods > Enable mods turns off the theme, your CSS and file overrides,
   theme audio, the sound pack and the position readout. Script mods have their own switches in
-  Configure. The frame rate cap, the game performance patches and "Open panels instantly" have
-  their own switches in the Performance menu.
+  Configure, and so do the game optimizations (the bundled mods, Performance > Game
+  optimizations...). The frame rate cap has its own switch in the Performance menu.
 - **Mods and sounds folders:** Alt > Mods > Open mods folder (or Sound pack > Open sounds folder)
   opens them.
 
@@ -184,7 +185,8 @@ and `ASCIIWRAPS_UNINSTALL_DRY_RUN=1` makes Uninstall write its `.bat` without st
 | `src\mod-broker.js`, `src\mod-policy.js`, `src\mod-signing-key.js` | script mods' network broker and backstop, the address rules, the public key |
 | `src\recommend.js` | Recommended settings: the rules and the writer |
 | `src\uninstall.js`, `src\uninstall-plan.js` | the uninstaller and its path checks |
-| `src\game-patches.js`, `src\page\` | game performance patches and page scripts |
+| `src\game-patches.js`, `builtin-mods\` | the patch engine; the game optimizations as bundled mods (each `patches.json` is made from its `patches.src.js`) |
+| `src\page\` | the frame-rate limit's page script |
 | `scripts\` | build, zip, checks, tests, signing |
 
 Playing in the browser instead? [docs/browser-settings.md](docs/browser-settings.md) lists the in-game and browser settings that help most.

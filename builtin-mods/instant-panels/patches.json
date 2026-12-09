@@ -1,0 +1,16 @@
+[
+  {
+    "id": "instant-panels",
+    "file": "game_web_app.js",
+    "edits": [
+      {
+        "find": "pendingStationOpen = {id:String(station.id), at:Date.now()};",
+        "replace": "pendingStationOpen = {id:String(station.id), at:Date.now()}; if (window.__asciilandsPanelOpen) try { window.__asciilandsPanelOpen.sent(station); } catch (panelHookErr) {}"
+      },
+      {
+        "find": "if (kind === 'station_visit') finishStationOpen(msg);",
+        "replace": "if (kind === 'station_visit') try { finishStationOpen(msg); } finally { if (window.__asciilandsPanelOpen) try { window.__asciilandsPanelOpen.settled(msg); } catch (panelHookErr) {} }"
+      }
+    ]
+  }
+]

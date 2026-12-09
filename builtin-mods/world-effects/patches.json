@@ -1,0 +1,34 @@
+[
+  {
+    "id": "effects-emitters",
+    "file": "browserlands/world-effects.js",
+    "edits": [
+      {
+        "find": " function point(x,y,z,seen){\n  if(!seen&&!Module._AK_EffectVisible?.(x,y,z))return null;",
+        "replace": " const __fx={on:false,vis:false,lowVis:false,lowZ:0,stats:{fires:0}};\n globalThis.__asciilandsFx=__fx;\n function __fxBegin(vis,lowVis,lowZ){\n  __fx.on=!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.effects));if(!__fx.on)return;\n  __fx.vis=vis;__fx.lowVis=lowVis;__fx.lowZ=lowZ;__fx.stats.fires++;\n }\n function point(x,y,z,seen){\n  if(__fx.on&&!seen){if(!(z<=__fx.lowZ?__fx.lowVis:__fx.vis))return null;seen=true;}\n  if(!seen&&!Module._AK_EffectVisible?.(x,y,z))return null;"
+      },
+      {
+        "find": "   const ground=point(fire.x,fire.y,fire.z),depth=ground?ground[1]:-1e9;\n   const base=fire.z+(meteor?64:lava?8:fire.structure_type==='stove'?58:big?128:24),intensity=meteor?.38:lava?.9:busy?1:.65;",
+        "replace": "   __fx.on=false;\n   const ground=point(fire.x,fire.y,fire.z),depth=ground?ground[1]:-1e9;\n   const base=fire.z+(meteor?64:lava?8:fire.structure_type==='stove'?58:big?128:24),intensity=meteor?.38:lava?.9:busy?1:.65;\n   __fxBegin(!!Module._AK_EffectVisible?.(fire.x,fire.y,base+8),!!ground,fire.z+8);"
+      },
+      {
+        "find": "  }ctx.globalAlpha=1;\n  torchFlames(x,y,now,reducedMotion,hidden);",
+        "replace": "  }__fx.on=false;ctx.globalAlpha=1;\n  torchFlames(x,y,now,reducedMotion,hidden);"
+      },
+      {
+        "find": "draw(c,f){ctx=c;canvas=f;frame(f.now,f.reducedMotion);}",
+        "replace": "draw(c,f){ctx=c;canvas=f;__fx.on=false;try{frame(f.now,f.reducedMotion);}finally{__fx.on=false;}}"
+      }
+    ]
+  },
+  {
+    "id": "rune-glow",
+    "file": "browserlands/world-effects.js",
+    "edits": [
+      {
+        "find": "      ctx.globalAlpha=memo.alpha*breathe*.8*depth;stroke(paths,'rgba('+tint+',.6)',w*2.6,w*7);   // the soft glow\n      ctx.globalAlpha=memo.alpha*breathe*depth;stroke(paths,'rgba('+tint+',.85)',w,w*2);       // the mark",
+        "replace": "      if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.effects))){\n      ctx.globalAlpha=memo.alpha*breathe*.8*depth;stroke(paths,'rgba('+tint+',.6)',w*2.6,w*7);   // the soft glow\n      ctx.globalAlpha=memo.alpha*breathe*depth;stroke(paths,'rgba('+tint+',.85)',w,w*2);       // the mark\n      }else{const glow=memo.alpha*breathe*.8*depth;\n      ctx.globalAlpha=glow*0.06;stroke(paths,'rgba('+tint+',.9)',w*12,0);\n      ctx.globalAlpha=glow*0.06;stroke(paths,'rgba('+tint+',.9)',w*8,0);\n      ctx.globalAlpha=glow*0.12;stroke(paths,'rgba('+tint+',.9)',w*5,0);\n      ctx.globalAlpha=glow;stroke(paths,'rgba('+tint+',.6)',w*2.6,0);\n      ctx.globalAlpha=memo.alpha*breathe*depth;stroke(paths,'rgba('+tint+',.85)',w,0);}"
+      }
+    ]
+  }
+]

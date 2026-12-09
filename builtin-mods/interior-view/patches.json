@@ -1,0 +1,84 @@
+[
+  {
+    "id": "interior-view",
+    "file": "browserlands/interiors.js",
+    "edits": [
+      {
+        "find": "    if(!!next!==!!active)console.debug('[debug] interior '+(next?'enter':'leave')+' mode='+mode+' zone='+snap?.currentZoneId);\n    root.akSetInteriorView?.(!!next&&!!settings.zoom);\n    active=next;",
+        "replace": "    if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.interior))){\n    if(!!next!==!!active)console.debug('[debug] interior '+(next?'enter':'leave')+' mode='+mode+' zone='+snap?.currentZoneId);\n    root.akSetInteriorView?.(!!next&&!!settings.zoom);\n    active=next;\n    }else{\n    const s=update.__asciilandsView||(update.__asciilandsView={zoom:undefined,has:false,cand:'',n:0,at:0});\n    const zoom=!!next&&!!settings.zoom,has=!!next,t=performance.now();\n    if(s.zoom===undefined||!ready||!p||(zoom===s.zoom&&has===s.has)){s.zoom=zoom;s.has=has;s.cand='';s.n=0;}\n    else{const c=zoom+':'+has;if(c!==s.cand){s.cand=c;s.n=1;s.at=t;}else s.n++;if(s.n>=4&&t-s.at>=150){s.zoom=zoom;s.has=has;s.cand='';s.n=0;}}\n    const shown=s.has?(next||active):null;\n    if(!!shown!==!!active)console.debug('[debug] interior '+(shown?'enter':'leave')+' mode='+mode+' zone='+snap?.currentZoneId);\n    root.akSetInteriorView?.(s.zoom);\n    active=shown;\n    }"
+      }
+    ]
+  },
+  {
+    "id": "interior-cache",
+    "file": "browserlands/interiors.js",
+    "edits": [
+      {
+        "find": "    const all=hiddenMembers(rows,active,ready?p:null,{mode,previous:new Set(hidden.concat(circle))});\n    ({always:hidden,circle}=settings.circle?circleSplit(active,all):{always:all,circle:[]});\n    wedges=settings.sight?sightWedges(rows,active,p):[];\n    const nextKey=mode+':'+(snap?.currentZoneId||'')+':'+hidden.slice().sort().join(',')+'|'+circle.slice().sort().join(',')+':'+JSON.stringify(active?.tiles.map(tile=>[tile.x,tile.y,top(tile),tile.yaw])||[]);",
+        "replace": "    let nextKey;{\n    const c=update.__asciilandsHidden||(update.__asciilandsHidden={rows:null,key:null,at:0});\n    const q=ready&&p?p:null,t=performance.now();\n    const key=(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.interior))?null:[mode,rows.length,snap?.currentZoneId||'',active?active.base+'/'+active.tiles.map(r=>r.id).join(','):'-',\n      q?Math.round(q.x*2)+','+Math.round(q.y*2)+','+Math.round(q.z*2)+','+Math.round((Number(q.yaw)||0)*2):'-'].join('|');\n    if(key!==null&&c.rows===rows&&c.key===key&&t-c.at<1000){hidden=c.hidden;circle=c.circle;wedges=c.wedges;nextKey=c.nextKey;}\n    else{\n    const all=hiddenMembers(rows,active,ready?p:null,{mode,previous:new Set(hidden.concat(circle))});\n    ({always:hidden,circle}=settings.circle?circleSplit(active,all):{always:all,circle:[]});\n    wedges=settings.sight?sightWedges(rows,active,p):[];\n    nextKey=mode+':'+(snap?.currentZoneId||'')+':'+hidden.slice().sort().join(',')+'|'+circle.slice().sort().join(',')+':'+JSON.stringify(active?.tiles.map(tile=>[tile.x,tile.y,top(tile),tile.yaw])||[]);\n    if(key!==null){c.rows=rows;c.key=key;c.at=t;c.hidden=hidden;c.circle=circle;c.wedges=wedges;c.nextKey=nextKey;}else{c.rows=null;c.key=null;}\n    }}"
+      }
+    ]
+  },
+  {
+    "id": "interior-hide",
+    "file": "browserlands/interiors.js",
+    "edits": [
+      {
+        "find": "      for(const id of hidden)native('AK_InteriorHide','void',['number'],[Number(String(id).replace(/^st-/,''))]);",
+        "replace": "      {const f=!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.interior))&&hidden.length<=8192&&typeof Module==='object'&&typeof Module._AK_InteriorHide==='function'?Module._AK_InteriorHide:null;\n      if(f){const ids=new Int32Array(hidden.length);for(let i=0;i<hidden.length;i++)ids[i]=Number(String(hidden[i]).replace(/^st-/,''));ids.sort();for(let i=0;i<ids.length;i++)f(ids[i]);}\n      else\n      for(const id of hidden)native('AK_InteriorHide','void',['number'],[Number(String(id).replace(/^st-/,''))]);\n      }"
+      }
+    ]
+  },
+  {
+    "id": "interior-mask",
+    "file": "browserlands/interiors.js",
+    "edits": [
+      {
+        "find": "    const [out,outG]=cellCanvas('out',cols,rows),image=outG.createImageData(cols,rows),px=image.data;",
+        "replace": "    const [out,outG]=cellCanvas('out',cols,rows),image=(!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.interior))&&paintBlack.__asciilandsImage&&paintBlack.__asciilandsImage.width===cols&&paintBlack.__asciilandsImage.height===rows)?paintBlack.__asciilandsImage:(paintBlack.__asciilandsImage=outG.createImageData(cols,rows)),px=image.data;"
+      }
+    ]
+  },
+  {
+    "id": "interior-shapes",
+    "file": "browserlands/interiors.js",
+    "edits": [
+      {
+        "find": "  const kinds=new WeakMap(),turns=new WeakMap(),stepFaceCache=new WeakMap();",
+        "replace": "  const kinds=new WeakMap(),turns=new WeakMap(),stepFaceCache=new WeakMap();\n  // asciiwraps \"interior-shapes\": lookups and caches for the mask drawn every frame.\n  const __alOff=()=>!!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.interior)),__alNum=t=>t==='number';\n  // The hidden ids as a Set, made again when the list is replaced.\n  let __alHidList=null,__alHidLen=-1,__alHidSet=null;\n  const __alHas=(list,id)=>{\n    if(__alOff())return list.includes(id);\n    if(list!==__alHidList||list.length!==__alHidLen){__alHidSet=new Set(list);__alHidList=list;__alHidLen=list.length;}\n    return __alHidSet.has(id);\n  };\n  // A room's base and rows in order, with the values openEdges reads from them.\n  const __alRoomRows=room=>{const v=[room.base,room.tiles.length,room.members.length];for(const list of [room.tiles,room.members])for(const r of list)v.push(r,r.structure_type,r.x,r.y,r.z,r.yaw);return v;};\n  const __alSameRoom=(room,v)=>{\n    if(!v||v[0]!==room.base||v[1]!==room.tiles.length||v[2]!==room.members.length)return false;\n    let i=3;\n    for(const list of [room.tiles,room.members])for(const r of list){if(v[i]!==r||v[i+1]!==r.structure_type||v[i+2]!==r.x||v[i+3]!==r.y||v[i+4]!==r.z||v[i+5]!==r.yaw)return false;i+=6;}\n    return true;\n  };\n  const __alEdges=new WeakMap();let __alEdgesLast=null;\n  // The mask's last room shapes (in cells), its room picture, and the fade and tone of its last output.\n  const __alMask={head:null,flat:null,room:null,alpha:NaN,tone:null};\n  const __alSameShapes=(shapes,f)=>{\n    if(!f)return false;let k=0;\n    for(const s of shapes){if(f[k++]!==s.length)return false;for(const q of s)if(f[k++]!==q[0]||f[k++]!==q[1])return false;}\n    return k===f.length;\n  };\n  function __alShapes(head,toCell){\n    const shapes=[],m=__alMask;\n    roomShapes(points=>{shapes.push(toCell(points));});\n    let hit=!!(m.head&&m.room)&&m.head.length===head.length;\n    for(let i=0;hit&&i<head.length;i++)hit=m.head[i]===head[i];\n    hit=hit&&__alSameShapes(shapes,m.flat);\n    if(!hit){const f=[];for(const s of shapes){f.push(s.length);for(const q of s)f.push(q[0],q[1]);}m.head=head;m.flat=f;m.room=null;m.tone=null;}\n    return {hit,shapes};\n  }"
+      },
+      {
+        "find": "    return active.members.filter(r=>FLOORS.includes(kind(r))&&!hidden.includes(r.id))",
+        "replace": "    return active.members.filter(r=>FLOORS.includes(kind(r))&&!__alHas(hidden,r.id))"
+      },
+      {
+        "find": "    return active.members.filter(r=>kind(r)==='floor'&&hidden.includes(r.id)&&r.z>=p.z+16&&r.z<active.base+200);",
+        "replace": "    return active.members.filter(r=>kind(r)==='floor'&&__alHas(hidden,r.id)&&r.z>=p.z+16&&r.z<active.base+200);"
+      },
+      {
+        "find": "  const native=(name,result,types=[],args=[])=>Module.ccall(name,result,types,args);",
+        "replace": "  const native=(name,result,types=[],args=[])=>{\n    if(!__alOff()&&(result==='number'||result==='void')){const f=Module['_'+name];if(typeof f==='function'&&types.every(__alNum))return f(...args);}\n    return Module.ccall(name,result,types,args);\n  };"
+      },
+      {
+        "find": "  function openEdges(room){\n    if(!room)return [];",
+        "replace": "  function openEdges(room){\n    if(!room)return [];\n    if(__alOff())return __alOpenEdges(room);\n    let hit=__alEdges.get(room);\n    if(!hit||!__alSameRoom(room,hit.rows)){\n      hit=__alEdgesLast&&__alSameRoom(room,__alEdgesLast.rows)?__alEdgesLast:{rows:__alRoomRows(room),edges:__alOpenEdges(room)};\n      __alEdges.set(room,hit);\n    }\n    __alEdgesLast=hit;\n    return hit.edges;\n  }\n  function __alOpenEdges(room){\n    if(!room)return [];"
+      },
+      {
+        "find": "      if(hidden.includes(row.id)||!['wall','window_wall','doorway','door','stairs','railing','post'].includes(kind(row)))continue;",
+        "replace": "      if(__alHas(hidden,row.id)||!['wall','window_wall','doorway','door','stairs','railing','post'].includes(kind(row)))continue;"
+      },
+      {
+        "find": "    const [,roomG]=cellCanvas('room',cols,rows);\n    roomShapes(points=>polygon(toCell(points),roomG));\n    const room=roomG.getImageData(0,0,cols,rows).data;",
+        "replace": "    const alMask=(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.interior))?null:__alMask,alShapes=alMask?__alShapes([cols,rows,vx,vy,vw,vh],toCell):null;\n    if(!alMask)__alMask.head=null;\n    let room;\n    if(alShapes&&alShapes.hit)room=alMask.room;\n    else{\n    const [,roomG]=cellCanvas('room',cols,rows);\n    if(alShapes)for(const shape of alShapes.shapes)polygon(shape,roomG);\n    else roomShapes(points=>polygon(toCell(points),roomG));\n    room=roomG.getImageData(0,0,cols,rows).data;\n    if(alMask)alMask.room=room;\n    }"
+      },
+      {
+        "find": "    const tone=[3,6,5].map((dark,i)=>Math.round(dark+((sky[i]*.7+.3)*255-dark)*day));",
+        "replace": "    const tone=[3,6,5].map((dark,i)=>Math.round(dark+((sky[i]*.7+.3)*255-dark)*day));\n    const alOut=cells.out;\n    if(alShapes&&alShapes.hit&&!sight&&alMask.alpha===alpha&&alMask.tone&&alMask.tone[0]===tone[0]&&alMask.tone[1]===tone[1]&&alMask.tone[2]===tone[2]&&alOut&&alOut.width===cols&&alOut.height===rows){\n      ctx.globalCompositeOperation='source-over';\n      const smooth=ctx.imageSmoothingEnabled;ctx.imageSmoothingEnabled=false;\n      ctx.drawImage(alOut,vx,vy,vw,vh);\n      ctx.imageSmoothingEnabled=smooth;\n      telemetry?.addStageMs('interiors_mask_ms',performance.now()-start);\n      return;\n    }\n    if(alMask)alMask.tone=null;"
+      },
+      {
+        "find": "    outG.putImageData(image,0,0);",
+        "replace": "    outG.putImageData(image,0,0);\n    if(alMask&&!sight){alMask.alpha=alpha;alMask.tone=tone;}"
+      }
+    ]
+  }
+]

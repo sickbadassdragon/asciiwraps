@@ -1,0 +1,44 @@
+[
+  {
+    "id": "menu-close",
+    "file": "game_web_app.js",
+    "edits": [
+      {
+        "find": "              closeInventoryModal(); closeBuildModal(); closeStationCraftModal();\n              closeGovernanceModal(); closeTravelModal(); closeMarketModal(); closeSettingsModal();",
+        "replace": "              if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.menuClose))) { closeInventoryModal(); closeBuildModal(); closeStationCraftModal(); }\n              else {\n                if (ak_uiState.inventoryOpen || !(function(n){return !n||n.hidden;})(document.getElementById('inventory-panel')) || !(function(n){return !n||n.hidden;})(document.getElementById('inventory-modal'))) closeInventoryModal();\n                if (ak_uiState.buildOpen || !(function(n){return !n||n.hidden;})(document.getElementById('build-modal'))) closeBuildModal();\n                if (ak_uiState.stationCraftOpen || ak_uiState.stationCraftType !== '' || !(function(n){return !n||n.hidden;})(document.getElementById('station-craft-modal'))) closeStationCraftModal();\n              }\n              closeGovernanceModal();\n              if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.menuClose)) || ak_uiState.travelOpen || !(function(n){return !n||n.hidden;})(document.getElementById('travel-modal'))) closeTravelModal();\n              if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.menuClose)) || ak_uiState.marketOpen) closeMarketModal();\n              closeSettingsModal();"
+      }
+    ]
+  },
+  {
+    "id": "menu-focus",
+    "file": "browserlands/game-menu.js",
+    "edits": [
+      {
+        "find": "      if (previousFocus && previousFocus !== document.body && previousFocus.isConnected && !menu.contains(previousFocus)) previousFocus.focus();\n      else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();",
+        "replace": "      if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.menuClose))) {\n      if (previousFocus && previousFocus !== document.body && previousFocus.isConnected && !menu.contains(previousFocus)) previousFocus.focus();\n      else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();\n      } else {\n        const back = previousFocus;\n        requestAnimationFrame(() => {\n          if (!menu.hidden) return;\n          if (back && back !== document.body && back.isConnected && !menu.contains(back)) back.focus();\n          else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();\n        });\n      }"
+      }
+    ]
+  },
+  {
+    "id": "menu-refresh",
+    "file": "browserlands/game-menu.js",
+    "edits": [
+      {
+        "find": "      use.hidden=!target||target.kind==='offer';use.replaceChildren();\n      if(target){const key=document.createElement('kbd');key.textContent='F';\n        // Work held on F (target.progress above 0) shows as a ring round the key cap.\n        use.append(target.progress>0?window.BrowserlandsHoldRing.wrap(key,target.progress):key,document.createTextNode(' '+target.label));}",
+        "replace": "      use.hidden=!target||target.kind==='offer';\n      const useSig=target?(target.progress>0?'r'+target.progress:'k')+'|'+target.label:'',useKeep=!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.timers))&&use.__asciilandsSig===useSig&&use.childNodes.length===(target?2:0);\n      if(!useKeep){use.__asciilandsSig=useSig;use.replaceChildren();\n      if(target){const key=document.createElement('kbd');key.textContent='F';\n        // Work held on F (target.progress above 0) shows as a ring round the key cap.\n        use.append(target.progress>0?window.BrowserlandsHoldRing.wrap(key,target.progress):key,document.createTextNode(' '+target.label));}}"
+      },
+      {
+        "find": "      rest.replaceChildren();\n      const restKey = document.createElement('kbd'); restKey.textContent = 'Z';\n      if (resting) {\n        const pips = document.createElement('span'); pips.className = 'rest-cozy';\n        pips.textContent = '●'.repeat(resting.cozy) + '○'.repeat(Math.max(0, resting.max - resting.cozy));\n        rest.append(restKey, document.createTextNode(' Stand up, Cozy '), pips, document.createTextNode(' +' + resting.health_per_sec + ' HP/s'));",
+        "replace": "      const restSig = resting ? [resting.cozy, resting.max, resting.health_per_sec].join('|') : '-', restKeep = !(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.timers)) && rest.__asciilandsSig === restSig && rest.childNodes.length === (resting ? 4 : 2);\n      if (!restKeep) { rest.__asciilandsSig = restSig; rest.replaceChildren(); }\n      const restKey = document.createElement('kbd'); restKey.textContent = 'Z';\n      if (resting) {\n        const pips = document.createElement('span'); pips.className = 'rest-cozy';\n        pips.textContent = '●'.repeat(resting.cozy) + '○'.repeat(Math.max(0, resting.max - resting.cozy));\n        if (!restKeep) rest.append(restKey, document.createTextNode(' Stand up, Cozy '), pips, document.createTextNode(' +' + resting.health_per_sec + ' HP/s'));"
+      },
+      {
+        "find": "        rest.append(restKey, document.createTextNode(' Sit and rest'));",
+        "replace": "        if (!restKeep) rest.append(restKey, document.createTextNode(' Sit and rest'));"
+      },
+      {
+        "find": "      if (note) note.innerHTML = document.pointerLockElement ? '<span><kbd>Tab / Esc</kbd> release cursor</span><span><kbd>Alt</kbd> hold cursor</span>' : '<span>Click world to look</span><span><kbd>Alt</kbd> cursor</span>';",
+        "replace": "      const noteLock = !!document.pointerLockElement, noteKeep = !!note && !(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.timers)) && note.__asciilandsLock === noteLock && note.childNodes.length === 2;\n      if (note && !noteKeep) note.__asciilandsLock = noteLock;\n      if (note && !noteKeep) note.innerHTML = document.pointerLockElement ? '<span><kbd>Tab / Esc</kbd> release cursor</span><span><kbd>Alt</kbd> hold cursor</span>' : '<span>Click world to look</span><span><kbd>Alt</kbd> cursor</span>';"
+      }
+    ]
+  }
+]

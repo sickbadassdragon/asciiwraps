@@ -22,15 +22,14 @@
    (userData\sounds) holds sound packs (sound-packs.js); the chosen one is
    laid over the theme's sounds and music.
 
-   Page scripts (frame-rate limit, game performance patches, instant panels,
-   the page and css of game-code mods, and any registered by optional extras)
+   Page scripts (frame-rate limit, the page and css of game-code mods, the
+   game optimizations among them, and any registered by optional extras)
    go through one small registry: each is put into every new game page and
    can be switched on and off live.
 
    The game's own scripts are patched as they load (game-patches.js's engine)
    with the patches of enabled, Verified mods (scriptmods.activePatches(),
-   through setGameMods), plus, for now, the bridge's built-in list (see "game
-   patches" below). The mods folder's mod subfolders (mods\<id>\) are not
+   through setGameMods; see "game patches" below). The mods folder's mod subfolders (mods\<id>\) are not
    theme files: only custom.css, palette.json, active-theme.json, assets\ and
    themes\ there are read or watched here. */
 const { app, net, protocol, session } = require('electron');
@@ -223,7 +222,7 @@ function applyCss(contents) {
 
 // ---------------------------------------------------------------- page scripts
 // A registry of scripts put into the game page: the frame-rate limit, the
-// game performance patches and any registered by optional extras.
+// game-code mods' page and css (scriptmods.js) and any registered by optional extras.
 //   { id, main?, isolated?, world?, stopMain?, stopIsolated?, offMain?, css?, enabled() }
 // main runs in the page's own world, isolated in its own world (world id);
 // isolated may be an array of scripts, run in order as separate scripts.
@@ -369,93 +368,31 @@ function setFrameCap(value) {
 
 // ---------------------------------------------------------------- game patches
 // The game's scripts are patched through the same request interception that
-// serves theme files, with:
-//   - the patches of enabled, Verified mods (scriptmods.activePatches()),
-//     whose page and css halves scriptmods.js puts in through the registry
-//     (gamemod:<id>);
-//   - TEMPORARY BRIDGE: the built-in list from before the move to mods
-//     (game-patches.js PATCHES, legacyPatches()), still switched by
-//     Performance > Game performance patches (gamePatches) and Performance >
-//     Open panels instantly (instantPanels), with its page halves
-//     (page/hud-dedup.js, page/contain.js, page/instant-panels.js) as the
-//     injections 'game-patches' and 'instant-panels' below. Part (b) moves
-//     each of these into its bundled mod (builtin-mods/<id>/), then removes
-//     patchGroups, legacyPatches(), LEGACY_OFF_KEYS, the two injections,
-//     setGamePatches/setInstantPanels and the two menu items in main.js.
-const patchGroups = { gamePatches: true, instantPanels: true };
-const groupOn = group => !!patchGroups[group];
+// serves theme files, with the patches of enabled, Verified mods
+// (scriptmods.activePatches(): the game optimizations that come with the app
+// are such mods, builtin-mods/<id>/), whose page and css halves
+// scriptmods.js puts in through the registry (gamemod:<id>, in the game's own
+// world, game page only). Configure switches them (Performance > Game
+// optimizations... opens it).
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once
 // scriptmods.js: { activePatches(), perfOffKeys() } (setGameMods).
 let gameMods = { activePatches: () => [], perfOffKeys: () => [] };
-const modPatches = () => { try { return gameMods.activePatches(); } catch (err) { console.error('mods: mod patches:', err.message); return []; } };
-// Every patch in force: the bridge's (in their old order), then the mods'.
-const allPatches = () => [...gamePatches.legacyPatches(groupOn), ...modPatches()];
-const hudDedupCode = readScript(path.join('page', 'hud-dedup.js'));
-const containCode = readScript(path.join('page', 'contain.js'));
-// The patched scripts check window.__asciilandsPerfOff (.all, or the part's
-// own key: a mod's offKey): switched off, they run the game's own code at
-// once, without waiting for a reload.
-// The bridge's parts, every key its patches and page halves check (all but
-// lazy-state's, which is a mod now). Set together while gamePatches is off.
-const LEGACY_OFF_KEYS = ['interior', 'menuClose', 'timers', 'effects', 'groundWearDiff', 'groundWearSlices', 'discoveryCache',
-  'travelPush', 'minimapDefer', 'forgeClock', 'forgeKeys', 'forgePortrait', 'hud', 'contain'];
+// Every patch in force: the mods', in mod id order.
+const allPatches = () => { try { return gameMods.activePatches(); } catch (err) { console.error('mods: mod patches:', err.message); return []; } };
+// The patched scripts check window.__asciilandsPerfOff (.all, or a mod's
+// offKey): switched off, they run the game's own code at once, without
+// waiting for a reload.
 const setOffKeys = keys => `(function (o) { ${keys.map(k => `o[${JSON.stringify(k)}] = true;`).join(' ')} })(window.__asciilandsPerfOff = window.__asciilandsPerfOff || {});`;
-const clearOffKeys = keys => `try { (function (o) { if (o) { ${keys.map(k => `delete o[${JSON.stringify(k)}];`).join(' ')} } })(window.__asciilandsPerfOff); } catch (e) {}`;
-const PERF_OFF_CODE = setOffKeys(LEGACY_OFF_KEYS) + ' true';
 // The keys every new game document starts with, before any of its scripts
-// run (syncOverrides registers it with the debugger): the bridge's while
-// gamePatches is off, and those of mods that are not running.
+// run (syncOverrides registers it with the debugger): those of mods that are
+// not running.
 function perfOffKeys() {
-  const keys = new Set(patchGroups.gamePatches ? [] : LEGACY_OFF_KEYS);
-  try { for (const k of gameMods.perfOffKeys()) keys.add(k); } catch {}
-  return [...keys];
+  try { return [...gameMods.perfOffKeys()]; } catch { return []; }
 }
 const perfOffEarly = keys => (keys.length
   ? 'if (/^(www\\.)?asciilands\\.io$/.test(location.hostname)) ' + setOffKeys(keys)
   : null);
-const CONTAIN_CSS = `
-html.asciilands-contain-hud #hud-root .hud-floating-layer, html.asciilands-contain-hud #hud-root .hud-harvest-layer { contain: strict; }
-html.asciilands-contain-hud #hud-root .hud-floating-label, html.asciilands-contain-hud #hud-root .hud-harvest-popup { contain: layout style; }
-html.asciilands-contain-tags #player-tags { contain: strict; }
-html.asciilands-contain-tags #player-tags .player-tag { contain: layout style; }
-`;
-addInjection({
-  id: 'game-patches',
-  always: true,
-  main: () => clearOffKeys(LEGACY_OFF_KEYS) + '\n;' + hudDedupCode + '\n;' + containCode,
-  css: CONTAIN_CSS,
-  stopMain: setOffKeys(LEGACY_OFF_KEYS) + ' window.__hudDedup && window.__hudDedup.stop(); window.__asciilandsContain && window.__asciilandsContain.stop(); true',
-  // Switched off before this page loaded: the browser's cache may still hand
-  // it a script patched earlier, so every patch is told to run the game's code.
-  offMain: PERF_OFF_CODE,
-  enabled: () => patchGroups.gamePatches && !!hudDedupCode,
-});
-function setGamePatches(value) {
-  patchGroups.gamePatches = !!value;
-  syncOverrides();
-  return updateInjection('game-patches');
-}
-
-// Open panels instantly: page/instant-panels.js shows the game's menu window
-// with a loading line while a chest, station or stall waits for the server.
-// Switched off, it stops at once (the hooks in the game's script then do
-// nothing); switched on, it needs the patched script, so a reload.
-const instantPanelsCode = readScript(path.join('page', 'instant-panels.js'));
-addInjection({
-  id: 'instant-panels',
-  always: true,
-  main: () => instantPanelsCode,
-  stopMain: 'window.__asciilandsPanelOpen && window.__asciilandsPanelOpen.stop(); true',
-  enabled: () => patchGroups.instantPanels && !!instantPanelsCode,
-});
-function setInstantPanels(value) {
-  patchGroups.instantPanels = !!value;
-  syncOverrides();
-  return updateInjection('instant-panels');
-}
-// Whether the game script now running got a patch (false when unknown).
-const patchApplied = id => !!(patchState.scripts[id] && patchState.scripts[id].applied);
 
 // scriptmods.js, at its init: where the mods' patches and off keys come from.
 function setGameMods(provider) {
@@ -900,10 +837,10 @@ function applyAudio(contents) {
 // The page still requests the official URL and gets the local file as the
 // answer, so the game treats it exactly like its own file. Only the files that
 // exist in the assets folders (theme and player) are intercepted, plus, with
-// game patches on (performance patches or instant panels), the scripts they
+// any game-code mod on (the game optimizations among them), the scripts they
 // patch, and while a stylesheet (theme or player) is in, the theme/ and
-// modfonts/ folders (isLocalOnly). With none, and game patches on, nothing
-// is attached (see wantDebugger).
+// modfonts/ folders (isLocalOnly). With none of these, nothing is attached
+// (see wantDebugger).
 function collectOverrides() {
   overrides = enabled ? themes.assetMap(store, layerDirs(), keepAsset) : new Map();
   localPrefixes = enabled && layerDirs().some(dir => !!themes.resolve(store, dir + 'custom.css'));
@@ -1091,7 +1028,7 @@ function attach(contents) {
     setTimeout(() => { if (!contents.isDestroyed() && contents === gameContents) syncOverrides(); }, 250);
   });
   // A new page loads the game's script again: what was patched is unknown
-  // until it has (patchApplied).
+  // until it has (diagnostics: patches).
   contents.on('did-start-navigation', (event, _url, isInPlace, isMainFrame) => {
     if ((event.isMainFrame ?? isMainFrame) && !(event.isSameDocument ?? isInPlace)) patchState.scripts = {};
   });
@@ -1277,8 +1214,6 @@ function init(startEnabled, options = {}) {
   enabled = !!startEnabled;
   themeAudio = options.themeAudio !== false;
   chosenPack = soundPacks.isPackId(options.soundPack) ? options.soundPack : null;
-  patchGroups.gamePatches = options.gamePatches !== false;
-  patchGroups.instantPanels = options.instantPanels !== false;
   positionReadout = !!options.positionReadout;
   if (options.frameCap !== undefined) setFrameCap(options.frameCap);
   recolorService.setCacheDir(path.join(app.getPath('userData'), 'recolor-cache'));
@@ -1320,7 +1255,7 @@ module.exports = {
   init, track, attach, setEnabled, served, modsDir, themesDir, bundledThemesDir, soundsDir, cssFile, ensureModsDir, ensureSoundsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout, setStateFeed,
   packState, setSoundPack, rescan,
-  setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
+  setFrameCap, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
   setGameMods, gameModsChanged,
   setDefaultTheme, MIN_FRAME_CAP,
   diagnostics,

@@ -1,0 +1,12 @@
+[
+  {
+    "id": "hud-tidy",
+    "file": "browserlands/ui-game.js",
+    "edits": [
+      {
+        "find": "try { tidy(this.pool || [], this.active | 0); } catch (e) {}",
+        "replace": "try { if (!(window.__asciilandsHudTidy && window.__asciilandsHudTidy.skip(this))) tidy(this.pool || [], this.active | 0); } catch (e) {}"
+      }
+    ]
+  }
+]

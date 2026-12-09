@@ -9,7 +9,11 @@
    and its signature, format 2 and its trust rule, patches.json, the mods
    folder's seeding and move, the broker's address policy, the backstop's
    list and the leak check's private-key rule), the bundled mods check
-   (scripts/build-builtin-mods.js --check) and the recommended settings tests
+   (scripts/build-builtin-mods.js --check), the bundled mods tests
+   (scripts/builtin-mods-tests.js: each mod parses, LEGACY_SETTINGS, off
+   keys, and every ported patch byte-identical to the old built-in list; with
+   ASCIIWRAPS_CLIENT_DIR set, also against the game's client scripts there),
+   the recommended settings tests
    (scripts/recommend-tests.js: the preset, glyph density and resolution
    rules, and the GPU type) and the uninstaller tests
    (scripts/uninstall-tests.js: checkTarget's refusals, shipped-files.json
@@ -70,11 +74,14 @@ try {
   console.log(`recolour tests: ${recolour.passed} passed, ${recolour.failed} failed`);
   const scriptMods = await require('./scriptmod-tests.js').run();
   console.log(`script mod tests: ${scriptMods.passed} passed, ${scriptMods.failed} failed`);
+  const builtins = require('./builtin-mods-tests.js').run();
+  for (const s of builtins.skipped) console.log('bundled mods tests: skipped ' + s);
+  console.log(`bundled mods tests: ${builtins.passed} passed, ${builtins.failed} failed`);
   const recommended = require('./recommend-tests.js').run();
   console.log(`recommended settings tests: ${recommended.passed} passed, ${recommended.failed} failed`);
   const uninstall = require('./uninstall-tests.js').run();
   console.log(`uninstaller tests: ${uninstall.passed} passed, ${uninstall.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || recommended.failed || uninstall.failed ? 1 : 0);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);

@@ -241,6 +241,7 @@ Alt > Mods > Enable mods turns off the theme and your own files together
 (and the theme's audio, the sound pack and the position readout).
 Alt > Mods > Theme > Original turns off just the theme. Alt > Mods > Theme
 sounds and music turns off just the theme's audio, and Alt > Mods > Sound
-pack > None just the sound pack. The frame rate limit, the game performance
-patches and Open panels instantly have their own switches in the
-Performance menu.
+pack > None just the sound pack. The frame rate limit has its own switch in
+the Performance menu. The game optimizations (the mods that come with the
+app, each in its own folder here) are switched one by one in Configure
+(Alt > Performance > Game optimizations... opens it).
