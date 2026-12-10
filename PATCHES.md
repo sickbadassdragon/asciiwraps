@@ -1,8 +1,8 @@
 # Asciilands Desktop: patches
 
 Asciilands Desktop is a Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the
-game from `https://asciilands.io/play/` and applies the patches below, all always on except the one
-under [Off by default](#off-by-default-readback-async). Measurements
+game from `https://asciilands.io/play/` and applies the patches below, all always on except
+`readback-async`, which needs a start-up flag. Measurements
 are logged in [MEASUREMENTS.md](MEASUREMENTS.md). The full reasoning for each patch is in its
 `optimizations/<id>/patches.src.js` and `manifest.json`.
 
@@ -43,6 +43,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `effect-overlay` | `scene-effects.js`, `sky-treasures.js`, `combat.js` | "overlay-skip": an empty effect overlay is not cleared and uploaded again. "sky-treasures-range" and "target-lock-stamp": these two layers repaint only when their picture changes. |
 | `character-uploads` | `character-renderer.js` | Character art and mask go to the GPU only when their bytes changed (full comparison). |
 | `readback-copy` | `gpu-renderer.js` | The mesh readback copy makes its checks once a row instead of once a sample. Same writes, same order. |
+| `readback-async` | `gpu-renderer.js` | Off unless the app is started with `--async-readback`. The mesh pass is read back without stopping the main thread; the engine gets the pass before. See below. |
 | `mesh-cache` | `gpu-renderer.js` | Meshes are dropped after 60 s unused instead of 600 passes (5 s at 120 Hz). Costs some graphics memory. |
 | `pose-calls` | `game_web_app.js` | "pose-receive": direct engine calls for other players' poses. "pose-send-key": the own pose is not turned into JSON again when unchanged. No send is skipped or changed. |
 | `combat-calls` | `combat.js` | "creature-calls": direct engine call per creature. "body-colliders": the collider list is rebuilt only when something moved. |
@@ -74,40 +75,22 @@ Patch ids (the names the console notes as applied) are in quotes.
   kept result is written back and the upload, draws and blocking readback are skipped. Passes with
   GPU terrain are never reused. In the world, 688 reused passes were compared with real ones: no
   differences. The larger part of the lake cost is in the engine and is not touched.
+- **`readback-async`.** Loaded only when the app is started with `--async-readback`
+  (`"Asciilands Desktop.exe" --async-readback`, or `npm start -- --async-readback`). After drawing
+  the mesh pass the game calls `gl.readPixels`, which stops the main thread until the graphics
+  card has finished (27% of the main thread while walking through a town, see
+  [DeveloperNote.md](DeveloperNote.md)). The patch reads into a pixel buffer object, which does not
+  wait, and gives the engine the result of the pass before, fetched at the start of the next pass.
+  The first pass and a pass at a new frame size use the game's own blocking read. When the view
+  stops, the patch turns the camera by 0.002 degrees once (alternating direction), so the engine
+  draws once more and receives the result made for the final view. Measured on the game's test
+  server: about 1.5 to 1.9 ms less per frame with the camera turning. Not tried against mouse look
+  or held turn keys; with it on, `lake-mesh-memo` rarely has a result to reuse.
 
-## Off by default: `readback-async`
-
-Loaded only when the app is started with `--async-readback`
-(`"Asciilands Desktop.exe" --async-readback`, or `npm start -- --async-readback`). Without the flag
-the app behaves exactly as if this patch did not exist.
-
-> [!CAUTION]
-> 🔴 **This patch changes the picture.** It does raise the frame rate, but unlike every other
-> patch here its output is not exactly the game's, even if only by a small amount. While the view
-> moves, terrain and buildings are one frame older than the characters drawn over them, and after a
-> stop the camera ends 0.002 degrees from where the game would leave it.
-
-![The game's read-back, the patch, and the pixels that differ](media/gpu-renderer-patch/side-by-side.png)
-
-The three pictures are also in [media/gpu-renderer-patch](media/gpu-renderer-patch) at full size.
-They were taken 0.8 seconds apart at the game's midday, at the same camera angle after the same
-turn, with the interface hidden. 848 of 1,870,890 pixels differ (0.045%).
-
-- **What it does** (`gpu-renderer.js`, "readback-async"): after drawing the mesh pass the game
-  calls `gl.readPixels`, which stops the main thread until the graphics card has finished (27% of
-  the main thread while walking through a town, see [DeveloperNote.md](DeveloperNote.md)). The
-  patch reads into a pixel buffer object, which does not wait, and gives the engine the result of
-  the pass before, fetched at the start of the next pass. The first pass and a pass at a new frame
-  size use the game's own blocking read.
-- **When the view stops** the engine keeps its last picture, which would stay one frame old. The
-  patch then turns the camera by 0.002 degrees once (alternating direction, so it never adds up),
-  so the engine draws once more and receives the result made for the final view.
-- **Measured** ([MEASUREMENTS.md](MEASUREMENTS.md)): about 1.5 to 1.9 ms less per frame with the
-  camera turning; walking, 776 to 672 ms of main-thread time per second.
-- **Not checked:** the 0.002 degree turn calls the engine's `AK_SetCameraYaw`, which was not tried
-  against mouse look or held turn keys. Slow machines, busy towns and the live servers were not
-  measured. With this patch on, `lake-mesh-memo` rarely has a result to reuse.
-- **Comparison switch:** `window.__asciilandsPerfOff.asyncRead`.
+  **Warning:** with this patch on, the rendered picture of the world (terrain and buildings) is
+  always one frame behind. The higher frame rate could make up for that, since each frame is then
+  shorter, but this has not been confirmed: it should be tested on a low-end device before it is
+  turned on by default.
 
 ## Settings that draw fewer pixels
 

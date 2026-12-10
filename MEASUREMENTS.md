@@ -113,7 +113,7 @@ game's 00:35 and at its midday.
   of 255.
 - This is the picture after the view stops. While the view moves, terrain and buildings are one
   frame behind; that was looked at by eye only.
-- Pictures: [media/gpu-renderer-patch](media/gpu-renderer-patch) (the first midday pair).
 
-Not measured: mouse look and held turn keys with the patch's 0.002 degree turn, slow machines,
-busy towns, water reflections, the live servers.
+Not measured: whether the higher frame rate makes up for the picture being one frame behind (that
+needs a low-end device, where the frame rate is not at the screen's limit), mouse look and held
+turn keys with the patch's 0.002 degree turn, busy towns, water reflections, the live servers.

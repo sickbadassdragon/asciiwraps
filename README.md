@@ -5,7 +5,7 @@ A Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the ga
 them are always on. Nothing that is sent to the game's server changes, and no patch lowers the
 resolution or detail of the picture.
 
-One more patch, `readback-async`, is off by default because it changes the picture slightly. See
+One more patch, `readback-async`, is off unless the app is started with a flag. See
 [Optional patch](#optional-patch).
 
 - What each patch does: [PATCHES.md](PATCHES.md)
@@ -43,10 +43,11 @@ npm start
 
 From source: `npm start -- --async-readback`.
 
-> [!CAUTION]
-> It raises the frame rate, but the picture is no longer exactly the game's: terrain and buildings
-> are one frame behind while the view moves. See [PATCHES.md](PATCHES.md#off-by-default-readback-async)
-> for pictures of the difference.
+**Warning:** with this patch on, the rendered picture of the world (terrain and buildings) is
+always one frame behind. The higher frame rate could make up for that, since each frame is then
+shorter, but this has not been confirmed: it should be tested on a low-end device before it is
+turned on by default.
+Details are in [PATCHES.md](PATCHES.md).
 
 ## Signing in
 
