@@ -691,6 +691,9 @@ others they are not yet measured in the world.
   - Nothing else about signing in changes: the ticket, the page, the collecting and everything
     sent are the game's own. A sign-in without the code was tried live and dropped: the game's
     server ties a sign-in to the browser that started it.
+  - **Checked live (2026-12-10, clean profiles):** Google and Discord each signed in this way; the
+    game window got the server's session cookie (kept for 7 days) and continued by itself, and
+    after closing and reopening the app it was still signed in.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.
 
