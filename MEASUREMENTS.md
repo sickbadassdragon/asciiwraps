@@ -56,11 +56,13 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | The same: longest single frame, ms | 417 | 273 | -144 ms |
 | `region-edge-guide` | Standing, ms/s | 617 | 604 | No clear difference |
 | | Walking, fps | 74.1 | 75.3 | No clear difference |
+| `room-early` | One update of the room code along a 120-position walk outdoors, on the town's 7,367 real structures, ms; the game's own functions, nine rounds each way, with `structure-kinds` on | 1.48 | 0.20 | -1.29 ms (-87%), every round |
+| | The same answers with it off and on: positions that differ, of 3,721 around the character (583 in a room, 805 with pieces to hide) | | 0 | |
 | `structure-kinds` | One update of the room code (which room, which roof pieces to hide) on the town's 7,367 real structures, ms; the game's own functions called at 120 positions around the character, 18 rounds each way | 1.80 | 1.51 | -0.29 ms (-16%), every round |
 | `structure-updates` | Not measured: it has no switch | | | |
 | `world-effects` | Standing, ms/s | 632 | 624 | No clear difference |
 | | Walking, fps | 77.2 | 75.9 | No clear difference |
-| **Total** | Measured before `key-handlers` and `structure-kinds` were added | | | |
+| **Total** | Measured before `key-handlers`, `room-early` and `structure-kinds` were added | | | |
 | | Standing, ms/s | 687 | 610 | -77 ms/s (rounds: -90, -69, -72) |
 | | Walking, fps | 56.1 | 77.0 | +20.9 fps (rounds: +19, +18, +26) |
 | | Walking, the game's own 30-second report: fps | 60.5 | 74.3 | +13.8 fps |

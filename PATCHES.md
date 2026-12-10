@@ -26,6 +26,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `structure-updates` | `game_web_app.js` | "structure-compare": structures in a state message are compared field by field instead of with two `JSON.stringify` calls each. |
 | `hud-updates` | `index.js`, `ui-game.js` | HUD setters called every frame are skipped when they would write what is already on the page; floating labels and harvest popups write only what differs; "hud-tidy" skips the label measuring when no label changed. |
 | `interior-view` | `interiors.js` | Five patches against flicker and repeated work in interiors and Dollhouse. See below. |
+| `room-early` | `interiors.js` | Outdoors, "no room" and "nothing to hide" are answered from the few structures next to the character (the game's own grid and tests) instead of several passes over the region on every half-step. Skipped as a whole if the game changes a line it copies. |
 | `structure-kinds` | `interiors.js` | "kind-by-type": a structure's kind is looked up by its type text instead of once per structure, which makes every pass of the room code over a town cheaper. |
 | `game-menu` | `game_web_app.js`, `game-menu.js` | "menu-close": closers of windows that are not open are skipped. "menu-focus": focus goes back in the next frame. "menu-refresh": the cursor hint is written only when the pointer lock changes. |
 | `region-edge-guide` | `zone-boundary.js` | "zone-rect": the game's cached canvas rect instead of a layout query every frame. |
