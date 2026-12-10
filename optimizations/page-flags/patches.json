@@ -1,0 +1,12 @@
+[
+  {
+    "id": "modal-flag",
+    "file": "browserlands/page-flags.js",
+    "edits": [
+      {
+        "find": "['ak-modal-open', () => !!document.querySelector('.ui-modal:not([hidden])')],",
+        "replace": "['ak-modal-open', (c => () => { if ((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.pageFlags))) return !!document.querySelector('.ui-modal:not([hidden])'); for (let i = 0; i < c.length; i++) if (!c[i].hasAttribute('hidden')) return true; return false; })(document.getElementsByClassName('ui-modal'))],"
+      }
+    ]
+  }
+]

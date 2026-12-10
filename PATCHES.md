@@ -33,6 +33,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `ground-wear` | `ground-wear.js` | "ground-wear-diff": the region's worn cells are not copied and compared every frame while a trail fades. "ground-wear-slices": on arrival they go to the engine in slices of 2,048. See below. |
 | `region-crossing` | `game_web_app.js` | "travel-push": structures are not pushed into the engine twice on a crossing. "minimap-defer": the minimap rebuild runs one frame later. See below. |
 | `forge-screen` | `react-shell.js` | "forge-portrait": the piece's SVG (about 900 nodes) is updated in place instead of parsed again on every heat change. Same markup. |
+| `page-flags` | `page-flags.js` | The check for an open modal window, made after every page change, looks at the modal windows only instead of searching the whole page. |
 | `paint-containment` | injected CSS | CSS containment on the full-screen label layers, only while each is checked to fill the window exactly. |
 | `instant-panels` | `game_web_app.js` | A chest, station or stall window appears at once with a loading line until the server answers. It only shows something: clicks on it are dropped. |
 | `effect-overlay` | `scene-effects.js`, `sky-treasures.js`, `combat.js` | "overlay-skip": an empty effect overlay is not cleared and uploaded again. "sky-treasures-range" and "target-lock-stamp": these two layers repaint only when their picture changes. |
@@ -42,6 +43,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `pose-calls` | `game_web_app.js` | "pose-receive": direct engine calls for other players' poses. "pose-send-key": the own pose is not turned into JSON again when unchanged. No send is skipped or changed. |
 | `combat-calls` | `combat.js` | "creature-calls": direct engine call per creature. "body-colliders": the collider list is rebuilt only when something moved. |
 | `gc-savings` | `render-telemetry.js`, `gpu-renderer.js` | "telemetry-ring": one reused buffer for telemetry frames. "mesh-instance-copy": no temporary view per mesh draw. |
+| `key-handlers` | `game-menu.js` | Key and wheel handlers ask the game state for the one field they use, and find an open trade dialog by id and class instead of searching the whole page on every key event. |
 | `lake-mesh-memo` | `gpu-renderer.js` | Lake reflection mesh passes are reused while camera and buildings are still. See below. |
 
 ### Details

@@ -1,0 +1,8 @@
+{
+  "id": "page-flags",
+  "name": "Page flags",
+  "description": "The check for an open modal window, made after every change to the page, looks at the modal windows only instead of searching the whole page.",
+  "details": "browserlands/page-flags.js (\"modal-flag\") recomputes three body classes after every change to the page, and the HUD changes the page every frame. The \"ak-modal-open\" flag ran document.querySelector('.ui-modal:not([hidden])'), which walks the whole page when no modal is shown. The patch keeps the browser's live list of .ui-modal elements (getElementsByClassName) and returns whether one of them has no hidden attribute: the same answer. Evidence (MEASUREMENTS.md): in a CPU profile the check took 18 ms of every second while walking; the patch gives the same answers as the game's code on test pages. Not yet measured in the world. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "offKey": "pageFlags",
+  "patches": "patches.json"
+}

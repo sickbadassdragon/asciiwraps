@@ -35,12 +35,14 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | `instant-panels` | Not measured: it has no switch | | | |
 | `interior-view` | Standing, ms/s | 708 | 670 | -38 ms/s |
 | | Walking, fps | 70.2 | 70.8 | No clear difference |
+| `key-handlers` | Not yet measured. In the walking profile the handler took 25 ms/s | | | |
 | `lake-mesh-memo` | Standing, ms/s | 652 | 622 | -30 ms/s |
 | | Walking, fps; it only acts while standing | 72.2 | 74.1 | No clear difference |
 | `lazy-state` | Standing, ms/s | 622 | 620 | No clear difference |
 | | Walking, fps | 75.3 | 79.4 | No clear difference (rounds: +10, +2, 0) |
 | `mesh-cache` | Standing, ms/s | 607 | 612 | No clear difference |
 | | Walking, fps | 74.9 | 73.9 | No clear difference |
+| `page-flags` | Not yet measured. In the walking profile the check took 18 ms/s | | | |
 | `paint-containment` | Standing, ms/s | 609 | 622 | No clear difference |
 | | Walking, fps | 73.2 | 73.6 | No clear difference |
 | `pose-calls` | Standing, ms/s | 606 | 591 | -15 ms/s, at the edge of the noise |
@@ -57,7 +59,8 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | `structure-updates` | Not measured: it has no switch | | | |
 | `world-effects` | Standing, ms/s | 632 | 624 | No clear difference |
 | | Walking, fps | 77.2 | 75.9 | No clear difference |
-| **Total** | Standing, ms/s | 687 | 610 | -77 ms/s (rounds: -90, -69, -72) |
+| **Total** | Measured before `key-handlers` and `page-flags` were added | | | |
+| | Standing, ms/s | 687 | 610 | -77 ms/s (rounds: -90, -69, -72) |
 | | Walking, fps | 56.1 | 77.0 | +20.9 fps (rounds: +19, +18, +26) |
 | | Walking, the game's own 30-second report: fps | 60.5 | 74.3 | +13.8 fps |
 | | Walking, the same report: time outside the render and lighting, ms per frame | 9.71 | 5.82 | -3.89 ms |
