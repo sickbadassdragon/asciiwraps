@@ -33,7 +33,6 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `ground-wear` | `ground-wear.js` | "ground-wear-diff": the region's worn cells are not copied and compared every frame while a trail fades. "ground-wear-slices": on arrival they go to the engine in slices of 2,048. See below. |
 | `region-crossing` | `game_web_app.js` | "travel-push": structures are not pushed into the engine twice on a crossing. "minimap-defer": the minimap rebuild runs one frame later. See below. |
 | `forge-screen` | `react-shell.js` | "forge-portrait": the piece's SVG (about 900 nodes) is updated in place instead of parsed again on every heat change. Same markup. |
-| `page-flags` | `page-flags.js` | The check for an open modal window, made after every page change, looks at the modal windows only instead of searching the whole page. |
 | `paint-containment` | injected CSS | CSS containment on the full-screen label layers, only while each is checked to fill the window exactly. |
 | `instant-panels` | `game_web_app.js` | A chest, station or stall window appears at once with a loading line until the server answers. It only shows something: clicks on it are dropped. |
 | `effect-overlay` | `scene-effects.js`, `sky-treasures.js`, `combat.js` | "overlay-skip": an empty effect overlay is not cleared and uploaded again. "sky-treasures-range" and "target-lock-stamp": these two layers repaint only when their picture changes. |
