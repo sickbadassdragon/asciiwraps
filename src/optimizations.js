@@ -20,8 +20,8 @@ const DIR = path.join(__dirname, '..', 'optimizations');
 const ID = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.(js|json|css)$/;
 
-// One optimization's folder: { id, name, type, experimental, description,
-// details, offKeys, patches: [...], page: text|null, css: text|null }.
+// One optimization's folder: { id, name, description, details, offKeys,
+// patches: [...], page: text|null, css: text|null }.
 // Throws with what is wrong.
 function readOne(dir) {
   const id = path.basename(dir);
@@ -42,8 +42,6 @@ function readOne(dir) {
   return {
     id,
     name: String(manifest.name || id),
-    type: String(manifest.type || ''),
-    experimental: manifest.experimental === true,
     description: String(manifest.description || ''),
     details: String(manifest.details || ''),
     offKeys,

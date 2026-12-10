@@ -1,4 +1,4 @@
-/* The paint-containment mod's page script (manifest "page"): CSS containment
+/* The paint-containment optimization's page script (manifest "page"): CSS containment
    for the full-screen label layers. The rules themselves are its style.css.
 
    The building labels, harvest popups and player name tags each sit in a

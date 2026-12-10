@@ -1,13 +1,8 @@
 {
-  "format": 2,
   "id": "interior-view",
   "name": "Interior view",
-  "version": "1.0.0",
-  "author": "asciiwraps",
-  "type": "Game Optimization",
   "description": "The interior view and the Dollhouse mask stop flickering between modes and reuse their work while nothing that shapes them changes.",
   "details": "Five edits in browserlands/interiors.js. \"interior-view\": the Dollhouse zoom and the room cutaway switch on or off only after 4 agreeing updates spanning 150 ms (the first is at once); under a roofed market the room was found and lost on alternate updates, and each switch resized the whole render target. \"interior-cache\": which pieces to hide (and the sight-line wedges, the circle split and the change key) are worked out again only when the town's pieces, the room, the view mode, the position (to half a unit) or facing (to half a degree) change, or after a second. \"interior-hide\": the hidden ids go to the engine in ascending order, one direct call each, up to its 8192 limit, so the same ids are kept. \"interior-mask\": the dark mask reuses its pixel buffer while its size stays the same. \"interior-shapes\": the Dollhouse mask, drawn every frame, looks hidden ids up in a Set, works out a room's open edges once per room, calls the engine directly, and reuses the room picture and the finished mask while the room's shapes, the grid, the view, the fade and the tone are the same as last frame. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
-  "defaultEnabled": true,
   "offKey": "interior",
   "patches": "patches.json"
 }

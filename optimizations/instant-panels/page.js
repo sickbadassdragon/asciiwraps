@@ -1,9 +1,9 @@
-/* Open panels instantly: the instant-panels mod's page script (manifest "page"; on by default).
+/* Open panels instantly: the instant-panels optimization's page script (manifest "page").
 
    Using a chest, crafting station or market stall in the world, the game
    first asks the server (a station_visit action), and only opens its menu
    window when the answer comes back. Two hooks in the game's script
-   (this mod's patches.json, "instant-panels") call this:
+   (this optimization's patches.json, "instant-panels") call this:
      sent(station)  just after the game has sent that question;
      settled(msg)   just after the game has handled the answer: it has opened
                     the window, or shown its own message saying why not.

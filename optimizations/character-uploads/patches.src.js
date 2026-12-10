@@ -1,7 +1,7 @@
 'use strict';
-/* character-uploads (CHANGES.md, Experimental optimizations fix 4): the source of
+/* character-uploads (PATCHES.md): the source of
    patches.json (node scripts/build-optimizations.js writes it; never edit
-   patches.json by hand). Experimental, off by default.
+   patches.json by hand).
 
    browserlands/character-renderer.js draw(): every frame, for every visible
    character, the game sends its art texture, rebuilds an RGBA mask from the
@@ -10,8 +10,8 @@
    mw*mh). When the engine's bytes are the same as that copy (compared in
    full, byte for byte, not sampled), the slot's texture already holds them
    and the upload is skipped (for the mask, the RGBA rebuild too). A size
-   change, a new slot or the mod turned off always sends, as the game does.
-   The planned R8 (single-channel) mask is left out: the game chose RGBA on
+   change, a new slot or the patch turned off always sends, as the game does.
+   An R8 (single-channel) mask is left out: the game chose RGBA on
    purpose ("single channel formats are emulated on some backends"), and the
    context may be WebGL 1, so that change cannot be shown to be exact.
    offKey "characterUploads": set, every upload is made, as the game does. */

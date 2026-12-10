@@ -1,7 +1,7 @@
 'use strict';
-/* gc-savings (CHANGES.md, Experimental optimizations fix 9): the source of patches.json
+/* gc-savings (PATCHES.md): the source of patches.json
    (node scripts/build-optimizations.js writes it; never edit patches.json by
-   hand). Experimental, off by default. offKey "gcSavings" for both.
+   hand). offKey "gcSavings" for both.
 
    "telemetry-ring" (browserlands/render-telemetry.js): every frame in the
    world, the game's frame-rate telemetry made a new array for the frame (and

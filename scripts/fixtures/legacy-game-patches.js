@@ -1,8 +1,9 @@
 /* FROZEN COPY of src/game-patches.js as it was at commit 94c596b, before its
-   patch list moved into the bundled mods (now optimizations/). Read only by
-   scripts/optimizations-tests.js, which checks that every ported mod patch
+   patch list moved into optimizations/. Read only by
+   scripts/optimizations-tests.js, which checks that every ported patch
    changes the game's scripts exactly as the old PATCHES entry did. Not
-   shipped, never required by the app. Do not edit. */
+   shipped, never required by the app. Everything below this comment is the
+   old file, word for word, including its old wording. Do not edit. */
 'use strict';
 /* Small, local changes to the official client's own code, applied as it
    loads.

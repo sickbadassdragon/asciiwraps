@@ -1,13 +1,8 @@
 {
-  "format": 2,
   "id": "region-edge-guide",
   "name": "Region edge guide",
-  "version": "1.0.0",
-  "author": "asciiwraps",
-  "type": "Game Optimization",
   "description": "The region-edge guide uses the game's own cached canvas position instead of asking the page for it every frame.",
   "details": "browserlands/zone-boundary.js (\"zone-rect\") asked the canvas for its position (getBoundingClientRect) every frame near a region edge, which can make the page work out its layout. It now uses the game's own cached copy (akCanvasRect, reset on resize), as the rest of the game does, and asks the canvas only when that is missing. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
-  "defaultEnabled": true,
   "offKey": "zoneRect",
   "patches": "patches.json"
 }

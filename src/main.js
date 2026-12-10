@@ -1,6 +1,5 @@
 'use strict';
-/* Asciilands Desktop: a dedicated window for the official web client.
-   Unofficial: not made by or affiliated with the Asciilands developers.
+/* Asciilands Desktop: a dedicated window for the Asciilands web game.
 
    The app opens the game straight away, in its own window. It chooses how
    Chromium runs (GPU, throttling, frame pacing) and where links open, and
@@ -23,8 +22,6 @@ const path = require('path');
 }
 
 const paths = require('./paths.js');
-// Data kept beside the exe by older versions is copied into userData once.
-require('./migrate.js').run();
 const gamePage = require('./game-page.js');
 const { version } = require('../package.json');
 
@@ -60,8 +57,8 @@ function loadExtras() {
   const file = path.join(__dirname, '..', 'personal', 'index.js');
   if (process.env.ASCIILANDS_NO_EXTRAS === '1' || !fs.existsSync(file)) return null;
   try {
-    const mod = require(file);
-    const setup = typeof mod === 'function' ? mod : mod && mod.setup;
+    const loaded = require(file);
+    const setup = typeof loaded === 'function' ? loaded : loaded && loaded.setup;
     if (typeof setup !== 'function') { console.error('extras: index.js exports no setup function'); return null; }
     return setup;
   } catch (err) {
@@ -120,8 +117,8 @@ const host = {
   appVersion: version,
   gameUrl: GAME_URL,
   isGameUrl: url => isGameUrl(url),
-  // mods: a folder in userData the extras may keep their own files in.
-  paths: { appRoot: paths.appRoot, userData: app.getPath('userData'), mods: paths.modsDir },
+  // extras: a folder in userData the extras may keep their own files in.
+  paths: { appRoot: paths.appRoot, userData: app.getPath('userData'), extras: paths.extrasDir },
   defineSetting(key, value) {
     if (Object.hasOwn(defaults, key)) throw new Error('setting ' + key + ' belongs to the app');
     extras.settings[key] = value;
@@ -491,7 +488,7 @@ function buildMenu() {
         // Works in the world too, where the game keeps Alt for the cursor.
         { label: 'Open this menu at the mouse', accelerator: 'Ctrl+Shift+M', registerAccelerator: false, click: popupMenu },
         { type: 'separator' },
-        { label: `Asciilands Desktop ${version} (unofficial)`, enabled: false },
+        { label: `Asciilands Desktop ${version}`, enabled: false },
       ]),
     },
   ];
@@ -516,7 +513,7 @@ if (!app.requestSingleInstanceLock()) {
     // accessibility tool) has switched it on; it is never changed here.
     console.log('accessibility support:', app.isAccessibilitySupportEnabled() ? 'on' : 'off');
     settings.frameCap = fitFrameCap(settings.frameCap);
-    saveSettings();                 // writes out a migrated or new settings file
+    saveSettings();                 // writes out an updated or new settings file
     gamePage.setFrameCap(/^\d+(\.\d+)?$/.test(settings.frameCap) ? Number(settings.frameCap) : null);
     Menu.setApplicationMenu(buildMenu());
     createMainWindow();

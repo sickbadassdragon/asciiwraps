@@ -1,13 +1,8 @@
 {
-  "format": 2,
   "id": "world-effects",
   "name": "World effects",
-  "version": "1.0.0",
-  "author": "asciiwraps",
-  "type": "Game Optimization",
   "description": "Fires make one depth test each instead of one per glyph, and rune glows are drawn without a canvas blur.",
   "details": "Two edits in browserlands/world-effects.js. \"effects-emitters\": every glyph of a fire (about 25 to 30 a frame) asked the engine for its own depth test. A fire's flame, smoke and sparks now share one test just above the flame, as torches already do, and its low glow shares the fire's own ground test. Every glyph is still projected exactly as before; a fire is now hidden or shown as a whole, as torches already are. \"rune-glow\": the soft glow around carved runes was a stroke with a canvas shadow blur (a separate blur pass per stroke); it is drawn as three wide, faint strokes instead, fitted to the blurred original. Colours, the breathing and the underwater fade are unchanged. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
-  "defaultEnabled": true,
   "offKey": "effects",
   "patches": "patches.json"
 }

@@ -1,12 +1,11 @@
 'use strict';
 /* Tests for the game optimizations (optimizations\): run by scripts/check.js
-   (npm run check), plain node. (Each optimization was a bundled mod before;
-   "mod" below means one optimization.)
+   (npm run check), plain node.
 
    1. Always: every optimization parses (the patches it names), ids are
-      unique (optimizations and patches), every one is type "Game
-      Optimization", no two share an off key, and every off key an
-      optimization's code checks is one of its manifest's offKeys. Every patch of the old built-in list
+      unique (optimizations and patches), every one has a description and
+      details, no two share an off key, and every off key an
+      optimization's code checks is one of its manifest's offKeys. Every patch of the old patch list
       (scripts/fixtures/legacy-game-patches.js, a frozen copy of
       src/game-patches.js at 94c596b) is in exactly one optimization, with the
       same file and byte-identical edits and append, except the off-key
@@ -16,22 +15,22 @@
       browserlands\ subfolder or beside it; never committed: they are the
       game developer's), against those files:
       - every patch's targets are found exactly once;
-      - each old patch alone and its mod patch alone give the same text;
-      - all mod patches (in the order the app applies them: mod id order,
-        each mod's in its own order) and all old patches (in their old
+      - each old patch alone and its new patch alone give the same text;
+      - all new patches (in the order the app applies them: optimization id
+        order, each one's in its own order) and all old patches (in their old
         order) apply, and give the same text apart from the order of the
         appended helpers;
       - no patch's find text occurs in another patch's replace or append for
         the same file (so the new order cannot change what is found).
-      - the experimental mods (CHANGES.md, Experimental): each of their
+      - the optimizations added after the old list (ADDED): each of their
         patches alone is found exactly once; all patches of all optimizations
         together apply, in the app's order, and every patched script still
         parses; no find text of any patch occurs in another's replacement.
       Without it, this part is skipped with a note.
-   3. Always: the experimental mods' manifests (an off key,
+   3. Always: the added optimizations' manifests (an off key,
       the not-yet-measured and nothing-sent notes), and equivalence tests of
       the helper code they put into the game: on sample inputs, each gives
-      the same result as the game's own code (see experimentalEquivalence). */
+      the same result as the game's own code (see helperEquivalence). */
 const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
@@ -41,12 +40,16 @@ const legacy = require('./fixtures/legacy-game-patches.js');
 
 const ROOT = optimizations.DIR;
 
-// Off keys renamed so that each mod has its own: patch id -> [[old, new]].
+// Off keys renamed so that each optimization has its own: patch id -> [[old, new]].
 // zone-rect checked "timers", which game-menu's menu-refresh also checks; it
 // is region-edge-guide's own "zoneRect" now.
 const RENAMES = {
   'zone-rect': [['__asciilandsPerfOff.timers', '__asciilandsPerfOff.zoneRect']],
 };
+
+// The optimizations added after the old patch list: none of their patches is in it.
+const ADDED = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'gc-savings',
+  'lake-mesh-memo', 'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
 
 const results = { passed: 0, failed: 0, skipped: [] };
 function test(name, fn) {
@@ -60,8 +63,8 @@ const renamed = (id, text) => {
   for (const [a, b] of RENAMES[id] || []) out = out.split(a).join(b);
   return out;
 };
-// An old patch as its mod has it: the off-key renames applied, no group or match.
-const legacyAsMod = p => {
+// An old patch as its optimization has it: the off-key renames applied, no group or match.
+const legacyAsNew = p => {
   const out = { id: p.id, file: p.file, edits: p.edits.map(e => ({ find: e.find, replace: renamed(p.id, e.replace) })) };
   if (p.append !== undefined) out.append = renamed(p.id, p.append);
   return out;
@@ -69,7 +72,7 @@ const legacyAsMod = p => {
 
 // Every optimization as { id, info: { manifest, patches, scripts } }, read
 // the way the app reads them (src/optimizations.js).
-function bundled() {
+function readAll() {
   const errors = [];
   const list = optimizations.load(ROOT, errors);
   if (errors.length) throw new Error(errors.join('; '));
@@ -79,7 +82,7 @@ function bundled() {
     const raw = JSON.parse(fs.readFileSync(path.join(ROOT, o.id, 'manifest.json'), 'utf8'));
     const scripts = {};
     if (raw.page) scripts[raw.page] = Buffer.from(o.page, 'utf8');
-    return { id: o.id, info: { manifest: { ...raw, type: o.type, experimental: o.experimental, offKeys: o.offKeys }, patches: o.patches, scripts } };
+    return { id: o.id, info: { manifest: { ...raw, offKeys: o.offKeys }, patches: o.patches, scripts } };
   });
 }
 
@@ -93,37 +96,36 @@ function keysChecked(text) {
 }
 
 function run() {
-  let mods = [];
-  test('every optimization parses', () => { mods = bundled(); assert(mods.length >= 13, `only ${mods.length} optimizations`); });
-  const patches = [];                  // in the app's order: mod id order, each mod's in its own
-  for (const m of mods) for (const p of m.info.patches || []) patches.push({ ...p, mod: m.id });
+  let list = [];
+  test('every optimization parses', () => { list = readAll(); assert(list.length >= 13, `only ${list.length} optimizations`); });
+  const patches = [];                  // in the app's order: optimization id order, each one's in its own
+  for (const m of list) for (const p of m.info.patches || []) patches.push({ ...p, opt: m.id });
   const byId = new Map(patches.map(p => [p.id, p]));
 
   test('ids are unique and match their folders', () => {
     const seen = new Set();
-    for (const m of mods) {
+    for (const m of list) {
       assert(m.info.manifest.id === m.id, `${m.id}: its manifest says ${m.info.manifest.id}`);
       assert(!seen.has(m.id), `${m.id} twice`);
       seen.add(m.id);
     }
-    assert(byId.size === patches.length, 'a patch id is used by two mods');
+    assert(byId.size === patches.length, 'a patch id is used by two optimizations');
   });
 
-  test('the 23 optimizations, each type Game Optimization, with a description and details', () => {
+  test('the 23 optimizations, each with a description and details', () => {
     const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'discovery-sync', 'effect-overlay', 'forge-screen',
       'game-menu', 'gc-savings', 'ground-wear', 'hud-updates', 'instant-panels', 'interior-view', 'lake-mesh-memo', 'lazy-state',
       'mesh-cache', 'paint-containment', 'pose-calls', 'preset-density', 'readback-copy', 'region-crossing', 'region-edge-guide',
       'structure-updates', 'world-effects'];
-    assert(JSON.stringify(mods.map(m => m.id)) === JSON.stringify(want), 'optimizations: ' + mods.map(m => m.id).join(','));
-    for (const { id, info: { manifest: mf } } of mods) {
-      assert(mf.type === 'Game Optimization', `${id}: type ${mf.type}`);
+    assert(JSON.stringify(list.map(m => m.id)) === JSON.stringify(want), 'optimizations: ' + list.map(m => m.id).join(','));
+    for (const { id, info: { manifest: mf } } of list) {
       assert(mf.description && mf.details, `${id}: description and details`);
     }
   });
 
-  test('each off key belongs to one mod, and every key a mod checks is its own', () => {
+  test('each off key belongs to one optimization, and every key one checks is its own', () => {
     const owner = new Map();
-    for (const { id, info } of mods) {
+    for (const { id, info } of list) {
       const mf = info.manifest;
       for (const k of mf.offKeys) {
         assert(!owner.has(k), `off key ${k}: ${owner.get(k)} and ${id}`);
@@ -139,37 +141,35 @@ function run() {
     }
   });
 
-  test('every old patch is in exactly one mod, byte-identical but for RENAMES', () => {
+  test('every old patch is in exactly one optimization, byte-identical but for RENAMES', () => {
     const oldIds = legacy.PATCHES.map(p => p.id);
     for (const p of legacy.PATCHES) {
       const n = byId.get(p.id);
       assert(n, `${p.id}: in no optimization`);
       assert(n.file === p.file, `${p.id}: file ${n.file} vs ${p.file}`);
-      const want = legacyAsMod(p);
+      const want = legacyAsNew(p);
       assert(JSON.stringify(n.edits) === JSON.stringify(want.edits), `${p.id}: edits differ`);
       assert(n.append === want.append, `${p.id}: append differs`);
       const strict = JSON.stringify(n.edits) === JSON.stringify(p.edits.map(e => ({ find: e.find, replace: e.replace }))) && n.append === p.append;
       assert(strict === !RENAMES[p.id], `${p.id}: ${strict ? 'listed in RENAMES but unchanged' : 'differs from the old patch'}`);
     }
-    // The ported mods hold nothing but old patches and lazy-state (moved in 94c596b itself).
-    const extra = patches.filter(p => !mods.find(m => m.id === p.mod).info.manifest.experimental && !oldIds.includes(p.id) && p.id !== 'lazy-state');
+    // The ported optimizations hold nothing but old patches and lazy-state (moved in 94c596b itself).
+    const extra = patches.filter(p => !ADDED.includes(p.opt) && !oldIds.includes(p.id) && p.id !== 'lazy-state');
     assert(!extra.length, 'patches not in the old list: ' + extra.map(p => p.id).join(', '));
   });
 
-  const experimental = mods.filter(m => m.info.manifest.experimental);
-  test('experimental mods: the nine planned fixes and lake-mesh-memo, each with its own off key and notes', () => {
-    const want = ['auto-half-resolution', 'character-uploads', 'combat-calls', 'effect-overlay', 'gc-savings',
-      'lake-mesh-memo', 'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy'];
-    assert(JSON.stringify(experimental.map(m => m.id)) === JSON.stringify(want), 'experimental: ' + experimental.map(m => m.id).join(','));
-    for (const { id, info: { manifest: mf, patches: list } } of experimental) {
+  const added = list.filter(m => ADDED.includes(m.id));
+  test('the added optimizations: all there, each with its own off key and notes', () => {
+    assert(JSON.stringify(added.map(m => m.id)) === JSON.stringify(ADDED), 'added: ' + added.map(m => m.id).join(','));
+    for (const { id, info: { manifest: mf, patches: own } } of added) {
       assert(mf.offKeys.length > 0, `${id}: no offKey`);
-      assert((list || []).length > 0, `${id}: no patches`);
+      assert((own || []).length > 0, `${id}: no patches`);
       assert(/Not yet measured in the world\./.test(mf.details), `${id}: details must say it is not yet measured in the world`);
       assert(/Nothing that is sent to the game's server changes\./.test(mf.details), `${id}: details must say nothing sent to the server changes`);
       assert(/Evidence/.test(mf.details), `${id}: details must give the evidence level`);
     }
   });
-  experimentalEquivalence(test);
+  helperEquivalence(test);
 
   // ---------------------------------------------------------------- the live client
   const dir = process.env.ASCIIWRAPS_CLIENT_DIR;
@@ -187,8 +187,8 @@ function run() {
     }
     return cache.get(file);
   };
-  // Only the patches of mods that are not experimental, and the old list's lazy-state counterpart.
-  const ported = patches.filter(p => !mods.find(m => m.id === p.mod).info.manifest.experimental);
+  // Only the patches of the ported optimizations (not ADDED), lazy-state included.
+  const ported = patches.filter(p => !ADDED.includes(p.opt));
   const files = [...new Set(ported.map(p => p.file))];
 
   test('the client scripts are there', () => {
@@ -197,11 +197,11 @@ function run() {
   });
 
   for (const p of legacy.PATCHES) {
-    test(`${p.id}: found once, old and mod patch give the same text`, () => {
+    test(`${p.id}: found once, old and new patch give the same text`, () => {
       const text = read(p.file);
       assert(text !== null, `${p.file} missing`);
       const n = byId.get(p.id);
-      const a = engine.apply(legacyAsMod(p), text);
+      const a = engine.apply(legacyAsNew(p), text);
       const b = engine.apply(n, text);
       assert(b.found.every(c => c === 1), `${p.id}: found ${JSON.stringify(b.found)} (${b.note})`);
       assert(a.applied && b.applied, `${p.id}: ${a.note} / ${b.note}`);
@@ -221,11 +221,11 @@ function run() {
     for (const file of files) {
       const text = read(file);
       const mine = ported.filter(p => p.file === file);
-      const old = [...legacy.PATCHES.filter(p => p.file === file).map(legacyAsMod), ...mine.filter(p => p.id === 'lazy-state')];
+      const old = [...legacy.PATCHES.filter(p => p.file === file).map(legacyAsNew), ...mine.filter(p => p.id === 'lazy-state')];
       const a = engine.applyAll(old, text);
       const b = engine.applyAll(mine, text);
       assert(a.results.every(r => r.applied), `${file}, old order: ` + a.results.filter(r => !r.applied).map(r => r.note).join('; '));
-      assert(b.results.every(r => r.applied), `${file}, mod order: ` + b.results.filter(r => !r.applied).map(r => r.note).join('; '));
+      assert(b.results.every(r => r.applied), `${file}, new order: ` + b.results.filter(r => !r.applied).map(r => r.note).join('; '));
       const strip = (t, list) => { for (const p of list) if (p.append) { assert(t.split(p.append).length === 2, `${p.id}: append not once`); t = t.replace(p.append, ''); } return t; };
       assert(strip(a.text, old) === strip(b.text, mine), `${file}: the edited texts differ`);
       assert(a.text.length === b.text.length, `${file}: lengths differ`);
@@ -242,14 +242,14 @@ function run() {
     }
   });
 
-  // The experimental mods, against the same files.
-  const expPatches = patches.filter(p => !ported.includes(p));
-  test('experimental mods: the client scripts they change are there', () => {
-    const missing = [...new Set(expPatches.map(p => p.file))].filter(f => read(f) === null);
+  // The added optimizations, against the same files.
+  const addedPatches = patches.filter(p => !ported.includes(p));
+  test('added optimizations: the client scripts they change are there', () => {
+    const missing = [...new Set(addedPatches.map(p => p.file))].filter(f => read(f) === null);
     assert(!missing.length, 'missing in ASCIIWRAPS_CLIENT_DIR: ' + missing.join(', '));
   });
-  for (const p of expPatches) {
-    test(`${p.mod} / ${p.id}: every target found exactly once`, () => {
+  for (const p of addedPatches) {
+    test(`${p.opt} / ${p.id}: every target found exactly once`, () => {
       const text = read(p.file);
       assert(text !== null, `${p.file} missing`);
       const out = engine.apply(p, text);
@@ -257,7 +257,7 @@ function run() {
       assert(out.applied, out.note);
     });
   }
-  test('all optimizations together (experimental ones too): every patch applies and every script still parses', () => {
+  test('all optimizations together (the added ones too): every patch applies and every script still parses', () => {
     for (const file of [...new Set(patches.map(p => p.file))]) {
       const text = read(file);
       if (text === null) continue;
@@ -267,7 +267,7 @@ function run() {
       try { new vm.Script(out.text, { filename: file }); } catch (err) { throw new Error(`${file} no longer parses: ${err.message}`); }
     }
   });
-  test('no find text of any bundled patch occurs in another patch\'s replace or append (same file)', () => {
+  test('no find text of any optimization patch occurs in another patch\'s replace or append (same file)', () => {
     for (const p of patches) {
       for (const q of patches) {
         if (q === p || q.file !== p.file) continue;
@@ -280,10 +280,10 @@ function run() {
 }
 
 // ---------------------------------------------------------------- equivalence
-// The helper code the experimental mods put into the game, run here on sample
+// The helper code the added optimizations put into the game, run here on sample
 // inputs next to the game's own code (or a model of what it does), with the
-// same results. The texts come from each mod's patches.src.js.
-function experimentalEquivalence(test) {
+// same results. The texts come from each one's patches.src.js.
+function helperEquivalence(test) {
   const src = id => require(path.join(ROOT, id, 'patches.src.js'));
   // A small deterministic random source.
   let seed = 12345;
@@ -491,7 +491,7 @@ function experimentalEquivalence(test) {
       // The game's own push.
       game.push([now, dt, ...phases.map(v => Math.max(0, v)), light, moved ? 1 : 0, ...stages]);
       while (game.length && now - game[0][0] > RECENT_MS) game.shift();
-      // The mod's, the way the patched tick does it.
+      // The patch's, the way the patched tick does it.
       if (ring.mode(on)) {
         const at = ring.slot(), a = ring.R.a;
         a[at] = now; a[at + 1] = dt;

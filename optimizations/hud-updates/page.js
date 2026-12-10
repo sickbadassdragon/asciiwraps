@@ -1,4 +1,4 @@
-/* The hud-updates mod's page script (manifest "page"): the HUD overlay's display setters.
+/* The hud-updates optimization's page script (manifest "page"): the HUD overlay's display setters.
 
    The game's engine calls Module.hudOverlay methods every frame with the
    values to show. Each call writes the same text and styles again, which
@@ -38,7 +38,7 @@
    is changed. The labels then end up exactly as the game's versions leave
    them.
    ui-game.js measures every label after finish() to hide those under a HUD
-   panel. With the matching hook in the game's script (this mod's patches,
+   panel. With the matching hook in the game's script (this optimization's patches,
    "hud-tidy"), that measuring runs only when a label moved or changed, the
    window was resized, or 500 ms have passed.
 

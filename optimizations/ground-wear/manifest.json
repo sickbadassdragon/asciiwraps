@@ -1,13 +1,8 @@
 {
-  "format": 2,
   "id": "ground-wear",
   "name": "Ground wear",
-  "version": "1.0.0",
-  "author": "asciiwraps",
-  "type": "Game Optimization",
   "description": "Worn ground is not compared again every frame while a trail fades, and a whole region's worn ground goes to the engine in slices on arrival.",
   "details": "Two edits in browserlands/ground-wear.js. \"ground-wear-diff\": while any footstep trail fades (75 s after anyone nearby walks), sync() copied and compared the region's whole worn-ground map every frame (about 3 ms a frame while walking). That comparison is done again only when the region's cells or the map changed; otherwise its result is the same empty difference. The trail part runs as before. \"ground-wear-slices\": a large batch of worn ground (a whole region, on arrival: 184 ms in one engine call in a busy town) goes to the engine in slices over the next frames, about 6 ms a frame, in the same order; later batches wait behind it, so every cell ends with the level the game gave it last. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
-  "defaultEnabled": true,
   "offKey": [
     "groundWearDiff",
     "groundWearSlices"

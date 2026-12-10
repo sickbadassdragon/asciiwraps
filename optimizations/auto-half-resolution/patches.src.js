@@ -1,7 +1,7 @@
 'use strict';
-/* auto-half-resolution (CHANGES.md, Experimental optimizations fix 2): the source of
+/* auto-half-resolution (PATCHES.md): the source of
    patches.json (node scripts/build-optimizations.js writes it; never edit
-   patches.json by hand). Experimental, off by default.
+   patches.json by hand).
 
    browserlands/render-resolution.js: while the player has never picked a
    Resolution (no browserlands.canvasScale key at all), ratio() draws as if

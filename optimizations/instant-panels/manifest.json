@@ -1,14 +1,8 @@
 {
-  "format": 2,
   "id": "instant-panels",
   "name": "Open panels instantly",
-  "version": "1.0.0",
-  "author": "asciiwraps",
-  "type": "Game Optimization",
   "description": "Using a chest, crafting station or market stall shows the game's menu window at once with a loading line, while the game waits for the server.",
-  "details": "Using a chest, station or stall, the game asks the server first (station_visit) and opens its window only when the answer comes back: a full round trip before anything appears. Two one-line hooks in game_web_app.js, after the game's own code, tell this mod's page script when that question has been sent and when its answer has been handled. In between it shows a copy of the game's menu window (its heading, its section list and the page the game will open) with one loading line. It only shows something: every click on it is dropped and keys are left to the game. It goes when the answer is handled, the real window opens, the region changes or after 3 s. Nothing that is sent to the game's server changes. Turned off, the copy stops at once and the hooks do nothing; they go at the next reload.",
-  "defaultEnabled": true,
+  "details": "Using a chest, station or stall, the game asks the server first (station_visit) and opens its window only when the answer comes back: a full round trip before anything appears. Two one-line hooks in game_web_app.js, after the game's own code, tell this optimization's page script when that question has been sent and when its answer has been handled. In between it shows a copy of the game's menu window (its heading, its section list and the page the game will open) with one loading line. It only shows something: every click on it is dropped and keys are left to the game. It goes when the answer is handled, the real window opens, the region changes or after 3 s. Nothing that is sent to the game's server changes. Turned off, the copy stops at once and the hooks do nothing; they go at the next reload.",
   "patches": "patches.json",
-  "page": "page.js",
-  "pageOff": "window.__asciilandsPanelOpen && window.__asciilandsPanelOpen.stop();"
+  "page": "page.js"
 }

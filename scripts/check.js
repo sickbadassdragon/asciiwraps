@@ -5,7 +5,7 @@
    (scripts/build-optimizations.js --check: every patches.json is what its
    patches.src.js makes), the optimizations tests
    (scripts/optimizations-tests.js: each one parses, off keys, every ported
-   patch byte-identical to the old built-in list, the helpers' equivalence
+   patch byte-identical to the old patch list, the helpers' equivalence
    tests; with ASCIIWRAPS_CLIENT_DIR set, also every patch against the game's
    client scripts there) and the Google sign-in tests
    (scripts/google-signin-tests.js). */

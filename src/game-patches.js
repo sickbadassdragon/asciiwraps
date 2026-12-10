@@ -1,10 +1,10 @@
 'use strict';
-/* Small, local changes to the official client's own code, applied as it
+/* Small, local changes to the game's own client code, applied as it
    loads: the engine only.
 
    The engine (scriptPatterns, forUrl, apply, applyAll) takes a list of
    patches: { id, file, edits: [{ find, replace }], append?, match? }. The
-   patches are the built-in ones below (google-signin), then every game
+   patches are the app's own ones below (google-signin), then every game
    optimization's (optimizations/<id>/patches.json, made from its
    patches.src.js; src/optimizations.js reads them), optimizations in id
    order, each one's patches in its own order. All of them are always on.
@@ -77,7 +77,7 @@ function applyAll(patches, text) {
   return { text, applied: results.some(r => r.applied), results };
 }
 
-// Built into the app, always on, not a mod and not a switch: these make the
+// Part of the app itself, always on and with no off key: these make the
 // game work in the app at all, rather than making it faster.
 //   google-signin (browserlands/account-entry.js): Google refuses to sign in
 //   inside an embedded browser ("This browser or app may not be secure"). The
@@ -137,7 +137,7 @@ const GS_PANEL_REPLACE = lines(
   '          }',
   '',
 ) + GS_PANEL_FIND;
-const BUILTIN_PATCHES = [
+const APP_PATCHES = [
   {
     id: 'google-signin',
     file: 'browserlands/account-entry.js',
@@ -185,4 +185,4 @@ function validatePatches(value, name = 'patches.json') {
   });
 }
 
-module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, validatePatches, BUILTIN_PATCHES };
+module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, validatePatches, APP_PATCHES };

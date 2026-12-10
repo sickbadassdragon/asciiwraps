@@ -153,9 +153,9 @@ for (const o of optimizationList) {
 }
 console.log(`optimizations: ${optimizationList.length} loaded: ${optimizationList.map(o => o.id).join(', ')}`);
 
-// The built-in patches (game-patches.js BUILTIN_PATCHES), then the
+// The app's own patches (game-patches.js APP_PATCHES), then the
 // optimizations', in id order.
-const ALL_PATCHES = [...gamePatches.BUILTIN_PATCHES, ...optimizations.patchesOf(optimizationList)];
+const ALL_PATCHES = [...gamePatches.APP_PATCHES, ...optimizations.patchesOf(optimizationList)];
 const PATTERNS = gamePatches.scriptPatterns(ASSET_ROOT, ALL_PATCHES).map(urlPattern => ({ urlPattern, requestStage: 'Response' }));
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once

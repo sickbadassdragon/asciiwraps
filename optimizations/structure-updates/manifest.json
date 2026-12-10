@@ -1,12 +1,7 @@
 {
-  "format": 2,
   "id": "structure-updates",
   "name": "Structure updates",
-  "version": "1.0.0",
-  "author": "asciiwraps",
-  "type": "Game Optimization",
   "description": "Structures in a state message are compared field by field instead of turning both copies into text every time.",
-  "details": "For every structure in a state message, game_web_app.js compared the old and the new copy with JSON.stringify(previousStructure) !== JSON.stringify(st), which turns both into text each time: two full serialisations per structure per message in a large town. This mod replaces that one expression with a structural comparison (window.__asciilandsSameJson, added to the end of the same script). It says \"same\" only when both would give exactly the same JSON (same keys in the same order, same values); anything unusual counts as \"different\", which is what the game did anyway. If the helper is missing, the game's own comparison runs. Nothing that is sent to the game's server changes. Turned off, the change goes at the next reload (until then the comparison still gives the game's own answer).",
-  "defaultEnabled": true,
+  "details": "For every structure in a state message, game_web_app.js compared the old and the new copy with JSON.stringify(previousStructure) !== JSON.stringify(st), which turns both into text each time: two full serialisations per structure per message in a large town. This patch replaces that one expression with a structural comparison (window.__asciilandsSameJson, added to the end of the same script). It says \"same\" only when both would give exactly the same JSON (same keys in the same order, same values); anything unusual counts as \"different\", which is what the game did anyway. If the helper is missing, the game's own comparison runs. Nothing that is sent to the game's server changes. Turned off, the change goes at the next reload (until then the comparison still gives the game's own answer).",
   "patches": "patches.json"
 }

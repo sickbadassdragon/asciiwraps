@@ -4,7 +4,7 @@
 
    game_web_app.js, using a chest, crafting station or market stall. The game
    asks the server first (station_visit) and opens the window only on its
-   answer. Two one-line hooks tell this mod's page.js when that question has
+   answer. Two one-line hooks tell this optimization's page.js when that question has
    been sent and when its answer has been handled, after the game's own code
    in both places; page.js shows a "loading" copy of the game's menu window in
    between. Both hooks or neither: one without the other is never applied.

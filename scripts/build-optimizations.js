@@ -81,7 +81,6 @@ function check() {
       problems.push(`${where}: ${err.message}`);
       continue;
     }
-    if (info.type !== 'Game Optimization') problems.push(`${where}: type "${info.type}", not "Game Optimization"`);
     for (const p of info.patches) {
       if (patchIds.has(p.id)) problems.push(`${where}: patch id "${p.id}" is also used by ${patchIds.get(p.id)}`);
       patchIds.set(p.id, info.id);

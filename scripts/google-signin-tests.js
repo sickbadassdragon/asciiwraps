@@ -1,6 +1,6 @@
 'use strict';
-/* Tests for the built-in google-signin patch (src/game-patches.js
-   BUILTIN_PATCHES). Plain node. With ASCIIWRAPS_CLIENT_DIR set (a folder of
+/* Tests for the app's own google-signin patch (src/game-patches.js
+   APP_PATCHES). Plain node. With ASCIIWRAPS_CLIENT_DIR set (a folder of
    the live client's scripts, never committed), the patch is also applied to
    the live account-entry.js and the result must parse. Run by
    scripts/check.js (npm run check). */
@@ -20,8 +20,8 @@ function eq(actual, expected, what) {
 }
 
 function run() {
-  const p = gamePatches.BUILTIN_PATCHES.find(x => x.id === 'google-signin');
-  test('google-signin is a built-in patch on account-entry.js with two edits', () => {
+  const p = gamePatches.APP_PATCHES.find(x => x.id === 'google-signin');
+  test('google-signin is an app patch on account-entry.js with two edits', () => {
     eq(!!p, true, 'present');
     eq(p.file, 'browserlands/account-entry.js', 'file');
     eq(p.edits.length, 2, 'edits');
@@ -40,7 +40,7 @@ function run() {
   else {
     test('the patch applies once to the live account-entry.js and the result parses', () => {
       const text = fs.readFileSync(file, 'utf8');
-      const out = gamePatches.applyAll(gamePatches.forUrl('https://asciilands.io/play/browserlands/account-entry.js?v=1', gamePatches.BUILTIN_PATCHES), text);
+      const out = gamePatches.applyAll(gamePatches.forUrl('https://asciilands.io/play/browserlands/account-entry.js?v=1', gamePatches.APP_PATCHES), text);
       eq(out.results.map(r => r.applied), [true], 'applied');
       new vm.Script(out.text);
     });
