@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.5.1):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.6.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -216,7 +216,8 @@ the game's own JavaScript loops, and are upper bounds.
   fits glyphs, haze and light to it like any other mesh face. The far edge melts into the sky. A
   worker builds the land and trees only while the telescope is up; each frame draws only the bearing
   sectors in view. Since 1.5.0 also the players' buildings of the other regions, from the wiki's
-  public map feed, which the app fetches (hourly at most) and bakes. Details of each version below.
+  public map feed, which the app fetches (hourly at most) and bakes; since 1.6.0 at night the
+  always-lit lights (lava) as small lit glyphs that fade with distance. Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
@@ -480,6 +481,40 @@ the game's own JavaScript loops, and are upper bounds.
     path (telescope raised in the one second between the request and the read) was not hit in the
     world; with GPU terrain off by the player's own choice a view with no mesh still gets no mesh
     pass and so no far land (the engine's rule; nothing a page script can change).
+- **Distant lights (10 Dec 2026, version 1.6.0):** the user asked for light sources that are
+  always lit to show in the far land as small lit pixels, brighter nearer, campfires not counted
+  (from across the map there is no telling whether one burns).
+  - **What is always lit (checked in the client and the world):** only lava. scene-effects.js
+    lights every lava effect of a region map's `.assets.json` with no condition (radius 24, power
+    1, 8 units up). Left out: torch posts and wall torches (lit only while `lit_until_ms` is ahead
+    of the server clock; near 20,-11, 13 of 21 had burnt out 60 to 274 h before; the feed has no
+    lit field); campfires, forges, smelters, stoves, alchemy benches and stills (lit only while in
+    `active_stations`); town halls, stalls, signs and the other pieces (no light; a probe of the
+    mesh pass over 16 views and 5,003 structures found forced glyph faces only on lit torch flames
+    and crops); meteorites, sky treasures and spells (transient). Table in BUILDINGS.md, Lights.
+  - **Bake (`src/far-buildings-bake.js`, version 2):** the feed has no lava, so every land
+    region's shipped tile is scanned for points of the lava material's colour (153, 36, 0); each
+    is a light 8 units over the ground there (checked against region 27,-16's 389 lava effects:
+    every point within 15.2 m of one, median 8.2 m). A light section in FTB1 (per region: x, y,
+    floor, height, colour and intensity class); a placed piece type added to `LIGHT_TYPES` (empty)
+    would light on its floor estimate. Caches bake again from their raw copy (no fetch). EU: 1,921
+    lights in 27 regions, file 560,257 to 565,963 bytes, bake 1.5 to 1.8 s.
+  - **Drawing (page.js):** one `POINTS` sample a light (size 1), in the buildings' band and
+    sector order and loader, written as the game writes a lit torch's flame face (full light, a
+    forced glyph slot), so the glyph pass draws a whole '*' or '+' in the cell and the light pass
+    blooms it; fainter ones a plain sample of the colour, a stable share left out as they fade.
+    Strength: night level × intensity × exp(-distance past the map's edge / 24 km), gone with the
+    land's sky fade. Depth as given (land and buildings in front hide them), never inside the
+    game's square. Night level from the game's own `environment().day` (0 above 0.8, 1 below 0.2):
+    by day no draw call at all.
+  - **Measured** (region 20,-11, guest, client clock set to midnight, telescope toward the lava
+    fields about 9 km NE, lights on and off every 30 frames, 1,200 frames each): 1,685 lights
+    drawn, the mod's GPU time median 0.080 against 0.078 ms (+0.002; means 0.088 / 0.080 and
+    0.086 / 0.083, the odd slow frame both ways); toward Raven Bracken Heights none in view,
+    0.075 both. Noon and 07:00: none drawn; 06:30 (day 0.69) faint tints; 06:12 '+' glyphs;
+    midnight '*' glyphs. Hiding by depth is the pass's own rule; not checked view by view.
+  - **Not tested:** the real night (the clock was set on the client only), other realms' feeds,
+    lava regions from up close (only from 20,-11), GPU terrain off, the user's window size.
 
 ## Checked and dropped
 

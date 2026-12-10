@@ -1,9 +1,9 @@
-# Far-terrain buildings (1.5.0)
+# Far-terrain buildings (1.5.0) and lights (1.6.0)
 
 The players' bases of the other regions, drawn in the telescope with the far
 land. The terrain tiles are in TILES.md; this file covers the buildings: where
 they come from, how the app fetches and bakes them, the baked format, and how
-page.js draws them.
+page.js draws them; and the always-lit lights baked with them (Lights).
 
 ## The feed
 
@@ -67,6 +67,9 @@ New data comes about once an hour; a realm is about 2.4 MB with brotli.
    foliage at the 4 surrounding 16 m points, less 1 m).
 5. Runs: cells joined along x, then y (same flags, tops within 0.5 m, not
    across a roof's rise).
+6. Lights (bake version 2): see Lights. Every land region's tile (with
+   pieces or not) is scanned for lava points; placed pieces of a type in
+   LIGHT_TYPES (empty) would light on their floor (step 3).
 
 EU, 10 Dec feed: 613,644 pieces, 489,948 used, 21,217 bases, 517,372 cells,
 109,300 runs (33,279 with a roof slope, 10,867 hidden) in 575 regions;
@@ -77,16 +80,21 @@ EU, 10 Dec feed: 613,644 pieces, 489,948 used, 21,217 bases, 517,372 cells,
 ## FTB1 (deflated)
 
     0   'FTB1'
-    4   u16 version (BAKE_VERSION, 1)
+    4   u16 version (BAKE_VERSION, 2; 1 had no light section)
     8   f64 recordedAt (ms)
     16  u32 R regions
     20  u32 T runs
     24  char[4] realm
+    28  u32 offset of the light section (0 in version 1)
     32  R x 16 B: i16 q, i16 r, u32 first run, u32 run count, u16 bases,
         u8 tallest (m), u8 0
     ..  T runs, by column: u16 i[T], u16 j[T] (4 m cell from the region's
         south-west corner), u16 bottom[T], u16 top[T] (game units, 1/16 m),
         u8 len[T], u8 rows[T] (cells along x, y), u8 flags[T]
+    ..  lights: u32 LR regions, u32 L lights; LR x 12 B: i16 q, i16 r,
+        u32 first, u32 count; then by column: u16 x[L], u16 y[L] (quarter
+        metres from the region's south-west corner), u16 floor[L], u16 up[L]
+        (game units), u8 kind[L] (colour class | intensity class << 4)
 
 Flags: 1 body stone, 2 top is a roof, 4 top stone, 8 roof slope (wedge),
 16-48 the slope's rise (0 +x, 1 +y, 2 -x, 3 -y), 64 hidden.
@@ -130,6 +138,50 @@ Flags: 1 body stone, 2 top is a roof, 4 top stone, 8 roof slope (wedge),
 - Draws: per band the land's sector spans in view, abutting ranges merged:
   one draw call a band (5 in the dense view).
 
+## Lights (1.6.0)
+
+The user's rule: only sources that are always lit, since from across the
+map there is no telling whether a fire is burning. Checked Dec 10 in the
+game's client (scene-effects.js, world-effects.js, game_web_app.js,
+game-menu) and in the world (region 20,-11):
+
+| source | always lit? | evidence |
+|--------|-------------|----------|
+| lava (a region map's `.assets.json` effects) | yes | scene-effects collectFires lights every lava effect with no condition (radius 24, power 1, 8 units up); world-effects draws its glow (#ff9933) and embers |
+| torch post, wall torch | no | lit only while `lit_until_ms` is ahead of the server clock ("Light torches" / "Hold to put out torch"); near 20,-11, 13 of 21 had burnt out (60 to 274 h before); the feed has no lit field |
+| campfire, forge, smelter, stove, alchemy bench, still | no | lit only while in `active_stations` (cooking, smelting) |
+| town hall, market stall, signs, rune bench, other pieces | no light | no light in scene-effects; a probe of the mesh pass (16 views, 5,003 structures) found forced glyph faces only on lit torch flames and crops |
+| meteorites, sky treasures, spells | no | transient |
+
+The feed has no lava, so it comes from the shipped tiles: points whose
+colour is the lava material's (153, 36, 0). Against one region's lava
+effects (27,-16, 389): every tile lava point lies within 15.2 m of an
+effect (median 8.2 m); thin streams under a 16 m point are missed. EU, Dec
+10: 1,921 lights in 27 regions (the volcanic fields NE of 20,-11), 0 from
+pieces; the file grows 5.7 KB (565,963 bytes deflated), the bake 0.3 s
+(1.8 s).
+
+**Drawing:** the worker gives each region's lights (outside the game's
+square) a slice of one vertex buffer in band and sector order, 16 B a
+light: f32 x, y, z (floor + up, moved with the land's level of detail like
+the buildings), u8 kind, u8 hash. One `POINTS` draw a run of the sector
+spans in view, size 1: one sample a light, written as the game writes a lit
+torch's flame face (full light, a forced glyph slot in the spare bits), so
+the glyph pass draws a whole glyph in that cell and the light pass blooms
+it after dark (gpu-light.js), where a plain bright sample would be
+averaged away. Strength = night level x intensity class / 3 x
+exp(-(distance past the map's edge) / 24 km), gone by the land's sky fade:
+from 0.5 a '*', from 0.22 a '+', below that a plain sample of the colour
+scaled down, and as it falls a stable share by hash is left out (down to a
+fifth; none under 0.06). Depth as given (land, buildings and trees hide a
+light), fog depth the map edge's, never inside the game's square.
+
+**Night:** from the game's own day level (environment().day, which the
+game's torches also use): 0 for day over 0.8, 1 under 0.2, smoothstep
+between. By day there is no draw call at all. Checked with the client
+clock set: noon and 07:00 no lights drawn; 06:30 (day 0.69) faint tints;
+06:12 (day 0.44) '+' glyphs; midnight '*' glyphs.
+
 ## Cost (timer queries around the mod's draw)
 
 Region 20,-11, EU feed, telescope up, pitch 8, buildings on and off switched
@@ -142,7 +194,17 @@ every 30 frames.
 | same, 3 faces + far coarsening (shipped) | 13,317 | 0.051 | 0.074 / 0.076 (95 %: 0.076) | +0.025 |
 | looking south (yaw 150), shipped | 13,239 | 0.085 mean | 0.089 / 0.107 | +0.022 |
 
-All in ms, 1,200 frames each (600 in the first two rows). Above about
+Lights (1.6.0), night, lights on and off every 30 frames, 1,200 frames each:
+
+| view | lights drawn | off (median / mean) | on (median / mean) | added |
+|------|--------------|---------------------|--------------------|-------|
+| toward the lava fields (yaw 314) | 1,685 | 0.078 / 0.080 | 0.080 / 0.088 | +0.002 median |
+| same, second run | 1,685 | 0.078 / 0.083 | 0.080 / 0.086 | +0.002 median |
+| Raven Bracken Heights (yaw 30), no lava in view | 0 | 0.075 / 0.075 | 0.075 / 0.075 | 0 |
+
+The means carry the odd 0.3 to 1.2 ms frame, seen with lights off too.
+
+All in ms, 1,200 frames each (600 in the first two rows of buildings). Above about
 15,000 boxes (some 300,000 vertices) one frame in ten took 0.3 to 1.5 ms on
 this GPU; splitting into more draw calls did not help, fewer boxes did.
 
@@ -150,6 +212,7 @@ this GPU; splitting into more draw calls did not help, fewer boxes did.
 
 - Buildings inside the game's own square are the game's; the feed's for the
   current region are never drawn.
-- Lakes, creatures, players, light at night (windows) are not drawn.
+- Lakes, creatures and players are not drawn; nor are lights that can be
+  out (torches, fires, stations), since the feed does not say if they burn.
 - The feed is the wiki's (hourly); a base built since shows at the next
   fetch.

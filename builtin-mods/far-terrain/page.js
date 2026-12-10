@@ -9,8 +9,9 @@
    through the app: asciiwraps-theme://mod/...), into the same samples a
    building's faces go into, with the same depth rule. The engine then does
    the rest as for any building: glyphs, haze, light and whatever stands in
-   front. The land, fake vegetation and the players' buildings (1.5.0); no
-   lakes or creatures.
+   front. The land, fake vegetation, the players' buildings (1.5.0) and, at
+   night, the always-lit lights (1.6.0: lava; LIGHT_VS below, BUILDINGS.md,
+   Lights); no lakes or creatures.
 
    Vegetation (1.2.0; FTT2 tiles carry a biome id and a foliage density per
    16 m point, index.json the biome table: TILES.md):
@@ -188,6 +189,10 @@
   const TILE_BASE = 'asciiwraps-theme://mod/far-terrain/tiles/';
   // The buildings of the player's realm (baked by the app: src/far-buildings.js), and the GPU instance size.
   const BUILD_BASE = 'asciiwraps-theme://mod/far-terrain/buildings/', BUILD_BYTES = 16;
+  // The always-lit lights (1.6.0; BUILDINGS.md, Lights): the GPU vertex size; the e-folding distance (m) of their
+  // strength past the map's edge; the strengths below which one is not drawn, and from which it is a '+' and a '*'
+  // glyph (below '+': a plain sample of its colour). Strength: the night level x the intensity class / 3 x the air.
+  const LIGHT_BYTES = 16, LIGHT_AIR = 24000, LIGHT_MIN = 0.06, LIGHT_PLUS = 0.22, LIGHT_STAR = 0.5;
   const K_DEFAULT = 116;
   // Air: far land loses its own colour toward the horizon's with e-folding distance FADE_AIR
   // past the map's edge, and is wholly sky colour (and gone) at FADE_TO.
@@ -206,7 +211,8 @@
   const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
     skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
     trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0,
-    camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0 };
+    camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0,
+    lights: 0, lightsUploaded: 0, lightCalls: 0, drawnLights: 0, night: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
     idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
@@ -230,6 +236,8 @@
     // Buildings (1.5.0): the realm's baked runs (FTB1, BUILDINGS.md), read again at most every B_RECHECK ms
     // with the telescope up (B_RETRY while there are none yet); bver counts the versions read.
     const B_RECHECK = 600000, B_RETRY = 30000, BB = 16, B_WEDGE = 8, B_HIDDEN = 64;
+    // Lights (1.6.0): an instance is f32 x, y (world m), z (game units); u8 kind (colour class | intensity class << 4), hash.
+    const LB = 16;
     // Per band: the cell (in 4 m cells) the runs are put on again before they are drawn (0: as baked), 3.5 km out.
     const B_COARSE = [0, 0, 2, 2, 4];
     let bdata = null, bbase = '', brealm = '', bLoading = false, bTried = 0, bver = 0;
@@ -630,7 +638,20 @@
       const w16 = () => { const a = new Uint16Array(buf.slice(o, o + 2 * T)); o += 2 * T; return a; };
       const w8 = () => { const a = new Uint8Array(buf, o, T); o += T; return a; };
       const i = w16(), j = w16(), bottom = w16(), top = w16(), len = w8(), rows = w8(), flags = w8();
-      return { at: dv.getFloat64(8, true), version: dv.getUint16(4, true), runs: T, regions, i, j, bottom, top, len, rows, flags };
+      // The always-lit lights (bake version 2, BUILDINGS.md): where word 28 says, per region [first, count]; x, y in
+      // quarter metres from the region's south-west corner, floor and height above it in game units, kind.
+      const lights = { regions: new Map(), n: 0 };
+      const lo = dv.getUint32(28, true);
+      if (dv.getUint16(4, true) >= 2 && lo && lo + 8 <= buf.byteLength) {
+        const LR = dv.getUint32(lo, true), LN = dv.getUint32(lo + 4, true);
+        if (lo + 8 + 12 * LR + 9 * LN <= buf.byteLength) {
+          for (let k = 0; k < LR; k++) { const q = lo + 8 + 12 * k; lights.regions.set(dv.getInt16(q, true) + ',' + dv.getInt16(q + 2, true), [dv.getUint32(q + 4, true), dv.getUint32(q + 8, true)]); }
+          o = lo + 8 + 12 * LR;
+          const l16 = () => { const a = new Uint16Array(buf.slice(o, o + 2 * LN)); o += 2 * LN; return a; };
+          lights.x = l16(); lights.y = l16(); lights.floor = l16(); lights.up = l16(); lights.kind = new Uint8Array(buf, o, LN); lights.n = LN;
+        }
+      }
+      return { at: dv.getFloat64(8, true), version: dv.getUint16(4, true), runs: T, regions, i, j, bottom, top, len, rows, flags, lights };
     }
     // Reads the realm's buildings (the app bakes them; 404 while it has none), at most every B_RECHECK ms (B_RETRY
     // while none came); a new version gets a new share of the layout.
@@ -646,7 +667,7 @@
         const buf = raw[0] === 0x46 && raw[1] === 0x54 && raw[2] === 0x42 ? raw.buffer
           : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
         const d = readBuildings(buf);
-        if (!d || (bdata && d.at === bdata.at && d.version === bdata.version && d.runs === bdata.runs)) return;
+        if (!d || (bdata && d.at === bdata.at && d.version === bdata.version && d.runs === bdata.runs && d.lights.n === bdata.lights.n)) return;
         bdata = d; bver++;
         if (plan) await bplan(plan);
       } catch (e) {
@@ -657,9 +678,22 @@
     // past the first ring, none under the canopy), in the land's chunk order, so the bands' bearing sectors hold for them.
     function blayout(p) {
       const d = bdata, ver = bver;
-      let n = 0, left = 0;
+      let n = 0, left = 0, nl = 0;
       const bands = p.bands.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), chunks: 0 }));
+      const lbands = p.bands.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), chunks: 0 }));
       for (const c of p.chunks) {
+        // Its lights: those outside the game's own map square, in the same band and sector order.
+        const lg = d.lights.regions.get(c.q + ',' + c.r), lkeep = [];
+        if (lg) for (let k = lg[0]; k < lg[0] + lg[1]; k++) {
+          const x = c.ox - HALF + d.lights.x[k] / 4, y = c.oy - HALF + d.lights.y[k] / 4;
+          if (Math.abs(x) < SQ && Math.abs(y) < SQ) continue;
+          lkeep.push(k);
+        }
+        c.lruns = Uint32Array.from(lkeep); c.loff = nl; nl += lkeep.length;
+        const LB_ = lbands[c.band];
+        if (!LB_.chunks++) LB_.first = c.loff;
+        LB_.count = c.loff + c.lruns.length - LB_.first;
+        if (LB_.sectors[c.sector] < 0) LB_.sectors[c.sector] = c.loff;
         const g = d.regions.get(c.q + ',' + c.r), keep = [], s = B_COARSE[c.band] || 0;
         const src = g && s ? bcoarse(d, g[0], g[0] + g[1], s, c.treeZone) : d;
         if (g) for (let k = s ? 0 : g[0]; k < (s ? src.n : g[0] + g[1]); k++) {
@@ -676,12 +710,13 @@
         B.count = c.boff + c.bruns.length - B.first;
         if (B.sectors[c.sector] < 0) B.sectors[c.sector] = c.boff;
       }
-      for (const B of bands) {
+      for (const B of [...bands, ...lbands]) {
         B.sectors[SECTORS] = B.first + B.count;
         for (let s = SECTORS - 1; s >= 0; s--) if (B.sectors[s] < 0) B.sectors[s] = B.sectors[s + 1];
       }
       p.bver = ver;
-      return { ver, total: n, left, at: d.at, bands: bands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })) };
+      return { ver, total: n, left, at: d.at, bands: bands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })),
+        lights: { total: nl, bands: lbands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })) } };
     }
     // Far out (B_COARSE) a region's runs are put on s x s cells: a cell takes the highest run's top and flags and
     // the lowest bottom of the runs on it, and the cells are joined into runs again (as the bake does, tops within
@@ -722,13 +757,9 @@
       runs.forEach((e, k) => { o.i[k] = e.i * s; o.j[k] = e.j * s; o.len[k] = e.len * s; o.rows[k] = e.rows * s; o.flags[k] = e.flags; o.bottom[k] = e.bottom; o.top[k] = e.top; });
       return o;
     }
-    // A region's instances (BB bytes each): x, y (world m, the south-west corner) f32; bottom, top (game units) u16;
-    // cells along x and y, flags, shade u8. Each run stands on this region's level of detail of the ground (t: its
-    // tile; the mesh's own triangles), moved up or down by as much as that ground differs from the 16 m ground at
-    // its centre, its bottom 2 m under the lowest of its corners there: coarse land neither swallows a building
-    // nor leaves one in the air (or on a stick).
-    function binst(c, t, p) {
-      const d = c.bsrc || bdata, list = c.bruns, out = new ArrayBuffer(list.length * BB), f = new Float32Array(out), u16 = new Uint16Array(out), u8 = new Uint8Array(out);
+    // A region's ground (t: its tile) at tile step k (1: the 16 m tile itself; the chunk's k: the land mesh's own
+    // triangles) at region-local x, y: lodGround(t, p)(x, y, k).
+    function lodGround(t, p) {
       const span = t ? (t.hMax - t.hMin) / 65535 : 0;
       const raw = (i, j) => { const v = t.hMin + t.h[j * N + i] * span; return v < p.sea ? p.sea : v; };
       const lodAt = (x, y, k) => {
@@ -739,7 +770,16 @@
         // The mesh's two triangles: (00, 10, 11) and (00, 11, 01).
         return u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + u * (h11 - h01) + v * (h01 - h00);
       };
-      const lod = (x, y) => lodAt(x, y, c.k);
+      return lodAt;
+    }
+    // A region's instances (BB bytes each): x, y (world m, the south-west corner) f32; bottom, top (game units) u16;
+    // cells along x and y, flags, shade u8. Each run stands on this region's level of detail of the ground (t: its
+    // tile; the mesh's own triangles), moved up or down by as much as that ground differs from the 16 m ground at
+    // its centre, its bottom 2 m under the lowest of its corners there: coarse land neither swallows a building
+    // nor leaves one in the air (or on a stick).
+    function binst(c, t, p) {
+      const d = c.bsrc || bdata, list = c.bruns, out = new ArrayBuffer(list.length * BB), f = new Float32Array(out), u16 = new Uint16Array(out), u8 = new Uint8Array(out);
+      const lodAt = lodGround(t, p), lod = (x, y) => lodAt(x, y, c.k);
       for (let n = 0; n < list.length; n++) {
         const q = list[n], lx = 4 * d.i[q] - HALF, ly = 4 * d.j[q] - HALF, wx = 4 * d.len[q], wy = 4 * d.rows[q];
         let bottom = d.bottom[q], top = d.top[q];
@@ -756,6 +796,21 @@
       }
       return out;
     }
+    // A region's lights (LB bytes each), moved with its level of detail of the ground as the runs are (the light keeps
+    // its height above the ground there): x, y world m, z game units f32; kind, a stable hash u8.
+    function linst(c, t, p) {
+      const d = bdata.lights, list = c.lruns, out = new ArrayBuffer(list.length * LB), f = new Float32Array(out), u8 = new Uint8Array(out);
+      const lodAt = lodGround(t, p);
+      for (let n = 0; n < list.length; n++) {
+        const q = list[n], lx = d.x[q] / 4 - HALF, ly = d.y[q] / 4 - HALF;
+        let z = d.floor[q] + d.up[q];
+        if (t && c.k > 1) z += lodAt(lx, ly, c.k) - lodAt(lx, ly, 1);
+        const o = n * LB;
+        f[o / 4] = c.cx + lx; f[o / 4 + 1] = c.cy + ly; f[o / 4 + 2] = z;
+        u8[o + 12] = d.kind[q]; u8[o + 13] = Math.floor(hash(d.x[q] + 65536 * c.q, d.y[q] + 65536 * c.r, 13) * 256);
+      }
+      return out;
+    }
     // A new buildings version for a layout: its share (posted), then the instances of the regions built before it
     // came, nearest first (the rest come with their regions).
     async function bplan(p) {
@@ -765,13 +820,13 @@
       for (const c of done) {
         if (plan !== p || p.bver !== bl.ver) return;
         if (c.bsent === bl.ver) continue;
-        if (!c.bruns.length) { c.bsent = bl.ver; continue; }
+        if (!c.bruns.length && !c.lruns.length) { c.bsent = bl.ver; continue; }
         const t = await tile(c.id);
         if (plan !== p || p.bver !== bl.ver) return;
         if (c.bsent === bl.ver) continue;
-        const data = binst(c, t, p);
+        const data = c.bruns.length ? binst(c, t, p) : null, ldata = c.lruns.length ? linst(c, t, p) : null;
         c.bsent = bl.ver;
-        self.postMessage({ type: 'bchunk', serial: p.serial, bver: bl.ver, boff: c.boff, data }, [data]);
+        self.postMessage({ type: 'bchunk', serial: p.serial, bver: bl.ver, boff: c.boff, data, loff: c.loff, ldata }, [data, ldata].filter(Boolean));
       }
     }
 
@@ -861,21 +916,22 @@
             continue;
           }
           if (c.sea) m = seaPlane(p);
-          let tex = null, bi = null;
+          let tex = null, bi = null, li = null;
           if (!c.sea) {
             const t = await tile(c.id);
             if (plan !== p) break;
             m = mesh(c, t, p.sea, false);
             if (t && c.layer >= 0) tex = detail(c, t, p.sea, p.light);
             // Its buildings (1.5.0), if the layout has them.
-            if (bdata && p.bver && c.bruns && c.bsent !== p.bver) { if (c.bruns.length) bi = binst(c, t, p); c.bsent = p.bver; }
+            if (bdata && p.bver && c.bruns && c.bsent !== p.bver) { if (c.bruns.length) bi = binst(c, t, p); if (c.lruns.length) li = linst(c, t, p); c.bsent = p.bver; }
             c.built = true;
           }
           const list = [m.vertices, m.indices.buffer];
           if (tex) list.push(tex.data);
           if (bi) list.push(bi);
+          if (li) list.push(li);
           self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, tex, ms: performance.now() - b0, left: p.left,
-            binst: bi, boff: c.boff, bver: p.bver }, list);
+            binst: bi, boff: c.boff, linst: li, loff: c.loff, bver: p.bver }, list);
         }
       } catch (err) {
         self.postMessage({ type: 'error', message: String(err && err.message || err) });
@@ -937,19 +993,23 @@
         if (!L || m.serial !== L.serial) return;
         L.pending.push(m); L.done++; stats.built = L.done; stats.buildMs += m.ms;
         if (m.binst && L.bl && L.bl.ver === m.bver) L.bl.pending.push({ boff: m.boff, data: m.binst });
+        if (m.linst && L.bl && L.bl.ver === m.bver) L.bl.lights.pending.push({ loff: m.loff, data: m.linst });
         if (!stats.firstChunkMs) stats.firstChunkMs = Math.round(performance.now() - L.asked);
         idle();
       } else if (m.type === 'blayout') {
         // A buildings version for this layout: its own instance buffer (the old one goes), filled as regions come.
         if (!L || m.serial !== L.serial || !L.ready) return;
         freeBuildings(L);
-        L.bl = { ver: m.ver, total: m.total, bands: m.bands, pending: [], gpu: null, upl: 0 };
+        L.bl = { ver: m.ver, total: m.total, bands: m.bands, pending: [], gpu: null, upl: 0,
+          lights: { total: m.lights.total, bands: m.lights.bands, pending: [], gpu: null, upl: 0 } };
         stats.buildings = m.total; stats.buildingsLeftOut = m.left; stats.buildingsUploaded = 0; stats.buildingsReadyMs = 0;
+        stats.lights = m.lights.total; stats.lightsUploaded = 0;
         stats.buildingsAt = m.at ? new Date(m.at).toISOString() : '';
         idle();
       } else if (m.type === 'bchunk') {
         if (!L || m.serial !== L.serial || !L.bl || L.bl.ver !== m.bver) return;
-        L.bl.pending.push(m);
+        if (m.data) L.bl.pending.push({ boff: m.boff, data: m.data });
+        if (m.ldata) L.bl.lights.pending.push({ loff: m.loff, data: m.ldata });
         idle();
       } else if (m.type === 'noise') {
         state.noise = { n: m.n, data: new Uint8Array(m.data) }; stats.noiseMs = Math.round(m.ms);
@@ -1390,11 +1450,60 @@ void main(){
  v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
  v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
 
-  // Starts the compiles and links (terrain, trees and buildings); finishGl checks them (it waits if they are not done).
+  // The always-lit lights (1.6.0; BUILDINGS.md, Lights): one point (one sample) a light, written as the game writes the
+  // face of a lit torch's flame mesh: a mesh sample at full light (diffuse and sun word 255) whose spare bits carry a
+  // forced glyph slot (browserlands/gpu-renderer.js MESH_VS: slots 1 to 9). The glyph pass then draws that slot's glyph
+  // in the sample's colour over its cell whatever the other three samples hold (gpu-glyphs.js, forced glyph faces),
+  // and the light pass blooms the cell and its neighbours after dark (gpu-light.js bloomCell; crops' slots 6 and 7
+  // excepted). So one sample survives the glyph fit as a whole glyph, where a plain bright sample would be averaged
+  // into its cell. By strength: '*' (slot 2), then '+' (slot 5), then, faintest, a plain sample of the light's colour
+  // scaled down (the fit blends it in: a tinted cell); and as it falls, a stable share of the lights (by their own
+  // hash) is left out, down to a fifth (alpha, as a dither). Strength: the night level (0 by day: nothing is drawn), the
+  // intensity class, and the air past the map's edge (e-folding LIGHT_AIR, gone by FADE_TO with the far land); the
+  // colour dims with it. Fog depth as the far land's (the haze the map's edge has); height as given, so the land, the
+  // buildings and the trees in front hide a light by the pass's own depth rule, and none is drawn inside the game's
+  // own map square. Colours: the game's own (a torch's flame mesh face; its glow over lava at night, #ff9933).
+  const LIGHT_RGB = [[255, 194, 57], [255, 153, 51]];
+  const LIGHT_VS = () => `#version 300 es
+precision highp float;precision highp int;
+in vec3 a_l0;in uvec2 a_l1;
+uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
+uniform vec2 u_eye;uniform vec2 u_fade;uniform float u_night;
+out float v_h;out vec2 v_xy;out vec3 v_rgb;out float v_s;out float v_fog;
+const vec3 LC[2]=vec3[2](${LIGHT_RGB.map(c => `vec3(${c.map(v => v.toFixed(1)).join(',')})`).join(',')});
+void main(){
+ vec2 xy=a_l0.xy-u_origin;float dist=dot(u_D,vec3(xy,1.0));
+ vec2 r=xy-u_eye;float L=length(r);vec2 dir=r/max(L,1e-3);
+ vec2 tt=(sign(dir)*1024.0-u_eye)/(abs(dir)+1e-6)*sign(dir+1e-9);
+ float te=max(min(abs(tt.x),abs(tt.y)),1.0);
+ float s=u_night*float(a_l1.x>>4u)/3.0*exp(-max(L-te,0.0)/${LIGHT_AIR.toFixed(1)})*(1.0-smoothstep(0.75*u_fade.y,u_fade.y,L));
+ v_h=a_l0.z;v_xy=xy;v_rgb=LC[min(int(a_l1.x&15u),1)];v_s=s;gl_PointSize=1.0;
+ // Alpha as a stable dither: a share of the lights (by each one's own hash) goes as the strength falls.
+ float keep=0.2+0.8*smoothstep(${LIGHT_MIN.toFixed(3)},0.8,s);
+ if(s<${LIGHT_MIN.toFixed(3)}||float(a_l1.y)>=keep*256.0||!(dist>0.0)){gl_Position=vec4(2.0,2.0,2.0,1.0);v_fog=0.0;return;}
+ float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,a_l0.z,1.0));
+ float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
+ gl_Position=vec4(2.0*cx/u_size.x-dist,2.0*cy/u_size.y-dist,0.0,dist);
+ v_fog=1.0/min(dist,max(dot(u_D,vec3(u_eye+dir*te,1.0)),1.0));}`;
+  const LIGHT_FS = depth => `#version 300 es
+precision highp float;precision highp int;
+in float v_h;in vec2 v_xy;in vec3 v_rgb;in float v_s;in float v_fog;
+out uvec4 o;${depth}
+void main(){
+ if(abs(v_xy.x)<1024.0&&abs(v_xy.y)<1024.0)discard;
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ uint slot=v_s>=${LIGHT_STAR.toFixed(3)}?2u:v_s>=${LIGHT_PLUS.toFixed(3)}?5u:0u;
+ uint bits=((slot&3u)<<4u)|((slot&4u)<<5u)|((slot&8u)>>1u);
+ vec3 rgb=v_rgb*(slot!=0u?0.6+0.4*min(v_s,1.0):v_s/${LIGHT_PLUS.toFixed(3)});
+ uvec3 c=(uvec3(clamp(floor(rgb),0.0,255.0))*249u+1014u)>>11u;
+ o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(255u<<16u)|((0x09u|bits)<<24u),floatBitsToUint(v_h),255u,floatBitsToUint(v_fog));
+ gl_FragDepth=depthAt(v_h,p.y);}`;
+
+  // Starts the compiles and links (terrain, trees, buildings and lights); finishGl checks them (it waits if they are not done).
   function setupGl(gl, depth) {
-    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {}, depth,
-      par: gl.getExtension('KHR_parallel_shader_compile') };
-    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)]]) {
+    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), lit: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {},
+      lu: {}, la: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
+    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)], [g.lit, LIGHT_VS(), LIGHT_FS(depth)]]) {
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const sh = gl.createShader(type);
         gl.shaderSource(sh, src); gl.compileShader(sh);
@@ -1405,19 +1514,21 @@ void main(){
     return g;
   }
   function finishGl(gl, g) {
-    for (const prog of [g.prog, g.tree, g.bld]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    for (const prog of [g.prog, g.tree, g.bld, g.lit]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = g.sh.map(sh => gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(sh)).join(' ');
       throw Error(log.trim() ? 'far-terrain shader: ' + log : 'far-terrain link: ' + gl.getProgramInfoLog(prog));
     }
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
-    for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); g.bu[name] = gl.getUniformLocation(g.bld, name); }
+    for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); g.bu[name] = gl.getUniformLocation(g.bld, name); g.lu[name] = gl.getUniformLocation(g.lit, name); }
+    g.lu.u_night = gl.getUniformLocation(g.lit, 'u_night');
     for (const name of ['a_p', 'a_c', 'a_n', 'a_l', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
     // The detail textures sit on a unit the game never uses (it uses 0 to 5).
     gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.uniform1i(g.u.u_ntx, NOISE_UNIT); gl.useProgram(null);
     g.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     for (const name of ['a_t0', 'a_t1', 'a_t2']) g.ta[name] = gl.getAttribLocation(g.tree, name);
     for (const name of ['a_b0', 'a_b1', 'a_b2']) g.ba[name] = gl.getAttribLocation(g.bld, name);
+    for (const name of ['a_l0', 'a_l1']) g.la[name] = gl.getAttribLocation(g.lit, name);
     g.ready = true;
   }
   // The trees' instance buffer and VAO (the attribute offsets are set per draw: WebGL 2 has no
@@ -1506,10 +1617,12 @@ void main(){
   }
   // The buildings' instance buffer of a layout (its version stays, to be allocated again).
   function freeBuildings(L) {
-    const B = L && L.bl && L.bl.gpu;
-    if (B && !B.gl.isContextLost()) { try { B.gl.deleteBuffer(B.buf); B.gl.deleteVertexArray(B.vao); } catch {} }
-    if (B) stats.gpuBytes -= B.bytes;
-    if (L && L.bl) { L.bl.gpu = null; L.bl.upl = 0; }
+    for (const X of L && L.bl ? [L.bl, L.bl.lights] : []) {
+      const B = X.gpu;
+      if (B && !B.gl.isContextLost()) { try { B.gl.deleteBuffer(B.buf); B.gl.deleteVertexArray(B.vao); } catch {} }
+      if (B) stats.gpuBytes -= B.bytes;
+      X.gpu = null; X.upl = 0;
+    }
   }
   // The buildings' instance buffer, zero-filled (a zero instance draws nothing) until each region's come.
   function allocateBuildings(gl, g, L) {
@@ -1522,14 +1635,35 @@ void main(){
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     B.gpu = { gl, vao, buf, bytes: Math.max(1, B.total) * BUILD_BYTES };
     stats.gpuBytes += B.gpu.bytes;
+    // The lights: plain vertices (one point each; a range of them is drawn as it stands), zero until their region's come.
+    const LT = B.lights;
+    if (LT.total) {
+      const lvao = gl.createVertexArray(), lbuf = gl.createBuffer();
+      gl.bindVertexArray(lvao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lbuf);
+      gl.bufferData(gl.ARRAY_BUFFER, LT.total * LIGHT_BYTES, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(g.la.a_l0); gl.vertexAttribPointer(g.la.a_l0, 3, gl.FLOAT, false, LIGHT_BYTES, 0);
+      gl.enableVertexAttribArray(g.la.a_l1); gl.vertexAttribIPointer(g.la.a_l1, 2, gl.UNSIGNED_BYTE, LIGHT_BYTES, 12);
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      LT.gpu = { gl, vao: lvao, buf: lbuf, bytes: LT.total * LIGHT_BYTES };
+      stats.gpuBytes += LT.gpu.bytes;
+    }
   }
   // Uploads the regions' buildings that came (they are small: all at once).
   function uploadBuildings(gl, L) {
     const B = L.bl;
-    if (!B || !B.gpu || !B.pending.length) return false;
+    if (!B || !B.gpu || !(B.pending.length || (B.lights.gpu && B.lights.pending.length))) return false;
     gl.bindBuffer(gl.ARRAY_BUFFER, B.gpu.buf);
     for (const m of B.pending) { gl.bufferSubData(gl.ARRAY_BUFFER, m.boff * BUILD_BYTES, new Uint8Array(m.data)); B.upl += m.data.byteLength / BUILD_BYTES; }
     B.pending = [];
+    const LT = B.lights;
+    if (LT.gpu && LT.pending.length) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, LT.gpu.buf);
+      for (const m of LT.pending) { gl.bufferSubData(gl.ARRAY_BUFFER, m.loff * LIGHT_BYTES, new Uint8Array(m.data)); LT.upl += m.data.byteLength / LIGHT_BYTES; }
+      LT.pending = [];
+      stats.lightsUploaded = LT.upl;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     stats.buildingsUploaded = B.upl;
     if (B.upl >= B.total && !stats.buildingsReadyMs) stats.buildingsReadyMs = Math.round(performance.now() - L.asked);
@@ -1609,7 +1743,7 @@ void main(){
   // ---------------------------------------------------------------- idle time
   // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
   function noteGl(gl, depth) {
-    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); state.gl.deleteProgram(state.glData.bld); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); state.gl.deleteProgram(state.glData.bld); state.gl.deleteProgram(state.glData.lit); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
     if (state.layout) { freeGpu(state.layout); if (state.layout.ready) state.layout.pending = []; state.asked = ''; }
     state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
     idle();
@@ -1629,7 +1763,7 @@ void main(){
     if (!state.glData) { state.glData = setupGl(gl, state.depth); idle(); return; }
     const g = state.glData;
     if (!g.ready) {
-      if (g.par && ![g.prog, g.tree, g.bld].every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
+      if (g.par && ![g.prog, g.tree, g.bld, g.lit].every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
       if (!program(gl)) return;
     }
     const L = state.layout;
@@ -1754,8 +1888,12 @@ void main(){
     gl.bindVertexArray(null);
     gl.activeTexture(prevUnit);
     stats.draws++; stats.drawnAt = now; stats.calls = calls; stats.drawnTris = drawn / 3;
-    stats.treeCalls = 0; stats.drawnTrees = 0; stats.buildingCalls = 0; stats.drawnBuildings = 0;
+    stats.treeCalls = 0; stats.drawnTrees = 0; stats.buildingCalls = 0; stats.drawnBuildings = 0; stats.lightCalls = 0; stats.drawnLights = 0;
     if (L.bl && L.bl.gpu && L.bl.upl) drawBuildings(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+    // The lights only after dark (by day nothing is drawn: no draw call at all).
+    const night = nightLevel();
+    stats.night = Math.round(night * 100) / 100;
+    if (night > 0 && L.bl && L.bl.lights.gpu && L.bl.lights.upl) drawLights(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky, night);
     if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
   }
   // The uniforms the trees' and the buildings' programs share with the land's (u: that program's locations).
@@ -1805,6 +1943,38 @@ void main(){
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     stats.buildingCalls = calls; stats.drawnBuildings = drawn;
   }
+  // How dark it is, from the game's own day level (scene-effects.js environment().day: 1 by day, 0 at night,
+  // smooth over dawn and dusk; the game's own torches take 1 - 0.7 day): 0 while day is over 0.8, 1 under 0.2.
+  function nightLevel() {
+    try {
+      const env = window.Browserlands && window.Browserlands.effects && window.Browserlands.effects.environment();
+      const day = env && Number.isFinite(env.day) ? env.day : 1, t = Math.max(0, Math.min(1, (0.8 - day) / 0.6));
+      return t * t * (3 - 2 * t);
+    } catch { return 0; }
+  }
+  // The lights: the land's bands and sectors in view (spans), one draw a run of abutting ranges (plain points: a
+  // range is drawn where it stands).
+  function drawLights(gl, g, L, p, spans, size, f32, i32, f, sky, night) {
+    const LT = L.bl.lights, ranges = [];
+    LT.bands.forEach((band, bi) => {
+      if (!band.count || !spans[bi]) return;
+      for (const [a, b] of spans[bi]) {
+        const first = band.sectors[a], count = band.sectors[b + 1] - first;
+        if (count <= 0) continue;
+        const last = ranges[ranges.length - 1];
+        if (last && last[0] + last[1] === first) last[1] += count; else ranges.push([first, count]);
+      }
+    });
+    if (!ranges.length) return;
+    gl.useProgram(g.lit);
+    common(gl, g.lu, L, p, size, f32, i32, f, sky);
+    gl.uniform1f(g.lu.u_night, night);
+    gl.bindVertexArray(LT.gpu.vao);
+    let calls = 0, drawn = 0;
+    for (const [first, count] of ranges) { gl.drawArrays(gl.POINTS, first, count); calls++; drawn += count; }
+    gl.bindVertexArray(null);
+    stats.lightCalls = calls; stats.drawnLights = drawn;
+  }
   // The trees: the bearing sectors whose stretch of the tree ring is in view from the eye, in runs.
   function drawTrees(gl, g, L, p, ac, half, size, f32, i32, f, sky) {
     const T = L.trees, sec = T.sectors, hw = half + 0.05, ex = p.E[0], ey = p.E[1];
@@ -1848,7 +2018,7 @@ void main(){
     state.worker = null; state.asked = ''; state.layout = null;
     if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
+    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); gl.deleteProgram(g.lit); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();

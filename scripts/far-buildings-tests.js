@@ -23,8 +23,9 @@ function eq(actual, expected, what) {
 
 // ---------------------------------------------------------------- fixtures
 const N = 129;
-// An FTT2 tile: heights from h(i, j) (game units), one biome and foliage density everywhere.
-function tile({ h = () => 1000, bio = 0, fol = 0, deflate = true } = {}) {
+// An FTT2 tile: heights from h(i, j) (game units), one biome and foliage density everywhere; colours from rgb(i, j)
+// ([r, g, b] or null: black).
+function tile({ h = () => 1000, bio = 0, fol = 0, deflate = true, rgb = null } = {}) {
   const b = Buffer.alloc(24 + 7 * N * N);
   let lo = Infinity, hi = -Infinity;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { lo = Math.min(lo, h(i, j)); hi = Math.max(hi, h(i, j)); }
@@ -32,6 +33,7 @@ function tile({ h = () => 1000, bio = 0, fol = 0, deflate = true } = {}) {
   b.write('FTT2', 0, 'latin1'); b.writeUInt16LE(N, 4); b.writeUInt16LE(2, 6); b.writeFloatLE(lo, 16); b.writeFloatLE(hi, 20);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) b.writeUInt16LE(Math.round((h(i, j) - lo) / (hi - lo) * 65535), 24 + 2 * (j * N + i));
   b.fill(bio, 24 + 5 * N * N, 24 + 6 * N * N); b.fill(fol, 24 + 6 * N * N, 24 + 7 * N * N);
+  if (rgb) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const c = rgb(i, j); if (c) for (let k = 0; k < 3; k++) b[24 + 2 * N * N + 3 * (j * N + i) + k] = c[k]; }
   return deflate ? zlib.deflateSync(b) : b;
 }
 const INDEX = {
@@ -146,7 +148,53 @@ async function run() {
     const d = B.decode(r.bytes), raw = B.decode(zlib.inflateSync(r.bytes));
     eq(d.runs, 1, 'one flat slab is one run'); eq(raw.runs, 1, 'inflated');
     eq(d.len[0] * 4 >= 60 && d.rows[0] * 4 >= 24, true, 'its size');
-    eq(r.stats.rawBytes, 32 + 16 + 11, 'header, one region, one run');
+    eq(r.stats.rawBytes, 32 + 16 + 11 + 8, 'header, one region, one run, an empty light section');
+    eq(d.lights.count, 0, 'no lights');
+  });
+  await test('bake: lava points of the tiles are lights, in every land region (with pieces or not), none in the sea', () => {
+    // Region B (no pieces) has lava at tile points (10, 20) and (11, 20), ground rising 2 units a point eastward; A has
+    // lava at (64, 64), where its house is not; a region without lava has none.
+    const lava = pts => (i, j) => (pts.some(([a, b]) => a === i && b === j) ? B.LAVA_RGB : [150, 144, 136]);
+    const tiles = tilesOf({ 'explore-p1-m1': tile({ rgb: lava([[64, 64]]) }), 'explore-p2-m1': tile({ h: i => 1000 + 2 * i, rgb: lava([[10, 20], [11, 20]]) }) });
+    const r = B.bake(feed(HOUSE), tiles);
+    const d = B.decode(r.bytes), L = d.lights;
+    eq(r.stats.lavaLights, 3, 'three lava points'); eq(r.stats.pieceLights, 0, 'no piece is a light');
+    eq(L.count, 3, 'decoded'); eq(L.regions.size, 2, 'two regions');
+    const b = L.regions.get('2,-1');
+    assert(b && b.count === 2, 'region B (no pieces) has its two');
+    for (let k = b.first, n = 0; k < b.first + b.count; k++, n++) {
+      eq(L.x[k], -1024 + 16 * (10 + n), 'x'); eq(L.y[k], -1024 + 16 * 20, 'y');
+      assert(Math.abs(L.floor[k] - (1000 + 2 * (10 + n))) <= 1, `floor: the ground there (${L.floor[k]})`);
+      eq(L.up[k], 8, '8 game units over it, as the game lights lava');
+      eq(L.kind[k], B.LIGHT.LAVA | B.intensityOf(24, 1) << 4, 'lava colour, intensity of radius 24 x power 1');
+    }
+    eq(B.intensityOf(24, 1), 3, 'lava: class 3'); eq(B.intensityOf(22, 0.8), 2, 'a torch would be 2');
+    const a = L.regions.get('1,-1');
+    eq(a.count, 1, 'region A'); eq(L.x[a.first], 0, 'at its centre');
+    eq(B.decode(B.bake(feed(HOUSE), tilesOf({ 'explore-p1-m1': tile() })).bytes).lights.count, 0, 'no lava, no lights');
+  });
+  await test('bake: no placed piece is a light by default; a light type lights each such piece on its columns\' floor', () => {
+    // A campfire beside the house, on the foundation's floor (z 0.5), and a torch-like type on the wall's top.
+    const pieces = [...HOUSE, [0, 4, 104, 104, 0.5, 0]];
+    const plain = B.bake(feed(pieces), tilesOf({ 'explore-p1-m1': tile({ h: i => 1000 + 4 * i }) }));
+    eq(plain.stats.lights, 0, 'LIGHT_TYPES is empty: no lights'); eq(Object.keys(B.LIGHT_TYPES).length, 0, 'empty table');
+    const r = B.bake(feed(pieces), tilesOf({ 'explore-p1-m1': tile({ h: i => 1000 + 4 * i }) }),
+      { lightTypes: { campfire: { up: 1, colour: B.LIGHT.FLAME, radius: 18, power: 1 } } });
+    const d = B.decode(r.bytes), L = d.lights;
+    eq(r.stats.pieceLights, 1, 'one light'); eq(L.count, 1, 'decoded');
+    eq(L.x[0], 104, 'x'); eq(L.y[0], 104, 'y'); eq(L.up[0], (0.5 + 1) * 16, 'its z and the light\'s own height');
+    eq(L.kind[0], B.LIGHT.FLAME | 2 << 4, 'flame, radius 18 x 1: class 2');
+    // The floor the house's columns stand on: their top less the roof's height above the floor.
+    let top = 0; for (let k = 0; k < d.runs; k++) top = Math.max(top, d.top[k]);
+    eq(L.floor[0], top - (6.5 + 3) * 16, 'on the columns\' floor');
+  });
+  await test('bake: a version 1 file (no light section) decodes with no lights', () => {
+    const r = B.bake(feed(HOUSE), tilesOf({ 'explore-p1-m1': tile() }));
+    const raw = zlib.inflateSync(r.bytes);
+    raw.writeUInt32LE(0, 28); raw.writeUInt16LE(1, 4);
+    const d = B.decode(raw);
+    eq(d.version, 1, 'version'); eq(d.lights.count, 0, 'no lights'); eq(d.runs, B.decode(r.bytes).runs, 'same runs');
+    eq(B.BAKE_VERSION, 2, 'bake version 2 (lights): caches bake again from their raw copy');
   });
   await test('bake: a broken feed is refused', () => {
     let threw = false;
