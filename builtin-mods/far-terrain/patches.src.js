@@ -25,7 +25,25 @@
    value it already has (nothing else changes), and empties the memo's kept
    results, which do not include the far land. page.js calls it once each
    time the far land becomes ready (or goes) with the telescope up, never per
-   frame. */
+   frame.
+
+   "far-terrain-trial" (same file, the mesh pass's slow-readback trial;
+   1.4.0): the far land is drawn by the mesh pass, so it is gone whenever
+   the pass is off. The game times a slow readback (over 4 ms for 120
+   passes) with one 10 s window with the pass and one without (failed =
+   'mesh-trial': the pass is off for that window), and keeps the pass off
+   for the session if the window without was 1.2 times faster. The telescope
+   (its whole map in view) is a slow-readback view, so about 10 s of it
+   started a trial, the next 10 s or so (often the next raise, facing
+   somewhere else) had no mesh pass and no far land, and the two windows
+   compared a telescope view with a walking one, which could turn the pass
+   off for good (measured Dec 10: telescope up at 34.9 s, trial at 44.7 s,
+   pass off from 56.2 to 68.2 s, far land gone on the second raise). Now
+   telescope frames start no trial and count in none, and a trial running
+   when the telescope comes up is set aside (no verdict, the pass back on),
+   as the game already does for a menu or a crossing, with one fresh frame
+   for a still camera. Walking frames still start and decide trials as
+   before. Off (offKey farTerrain): the game's own trial. */
 const { OFF, lines } = require('../patch-helpers.js');
 
 const FT_FIND = lines(
@@ -54,7 +72,36 @@ const STILL_REPLACE = lines(
   STILL_FIND,
 );
 
+const DONE_FIND = lines(
+  '  function meshFrameDone(readMs) {',
+  '    if (meshWarm < WARM_FRAMES) meshWarm++;',
+);
+const DONE_REPLACE = lines(
+  "  // asciiwraps far-terrain: telescope frames start no slow-readback trial and count in none (the far land needs the pass).",
+  '  function asciiwrapsTelescope() {',
+  `    if (typeof document === 'undefined' || ${OFF('farTerrain')}) return false;`,
+  "    const m = document.getElementById('camera-telescope-mask');",
+  '    return !!m && m.hidden === false;',
+  '  }',
+  '  function meshFrameDone(readMs) {',
+  '    if (asciiwrapsTelescope()) return;',
+  '    if (meshWarm < WARM_FRAMES) meshWarm++;',
+);
+const TRIAL_FIND = '    // A throttled world skews both windows (see worldThrottled): no verdict.';
+const TRIAL_REPLACE = lines(
+  '    // asciiwraps far-terrain: the telescope came up during the trial: no verdict, the pass back on, one fresh frame.',
+  '    if (asciiwrapsTelescope()) {',
+  "      meshTrial = null; if (failed === 'mesh-trial') failed = '';",
+  "      console.info('[debug] gpu renderer trial set aside: the telescope was up (asciiwraps far-terrain)');",
+  '      sync();',
+  "      if (typeof window !== 'undefined' && window.__asciiwrapsFarTerrainRedraw) window.__asciiwrapsFarTerrainRedraw();",
+  '      return;',
+  '    }',
+  TRIAL_FIND,
+);
+
 module.exports = [
   { id: 'far-terrain-pass', file: 'browserlands/gpu-renderer.js', edits: [{ find: FT_FIND, replace: FT_REPLACE }] },
   { id: 'far-terrain-still', file: 'browserlands/gpu-renderer.js', edits: [{ find: STILL_FIND, replace: STILL_REPLACE }] },
+  { id: 'far-terrain-trial', file: 'browserlands/gpu-renderer.js', edits: [{ find: DONE_FIND, replace: DONE_REPLACE }, { find: TRIAL_FIND, replace: TRIAL_REPLACE }] },
 ];

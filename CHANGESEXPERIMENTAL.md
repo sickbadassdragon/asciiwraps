@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.3.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.4.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -354,6 +354,42 @@ the game's own JavaScript loops, and are upper bounds.
     ArrayBuffer") and the engine turned its GPU pass off for the session (seen as a freeze of the
     test game after reloading the mod). The pass now only copies the points and the projections;
     the height checks run after the frame. Test hooks (setOptions, drawTrees, stats.bearing) are gone.
+- **Far land gone after raising the telescope again (10 Dec 2026, version 1.4.0):** the user raised
+  the telescope, lowered it, turned and raised it again, and the far land did not appear.
+  - **Cause (measured):** with the telescope up, the mesh pass's readback takes 4 to 9 ms here
+    (walking: ~2.5 ms). After ~10 s of it the game's own slow-readback check in
+    `browserlands/gpu-renderer.js` started its trial ("readback over 4 ms, comparing frame rates"):
+    ten seconds with the mesh pass on, then ten seconds with it off (`failed = 'mesh-trial'`, so no
+    mesh pass and no far land). In the logged run the telescope went down at 46.5 s, up in a new
+    direction at 52.9 s, the trial's "off" window began at 56.2 s and ran to 68.2 s: no pass, no far
+    land; with the camera still afterwards no fresh frame came either. Had the off window won by
+    1.2×, the game would have kept the mesh pass (and the far land) off for the session, or a week
+    on a second loss. Ruled out on the way, each by measurement: sector culling (land at all 9 yaws
+    of a sweep), the camera calibration K (40 to 240 m look the same), the scissor, the still-camera
+    redraw, quick raise and lower ×12, real F8 and mouse turning.
+  - **Fix:** a third patch, `far-terrain-trial`: `meshFrameDone` ignores frames while the telescope
+    mask is shown (they start no trial and count in none), and a trial window that ends with the
+    telescope up is set aside with no verdict, the mesh pass back on and one fresh frame asked for.
+    With the mod off (offKey) both are inert.
+- **Ground noise (10 Dec 2026, version 1.4.0):** forests, grass and stone at a few km were smooth
+  patches of their tile colour.
+  - **Built as:** one 256² RGBA8 tiling value-noise texture (four sets of 2 to 3 octaves, one per
+    channel, built once in the worker in ~130 ms, mipmapped, anisotropic, 0.35 MB). The vertex flag
+    byte now carries each surface point's canopy share. The fragment shader takes 7 to 9 fetches
+    fixed to the ground (world metres; for flat land past ~3 km, bearing and 1/distance from the
+    region's centre, since there one sample is ~10 m across and hundreds of metres deep and
+    world-metre detail averages out): crown clumps with dark, slightly blue gaps on canopy, a finer
+    grain on grass, strata by height along the contour and streaks down the slope on steep or grey
+    ground, broad brightness (±18 %) and a warm/cool tint over a few hundred metres everywhere, less
+    of it at the shore. Its brightness goes into the light word (the colour of a pale far sample
+    would clip), the tint into the colour; it grows with the air fade so it survives the game's haze.
+  - **Result (telescope, pitch 8, region 20,-11):** contrast between neighbouring far cells on
+    screen, 1.3.0 → 1.4.0: plains 3.5 to 7.5 km 2.7 → 3.9, 7.5 to 15 km 1.8 → 3.0; mountains
+    0 to 1.5 km 3.0 → 4.1, 1.5 to 3.5 km 5.1 → 6.1; forest 1.5 to 3.5 km 4.6 → 5.0, 3.5 to 7.5 km
+    3.8 → 4.4. The game's own ground just in front: 9 to 10. The pattern is fixed to the ground,
+    so it turns with the land (checked turning in the telescope; walking not checked).
+  - **Cost** (timer queries around the draw, 1.3.0 and 1.4.0 switched every 30 frames, 600 frames
+    each, two runs per view): forest view median 0.044 → 0.055 ms, mountain view 0.037 → 0.061 ms.
 
 ## Checked and dropped
 

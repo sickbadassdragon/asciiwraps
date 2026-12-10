@@ -52,6 +52,20 @@
      vertex colour and normal. One texture fetch per fragment; one texture
      bind per class change (three at most).
 
+   Ground noise (1.4.0): until 1.3.0 a far region's colour came only from
+   its 16 m tile, so forest, grass and stone at a few km were smooth patches.
+   The fragment shader now multiplies in noise from one small tiling texture
+   (256², RGBA8, 4 octave sets of value noise, mipmapped, built once by the
+   worker, ~130 ms there, 0.35 MB on the GPU), fixed to the ground (world
+   metres, or bearing and 1/distance from the region's centre for flat land
+   past ~3 km, where world-metre detail averages out inside one sample):
+   clumps of crowns with dark gaps where the vertex flag says canopy, a finer
+   grain on grass and bare ground, strata and down-slope streaks on steep or
+   grey ground (stone, scree, snow), and broad brightness and tint over a few
+   hundred metres everywhere; little of it at the shore. Its brightness goes
+   into the light, its tint into the colour. 7 to 9 texture fetches; measured
+   +0.01 to +0.03 ms of GPU time a frame (timer queries).
+
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
    cover the same ground. (Until Dec 9 the far land started at the region's
@@ -115,6 +129,14 @@
    once per telescope session when the pass has GPU terrain records (the
    height checks run after the frame: see calibrate()).
 
+   The game's slow-readback trial (1.4.0, patches.json "far-terrain-trial"):
+   a telescope frame reads back slower (4 to 9 ms here, walking ~2.5), so a
+   few seconds in the telescope started the game's trial, which then turned
+   the mesh pass off for ten seconds to compare (no far land: raised again in
+   a new direction, the land was gone) and could keep it off for the session.
+   Telescope frames now start no trial and count toward none, and a trial
+   already running when the telescope comes up is set aside with no verdict.
+
    window.__asciiwrapsFarTerrain: { draw, stop, stats, error }.
    Off (offKey farTerrain): the patched pass does not call draw at all. */
 (() => {
@@ -127,14 +149,19 @@
   // past the map's edge, and is wholly sky colour (and gone) at FADE_TO.
   const FADE_AIR = 16000, FADE_TO = 60000;
   const SECTORS = 32, VERT_BYTES = 24;
-  // Detail textures: the first of the two texture units they use, and the anisotropic filtering
+  // Detail textures: the first of the two texture units they use (the noise texture: NOISE_UNIT), and the anisotropic filtering
   // (the far land is seen at grazing angles: one sample covers metres across and far more along).
-  const TEX_UNIT = 14, ANISO = 16;
+  const TEX_UNIT = 14, NOISE_UNIT = 15, ANISO = 16;
+  // The far noise's tiles around the region's centre (an integer: no seam at the west).
+  const BEARING_TILES = 28;
+  // The noise's strength (measured on screen: 1 hardly shows past 1.5 km through the haze; 1.8 shows
+  // clumps and strata clearly at 2 to 7 km and stays under the game's own near-ground contrast).
+  const NOISE_AMP = 1.8;
   // Idle-time upload budget (ms) per idle callback, and the fresh-frame rate while land arrives.
   const UPLOAD_MS = 4, REDRAW_MS = 250, VIEW_MS = 250;
   const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
     skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
-    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '' };
+    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
     idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
@@ -154,7 +181,7 @@
     // of one sample there). One texture array per step; CLASS_OF_BAND picks it.
     const CLASS_OF_BAND = [0, 0, 0, 1, 2], CLASS_STEP = [1, 2, 4];
     const canopyOn = true, treesOn = true;
-    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false, biomes = [], maxLayers = 256;
+    let index = null, base = '', plan = null, up = false, bearing = 0, busy = false, biomes = [], maxLayers = 256, noiseSent = false;
     const tiles = new Map();   // id -> tile or null (missing), least recently used first
     const parseId = id => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(id); return m ? { q: (m[1] === 'm' ? -1 : 1) * +m[2], r: (m[3] === 'm' ? -1 : 1) * +m[4] } : null; };
     const centreOf = (id, q, r) => { const e = index && index.regions[id]; return e && Number.isFinite(e.cx) ? [e.cx, e.cy] : [1472 * (q + r / 2), -1472 * Math.sqrt(3) / 2 * r]; };
@@ -207,8 +234,9 @@
     // Cells: those that can touch the region's hexagon and are not wholly inside the current
     // region's own map square (the game draws that). Skirts: from every outer cell edge, down.
     // Vertex (24 bytes): x, y (world m), z (game units) f32; r, g, b, flag u8 (flag 255: no
-    // hexagon cut, for skirts and the sea); nx, ny i8; detail texture layer u16 (65535: none);
-    // q, r i16 (the region, for the cut and the texture's frame).
+    // hexagon cut, for skirts and the sea; 0 to 254 on the surface: the canopy's share of the
+    // ground, for the noise); nx, ny i8; detail texture layer u16 (65535: none); q, r i16 (the
+    // region, for the cut and the texture's frame).
     function mesh(c, t, sea, count) {
       const k = c.k, cells = (N - 1) / k, side = cells + 1, cellM = SP * k, ox = c.ox, oy = c.oy;
       const inc = new Uint8Array(cells * cells);
@@ -317,9 +345,11 @@
           const l = Math.hypot(dzdx, dzdy, 1);
           n = [Math.round(-dzdx / l * 127), Math.round(-dzdy / l * 127), Math.round(1 / l * 127)];
         }
-        let rgb = water ? WATER_RGB : colourAt(i, j);
+        let rgb = water ? WATER_RGB : colourAt(i, j), dens = 0;
         if (veg && !water) {
           vegAt(i, j);
+          // The canopy's share of the ground, for the shader's noise (1.4.0): in the flag byte, 0 to 254.
+          dens = vd * canopyShare(i, j);
           if (vd > 0) {
             // Toward the canopy colour by density (where real trees stand, a third of it: shade on the
             // forest floor between them); higher bumps a little lighter.
@@ -327,7 +357,7 @@
             rgb = [rgb[0] + (vr * lift - rgb[0]) * f, rgb[1] + (vg * lift - rgb[1]) * f, rgb[2] + (vb * lift - rgb[2]) * f].map(v => Math.max(0, Math.min(255, Math.round(v))));
           }
         }
-        if (top[g] >= 0) put(top[g], x, y, z, rgb, n, 0);
+        if (top[g] >= 0) put(top[g], x, y, z, rgb, n, Math.max(0, Math.min(254, Math.round(dens * 254))));
         if (bot[g] >= 0) { put(stop[g], x, y, z, rgb, n, 255); put(bot[g], x, y, z - skirt, rgb, n, 255); }
       }
       let o = 0;
@@ -433,6 +463,34 @@
       const tmp = new Float32Array(n * m * 4), out = new Float32Array(m * m * 4);
       for (let y = 0; y < n; y++) for (let x = 0; x < m; x++) for (const [k, wt] of w[x]) for (let ch = 0; ch < 4; ch++) tmp[(y * m + x) * 4 + ch] += src[(y * n + k) * 4 + ch] * wt;
       for (let y = 0; y < m; y++) for (const [k, wt] of w[y]) for (let x = 0; x < m; x++) for (let ch = 0; ch < 4; ch++) out[(y * m + x) * 4 + ch] += tmp[(k * m + x) * 4 + ch] * wt;
+      return out;
+    }
+    // The noise texture (1.4.0): NOISE_N² texels, four independent tiling value-noise sums
+    // (lattice cells of the given texel sizes and weights, smoothstep between lattice points),
+    // each stretched so its 1st and 99th percentiles are 0 and 255. The shader samples it in
+    // world metres at several scales (mipmapped, anisotropic: no shimmer at any distance).
+    //   r: canopy clumps, g: grain, b: rock (strata, streaks), a: broad (macro brightness, tint).
+    const NOISE_N = 256, NOISE_OCT = [[[16, 0.55], [8, 0.3], [4, 0.15]], [[8, 0.5], [4, 0.3], [2, 0.2]], [[16, 0.5], [8, 0.3], [4, 0.2]], [[32, 0.6], [16, 0.4]]];
+    function noiseTexture() {
+      const n = NOISE_N, out = new Uint8Array(n * n * 4), v = new Float32Array(n * n);
+      const sm = t => t * t * (3 - 2 * t);
+      NOISE_OCT.forEach((oct, ch) => {
+        v.fill(0);
+        oct.forEach(([cell, w], o) => {
+          const P = n / cell, lat = new Float32Array(P * P);
+          for (let j = 0; j < P; j++) for (let i = 0; i < P; i++) lat[j * P + i] = hash(i, j, 7919 + ch * 31 + o);
+          for (let y = 0; y < n; y++) {
+            const fy = y / cell, j0 = Math.floor(fy), ty = sm(fy - j0), r0 = (j0 % P) * P, r1 = ((j0 + 1) % P) * P;
+            for (let x = 0; x < n; x++) {
+              const fx = x / cell, i0 = Math.floor(fx), tx = sm(fx - i0), i1 = (i0 + 1) % P, ia = i0 % P;
+              const a = lat[r0 + ia] + (lat[r0 + i1] - lat[r0 + ia]) * tx, b = lat[r1 + ia] + (lat[r1 + i1] - lat[r1 + ia]) * tx;
+              v[y * n + x] += w * (a + (b - a) * ty);
+            }
+          }
+        });
+        const s = Array.from(v).sort((p, q) => p - q), lo = s[Math.floor(n * n * 0.01)], hi = s[Math.floor(n * n * 0.99)];
+        for (let q = 0; q < n * n; q++) out[q * 4 + ch] = Math.max(0, Math.min(255, Math.round((v[q] - lo) / (hi - lo) * 255)));
+      });
       return out;
     }
     // The sea: one plane at the water level, 150 km each way, drawn last (land, also land at the
@@ -623,6 +681,8 @@
           self.postMessage({ type: 'layout', serial: plan.serial, zone: plan.zone, origin: [plan.ox, plan.oy], nv: plan.nv, ni: plan.ni, chunks: plan.chunks.length,
             tris: (plan.ni - 6) / 3, sea: { first: plan.sea0.ioff, count: 6 }, ms: plan.ms, classes: plan.classes,
             bands: plan.bands.map((B, i) => ({ first: B.first, count: B.count, sectors: B.sectors, dmin: B.dmin, chunks: B.chunks, cls: CLASS_OF_BAND[i] })) });
+          // The noise texture, once per worker (the page keeps it per GL context).
+          if (!noiseSent) { noiseSent = true; const t0 = performance.now(), data = noiseTexture(); self.postMessage({ type: 'noise', n: NOISE_N, data: data.buffer, ms: performance.now() - t0 }, [data.buffer]); }
           if (up) pump();
         }
       } catch (err) {
@@ -654,6 +714,9 @@
         L.pending.push(m); L.done++; stats.built = L.done; stats.buildMs += m.ms;
         if (!stats.firstChunkMs) stats.firstChunkMs = Math.round(performance.now() - L.asked);
         idle();
+      } else if (m.type === 'noise') {
+        state.noise = { n: m.n, data: new Uint8Array(m.data) }; stats.noiseMs = Math.round(m.ms);
+        idle();
       } else if (m.type === 'error') api.error = 'worker: ' + m.message;
     };
     w.onerror = e => { api.error = 'worker: ' + (e.message || 'failed'); };
@@ -671,11 +734,11 @@
     if (state.asked === key) return;
     state.asked = key;
     freeGpu(state.layout);
-    state.layout = { serial: ++serial, zone, ready: false, asked: performance.now() };
+    state.layout = { serial: ++serial, zone, ready: false, asked: performance.now(), seaZ: seaLevel() };
     stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0; stats.treesReadyMs = 0;
     let maxLayers = 256;
     try { maxLayers = state.gl.getParameter(state.gl.MAX_ARRAY_TEXTURE_LAYERS) || 256; } catch {}
-    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: seaLevel(), serial: state.layout.serial, maxLayers, light });
+    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: state.layout.seaZ, serial: state.layout.serial, maxLayers, light });
   }
   // The worker builds only while the telescope is up; it hears where the view points.
   function view(up, bearing) {
@@ -806,19 +869,65 @@ void main(){
  // The sea: as a mesh face's light in the pass (MESH_VS): diffuse and sun.
  v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
  v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
-  // land: the far land's fragment shader (detail texture, the game's ground light); else the
-  // trees' and the sea's (vertex colour, a mesh face's light).
+  // The noise on the far land (1.4.0): a factor on its colour, from the tiling noise texture
+  // (mipmapped, anisotropic: what is finer than a sample fades out instead of shimmering).
+  // Fixed to the ground: in world metres, or (far flat ground) in bearing and distance from the
+  // current region's centre, so it stays put as the telescope turns and as the player walks.
+  //   broad (all ground, world): brightness over ~180 to 900 m and a warm/cool tint over ~450 m;
+  //   canopy (by the canopy share in the vertex flag): clumps of crowns with dark gaps (shade);
+  //   grass and bare ground: a finer, weaker grain;
+  //   rock (steep, or grey: stone, scree, snow): strata, bands every ~8 to 32 m of height along
+  //     the contour, and streaks down the slope, ~9 to 37 m across (world);
+  //   water and shore: little of it.
+  // Clumps and grain: in world metres (~20 to 80 m clumps, ~4 to 40 m grain) out to ~1.2 km past
+  // the region's centre and on slopes that face it; past ~3 km on flat ground in "bearing and
+  // 1/distance" (BEARING_TILES tiles around, seamless), where one feature is a few samples wide
+  // and a row or two deep. Seen from a few dozen metres up, a sample of flat ground 5 km out
+  // covers ~10 m across and ~600 m along the ray: world-metre clumps average out there (measured:
+  // no change on screen past 3.5 km), these do not.
+  // The game's haze keeps about a third of a far colour (measured: 0.64 haze), and the air takes
+  // more with distance, so the noise is strong and grows with the fade (1 + 1.6 fade).
+  const NOISE_GLSL = `
+vec4 grain(vec3 rgb,vec3 n,float can,float fade){
+ vec2 wp=v_xy+u_origin;
+ float r=max(length(v_xy),1.0);vec2 dir=v_xy/r;
+ vec4 m1=texture(u_ntx,wp*(1.0/7300.0)+vec2(0.13,0.71));
+ vec4 m2=texture(u_ntx,mat2(0.8,0.6,-0.6,0.8)*wp*(1.0/2900.0));
+ vec4 c1=texture(u_ntx,mat2(0.96,-0.28,0.28,0.96)*wp*(1.0/1300.0)+vec2(0.5,0.2));
+ vec4 c2=texture(u_ntx,mat2(0.6,0.8,-0.8,0.6)*wp*(1.0/520.0)+vec2(0.3,0.9));
+ vec2 ap=vec2(atan(v_xy.y,v_xy.x)*${(BEARING_TILES / (2 * Math.PI)).toFixed(7)},360.0/r);
+ vec4 a1=texture(u_ntx,ap),a2=texture(u_ntx,ap*0.5+vec2(0.31,0.17));
+ float gl2=length(n.xy);vec2 cd=gl2>1e-3?vec2(-n.y,n.x)/gl2:vec2(1.0,0.0);
+ float along=dot(wp,cd);
+ vec4 s1=texture(u_ntx,vec2(along*(1.0/4000.0),v_h*(1.0/8320.0)));
+ vec4 s2=texture(u_ntx,vec2(along*(1.0/600.0),dot(wp,vec2(cd.y,-cd.x))*(1.0/6000.0))+vec2(0.27,0.4));
+ float wa=smoothstep(1200.0,3200.0,r)*(1.0-smoothstep(0.12,0.45,dot(n.xy,-dir)));
+ float mx=max(rgb.r,max(rgb.g,rgb.b)),sat=(mx-min(rgb.r,min(rgb.g,rgb.b)))/max(mx,1.0);
+ float rock=max(1.0-smoothstep(0.78,0.95,n.z),1.0-smoothstep(0.1,0.28,sat))*(1.0-can);
+ float grass=max(0.0,1.0-can-rock);
+ float cl=smoothstep(0.3,0.7,mix(0.65*c1.r+0.35*c2.r,0.6*a1.r+0.4*a2.r,wa));
+ float gr=mix(0.6*c2.g+0.4*c1.g,0.6*a1.g+0.4*a2.g,wa);
+ float rk=mix(0.55*s1.b+0.45*s2.b,0.5*(s1.b+a1.b),wa*n.z);
+ float dv=can*mix(-0.42,0.16,cl)+grass*(gr-0.5)*0.36+rock*(rk-0.5)*0.5;
+ float mv=(0.6*m1.a+0.4*m2.a-0.5)*0.36;
+ float wet=1.0-smoothstep(u_noise.y+2.0,u_noise.y+40.0,v_h);
+ float k=u_noise.x*(1.0+1.6*fade),tint=(m1.b-0.5)*0.24*k;
+ return vec4(max(vec3(0.0),vec3(1.0+tint,1.0+0.3*tint,1.0-tint)+vec3(-0.06,-0.02,0.05)*can*(1.0-cl)*k),max(1.0+k*(dv*(1.0-0.8*wet)+mv),0.25));
+}`;
+  // land: the far land's fragment shader (detail texture, the game's ground light, the noise);
+  // else the trees' and the sea's (vertex colour, a mesh face's light).
   const FS = (depth, land) => `#version 300 es
 precision highp float;precision highp int;precision highp sampler2DArray;
 in float v_h;in vec3 v_rgb;in float v_dif;in float v_lit;in vec2 v_xy;in vec2 v_c;in float v_skip;${land ? 'in vec3 v_n;in vec2 v_uv;in float v_layer;' : ''}
-uniform vec2 u_eye;uniform vec2 u_fade;uniform vec3 u_sky;uniform vec3 u_D;${land ? 'uniform vec4 u_light;uniform bool u_tex;uniform bool u_sea;uniform sampler2DArray u_tx;' : ''}
-out uvec4 o;${depth}
+uniform vec2 u_eye;uniform vec2 u_fade;uniform vec3 u_sky;uniform vec3 u_D;${land ? 'uniform vec4 u_light;uniform bool u_tex;uniform bool u_sea;uniform sampler2DArray u_tx;uniform sampler2D u_ntx;uniform vec2 u_origin;uniform vec2 u_noise;' : ''}
+out uvec4 o;${depth}${land ? NOISE_GLSL : ''}
 void main(){
  // The game draws its own region's map (the 2048 m square): never there.
  if(abs(v_xy.x)<1024.0&&abs(v_xy.y)<1024.0)discard;
- // Each region only inside its own hexagon (skirts and the sea excepted).
+ // Each region only inside its own hexagon (skirts and the sea excepted; the surface's flag is
+ // the canopy share, 0 to 254/255).
  vec2 d=v_xy-v_c;
- if(v_skip<0.5&&(abs(d.x)>736.25||abs(0.5*d.x+0.8660254*d.y)>736.25||abs(-0.5*d.x+0.8660254*d.y)>736.25))discard;
+ if(v_skip<0.999&&(abs(d.x)>736.25||abs(0.5*d.x+0.8660254*d.y)>736.25||abs(-0.5*d.x+0.8660254*d.y)>736.25))discard;
  // Fog depth: the game hazes a mesh face by its distance (word 3, 1/dist) and tops out at
  // 78 % horizon colour by ~1-2 km, so true distance would turn all far land into a flat
  // sky-grey sheet. Far land instead reports the distance of the map's edge along its ray (the
@@ -841,7 +950,10 @@ ${land ? ` vec3 rgb=v_rgb,n=v_n;float dif;uint lit;
   // sun word, as the game's terrain samples.
   if(u_tex&&v_layer<65534.5){vec4 t=texture(u_tx,vec3(v_uv,floor(v_layer+0.5)));rgb=t.rgb*255.0;dif=t.a;}
   else dif=clamp(-1.212+1.431*dot(n,u_light.xyz)+0.977*n.z,0.0,1.0);
-  lit=0u;}
+  lit=0u;
+  // The noise: its brightness on the light (the colour of a pale far sample would clip), the rest on the colour.
+  vec4 g=grain(rgb,n,clamp(v_skip*1.003922,0.0,1.0)*step(v_skip,0.999),fade);float b=dif*g.w;
+  dif=min(b,1.0);rgb*=g.rgb*max(b,1.0);}
  // Toward the sky: the lit colour goes to the sky colour (the diffuse to 1, colour divided).
  vec3 shown=mix(rgb*dif,u_sky,fade);float dd=max(mix(dif,1.0,fade),1.0/255.0);
  uvec3 c=(uvec3(clamp(floor(shown/dd),0.0,255.0))*249u+1014u)>>11u;
@@ -849,7 +961,7 @@ ${land ? ` vec3 rgb=v_rgb,n=v_n;float dif;uint lit;
  uint dw=uint(mix(v_dif,1.0,fade)*255.0);uint lit=uint(v_lit);`}
  o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(dw<<16u)|(0x09u<<24u),floatBitsToUint(v_h),lit,floatBitsToUint(fogW));
  gl_FragDepth=depthAt(v_h,p.y);}`;
-  const UNIFORMS = ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_origin', 'u_light', 'u_sun', 'u_flip', 'u_eye', 'u_fade', 'u_sky', 'u_uvs', 'u_tex', 'u_sea', 'u_tx'];
+  const UNIFORMS = ['u_size', 'u_ofs', 'u_P0', 'u_P1', 'u_D', 'u_origin', 'u_light', 'u_sun', 'u_flip', 'u_eye', 'u_fade', 'u_sky', 'u_uvs', 'u_tex', 'u_sea', 'u_tx', 'u_ntx', 'u_noise'];
 
   // Trees: four low shapes of 12 triangles each (36 vertices), one instanced draw per run of
   // sectors: the vertex shader picks the shape's vertex by gl_VertexID and the instance's type,
@@ -949,7 +1061,7 @@ void main(){
     for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); }
     for (const name of ['a_p', 'a_c', 'a_n', 'a_l', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
     // The detail textures sit on a unit the game never uses (it uses 0 to 5).
-    gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.useProgram(null);
+    gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.uniform1i(g.u.u_ntx, NOISE_UNIT); gl.useProgram(null);
     g.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     for (const name of ['a_t0', 'a_t1', 'a_t2']) g.ta[name] = gl.getAttribLocation(g.tree, name);
     g.ready = true;
@@ -1037,6 +1149,30 @@ void main(){
     if (T && T.gl && !T.gl.isContextLost()) { try { T.gl.deleteBuffer(T.buf); T.gl.deleteVertexArray(T.vao); } catch {} }
     if (L) { L.gpu = null; L.trees = null; }
   }
+  // The noise texture (from the worker): tiling, mipmapped, anisotropic, on unit NOISE_UNIT; kept
+  // with the program (a new context makes both again).
+  function noiseTexture(gl, g, nz) {
+    const unpack = [gl.UNPACK_ALIGNMENT, gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_ROW_LENGTH, gl.UNPACK_SKIP_ROWS, gl.UNPACK_SKIP_PIXELS];
+    const saved = unpack.map(k => gl.getParameter(k)), pbo = gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING), prev = gl.getParameter(gl.ACTIVE_TEXTURE);
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    unpack.forEach((k, i) => gl.pixelStorei(k, i ? 0 : 4));
+    gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT);
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    if (g.aniso) gl.texParameterf(gl.TEXTURE_2D, g.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(ANISO, gl.getParameter(g.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, nz.n, nz.n, 0, gl.RGBA, gl.UNSIGNED_BYTE, nz.data);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(prev);
+    unpack.forEach((k, i) => gl.pixelStorei(k, saved[i]));
+    if (pbo) gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
+    g.noiseTex = t;
+    stats.noiseBytes = Math.round(nz.n * nz.n * 4 * 4 / 3);
+  }
   // Uploads built regions for up to UPLOAD_MS; true if anything went up.
   function uploadSome(gl, L) {
     const G = L.gpu;
@@ -1087,7 +1223,7 @@ void main(){
   // ---------------------------------------------------------------- idle time
   // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
   function noteGl(gl, depth) {
-    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); } catch {} }
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
     if (state.layout) { freeGpu(state.layout); if (state.layout.ready) state.layout.pending = []; state.asked = ''; }
     state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
     idle();
@@ -1113,6 +1249,7 @@ void main(){
     const L = state.layout;
     if (!L || !L.ready) return;
     if (!L.gpu) { allocate(gl, g, L); idle(); return; }
+    if (state.noise && !g.noiseTex) { noiseTexture(gl, g, state.noise); if (telescopeUp()) wantRedraw(); }
     let shown = uploadSome(gl, L);
     if (L.treesPending) { allocateTrees(gl, g, L); shown = true; }
     if (shown && telescopeUp()) wantRedraw();
@@ -1182,6 +1319,9 @@ void main(){
     gl.uniform1i(g.u.u_sea, 0);
     gl.bindVertexArray(L.gpu.vao);
     const prevUnit = gl.getParameter(gl.ACTIVE_TEXTURE);
+    // The noise (none until its texture is up): amount, and the sea level for the shore.
+    gl.uniform2f(g.u.u_noise, g.noiseTex ? NOISE_AMP : 0, L.seaZ);
+    if (g.noiseTex) { gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, g.noiseTex); }
     let boundCls = -1;
     // Which bearing sectors of each band can be in view: the screen's edge columns on the ground,
     // seen from the region's centre (the layout's origin), widened by each band's own margin.
@@ -1275,7 +1415,7 @@ void main(){
     state.worker = null; state.asked = ''; state.layout = null;
     if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); } catch {} }
+    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();
