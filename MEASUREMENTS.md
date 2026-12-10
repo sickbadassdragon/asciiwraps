@@ -11,6 +11,7 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 - **Walking** rows give frames per second. The main thread was fully busy while walking, so the frame rate is the number that moves. Differences under about 4 fps are noise.
 - **Crossing** rows give the frozen time per region crossing: the sum of all frames longer than 50 ms from just before the crossing until 3 seconds after it. The patch was switched after every second crossing, so each state has both directions.
 - The crossing, menu, creature and forge rows come from a second run that recorded frame times only, not main-thread time.
+- Rows given as "ms/s in CPU profiles" are the time spent in the patched function itself and what it calls, per second of play, from profiles taken with the patch off and on.
 - "No clear difference" means the rounds disagreed or the difference was inside the noise. "Not exercised" means the run never reached the situation the patch acts in.
 
 | Patch | What was measured | Before | After | Change |
@@ -58,11 +59,13 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | Walking, fps | 74.1 | 75.3 | No clear difference |
 | `room-early` | One update of the room code along a 120-position walk outdoors, on the town's 7,367 real structures, ms; the game's own functions, nine rounds each way, with `structure-kinds` on | 1.48 | 0.20 | -1.29 ms (-87%), every round |
 | | The same answers with it off and on: positions that differ, of 3,721 around the character (583 in a room, 805 with pieces to hide) | | 0 | |
+| `sign-paths` | Sign drawing while walking with 3 or 4 signs in reading range, ms/s in CPU profiles (three of 20 seconds each way) | 136 | 25 | -111 ms/s (rounds off: 128, 143, 139; on: 30, 27, 18) |
 | `structure-kinds` | One update of the room code (which room, which roof pieces to hide) on the town's 7,367 real structures, ms; the game's own functions called at 120 positions around the character, 18 rounds each way | 1.80 | 1.51 | -0.29 ms (-16%), every round |
 | `structure-updates` | Not measured: it has no switch | | | |
+| `torch-list` | Torch flames while walking with 10 to 17 lit torches within 60 units, ms/s in the same CPU profiles | 11.9 | 6.5 | -5.5 ms/s (rounds off: 13.1, 11.0, 11.7; on: 6.5, 7.2, 5.7) |
 | `world-effects` | Standing, ms/s | 632 | 624 | No clear difference |
 | | Walking, fps | 77.2 | 75.9 | No clear difference |
-| **Total** | Measured before `key-handlers`, `room-early` and `structure-kinds` were added | | | |
+| **Total** | Measured before `key-handlers`, `room-early`, `sign-paths`, `structure-kinds` and `torch-list` were added | | | |
 | | Standing, ms/s | 687 | 610 | -77 ms/s (rounds: -90, -69, -72) |
 | | Walking, fps | 56.1 | 77.0 | +20.9 fps (rounds: +19, +18, +26) |
 | | Walking, the game's own 30-second report: fps | 60.5 | 74.3 | +13.8 fps |

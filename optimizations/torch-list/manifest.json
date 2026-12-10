@@ -1,0 +1,8 @@
+{
+  "id": "torch-list",
+  "name": "Torch flames list",
+  "description": "The torches whose flames may be drawn are found again only when the character reaches other grid cells or a structure changes, instead of on every frame.",
+  "details": "browserlands/world-effects.js (\"torch-list\"). To draw at most 16 torch flames, torchFlames asked the game's structure grid every frame for everything within 60 units (akStructuresNear: about 225 grid cells, each looked up by a text key) and went through all of it for torch posts and wall torches. The patch keeps that list of torches while the game's structure list is the same one and the same grid cells would be asked for, and hands it to the game's own line, which still tests every frame whether each torch is lit and not hidden, sorts by distance and takes 16: the same torches in the same order. It relies on a structure's type not changing in place, as the game's own sign list does. Evidence (MEASUREMENTS.md): in a CPU profile the grid lookup took 6 ms and torchFlames 13.5 ms of every second while walking. Measured in the world (MEASUREMENTS.md): walking with 10 to 17 lit torches within 60 units, torchFlames went from 11.9 to 6.5 ms of every second in CPU profiles. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "offKey": "torchList",
+  "patches": "patches.json"
+}

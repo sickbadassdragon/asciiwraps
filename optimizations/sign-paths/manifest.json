@@ -1,0 +1,8 @@
+{
+  "id": "sign-paths",
+  "name": "Sign sight lines",
+  "description": "The test whether walls stand between the character and a sign looks at the structures around that line instead of every structure in the region.",
+  "details": "browserlands/signs.js (\"sign-paths\"). For every sign in reading range, every frame, clearPath tests two or three lines for walls, doors, floors and foundations in the way. It went through every structure of the region and skipped all but those within 4.25 units of the line's box. The patch takes the structures of that box from the game's own 8-unit grid (akStructuresInBox, which also returns every boat and every piece without a usable position) and hands them to the game's loop, which follows unchanged with its own skip test; a structure it would not skip is always in that list, and the answer is whether any structure blocks, so the order does not matter. When the list is not the game's current one, or a coordinate is not a number, the game's code runs as it is. Evidence (MEASUREMENTS.md): in a CPU profile clearPath took 12 ms of every second while walking near signs in a town of 7,367 structures. Measured in the world (MEASUREMENTS.md): walking with 3 or 4 signs in reading range, sign drawing went from 136 to 25 ms of every second in CPU profiles. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "offKey": "signPaths",
+  "patches": "patches.json"
+}

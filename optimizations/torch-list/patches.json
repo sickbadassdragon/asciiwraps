@@ -1,0 +1,16 @@
+[
+  {
+    "id": "torch-list",
+    "file": "browserlands/world-effects.js",
+    "edits": [
+      {
+        "find": " function torchFlames(x,y,now,reducedMotion,hidden){",
+        "replace": " // asciiwraps \"torch-list\": the torches among akStructuresNear(x,y,TORCH_RANGE), in its order,\n // kept while the game's structure list and the grid cells asked for stay the same.\n const __alTorchCache={rows:null,x0:0,x1:0,y0:0,y1:0,list:null};\n const __alTorches=(x,y)=>{\n  const near=window.akStructuresNear,all=window.akStructureRows;\n  if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.torchList))||typeof near!=='function'||typeof all!=='function')return window.akStructuresNear?.(x,y,TORCH_RANGE)||[];\n  const rows=all(),c=__alTorchCache;\n  const x0=Math.floor((x-TORCH_RANGE)/8),x1=Math.floor((x+TORCH_RANGE)/8),y0=Math.floor((y-TORCH_RANGE)/8),y1=Math.floor((y+TORCH_RANGE)/8);\n  if(c.list&&c.rows===rows&&c.x0===x0&&c.x1===x1&&c.y0===y0&&c.y1===y1)return c.list;\n  const list=(near(x,y,TORCH_RANGE)||[]).filter(s=>s.structure_type==='torch_post'||s.structure_type==='wall_torch');\n  c.rows=rows;c.x0=x0;c.x1=x1;c.y0=y0;c.y1=y1;c.list=list;\n  return list;\n };\n function torchFlames(x,y,now,reducedMotion,hidden){"
+      },
+      {
+        "find": "  const rows=(window.akStructuresNear?.(x,y,TORCH_RANGE)||[])\n   .filter(s=>(s.structure_type==='torch_post'||s.structure_type==='wall_torch')&&Number(s.lit_until_ms)>clock&&!cut.has(s.id))",
+        "replace": "  const rows=__alTorches(x,y)\n   .filter(s=>(s.structure_type==='torch_post'||s.structure_type==='wall_torch')&&Number(s.lit_until_ms)>clock&&!cut.has(s.id))"
+      }
+    ]
+  }
+]
