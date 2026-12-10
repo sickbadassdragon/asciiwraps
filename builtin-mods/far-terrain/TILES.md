@@ -1,5 +1,8 @@
 # Far-terrain tiles (FTT1, FTT2)
 
+The players' buildings (1.5.0: feed, fetching, the baked FTB1 format, drawing)
+are in BUILDINGS.md.
+
 ## Changes from the agreed format (read first)
 
 1. **Heights are in game z units, not metres.** `hMin`, `hMax` (header and

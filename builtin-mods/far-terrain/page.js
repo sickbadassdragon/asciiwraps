@@ -9,7 +9,8 @@
    through the app: asciiwraps-theme://mod/...), into the same samples a
    building's faces go into, with the same depth rule. The engine then does
    the rest as for any building: glyphs, haze, light and whatever stands in
-   front. The land and fake vegetation; no buildings, lakes or creatures.
+   front. The land, fake vegetation and the players' buildings (1.5.0); no
+   lakes or creatures.
 
    Vegetation (1.2.0; FTT2 tiles carry a biome id and a foliage density per
    16 m point, index.json the biome table: TILES.md):
@@ -65,6 +66,28 @@
    hundred metres everywhere; little of it at the shore. Its brightness goes
    into the light, its tint into the colour. 7 to 9 texture fetches; measured
    +0.01 to +0.03 ms of GPU time a frame (timer queries).
+
+   Buildings (1.5.0; BUILDINGS.md): the players' bases of the other regions,
+   as the wiki's map feed of the player's realm has them. The app fetches the
+   feed (at most hourly, never the page or this script) and bakes it into
+   runs of 4 m columns per region (bottom and top in game units, a colour
+   class, a roof wedge where the top piece is a roof), served at
+   asciiwraps-theme://mod/far-terrain/buildings/<realm>.bin (the realm is
+   the page's own, BROWSERLANDS_RUNTIME.realm). The worker reads it, gives
+   each region of the layout its slice of one instance buffer (in the land's
+   own band and bearing-sector order, so the same sectors are drawn), and
+   fills a region's slice when it builds that region (nearest and in view
+   first), with each column's bottom lowered to that region's own level of
+   detail of the ground, so none floats over coarse land. Past the first
+   ring it leaves out columns that are under the far canopy there (they
+   could never show), and from 3.5 km puts each region's columns on 8 m
+   cells (16 m past 15 km) and joins them again: well under a pixel apart
+   there, it looks the same and halves the boxes (the GPU time measured with
+   and without, BUILDINGS.md). Drawn instanced (18 vertices: the two sides
+   that face the eye and the top, tilted for a roof), lit as the game
+   lights a building's faces, with the trees' fragment shader (haze, fog
+   depth, sky fade, the map-square discard). No feed or no cache: no
+   buildings, everything else as before.
 
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
@@ -144,6 +167,8 @@
   if (window.__asciiwrapsFarTerrain) return;
 
   const TILE_BASE = 'asciiwraps-theme://mod/far-terrain/tiles/';
+  // The buildings of the player's realm (baked by the app: src/far-buildings.js), and the GPU instance size.
+  const BUILD_BASE = 'asciiwraps-theme://mod/far-terrain/buildings/', BUILD_BYTES = 16;
   const K_DEFAULT = 116;
   // Air: far land loses its own colour toward the horizon's with e-folding distance FADE_AIR
   // past the map's edge, and is wholly sky colour (and gone) at FADE_TO.
@@ -161,7 +186,8 @@
   const UPLOAD_MS = 4, REDRAW_MS = 250, VIEW_MS = 250;
   const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
     skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
-    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0 };
+    trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0,
+    buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
     idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
@@ -182,6 +208,12 @@
     const CLASS_OF_BAND = [0, 0, 0, 1, 2], CLASS_STEP = [1, 2, 4];
     const canopyOn = true, treesOn = true;
     let index = null, base = '', plan = null, up = false, bearing = 0, busy = false, biomes = [], maxLayers = 256, noiseSent = false;
+    // Buildings (1.5.0): the realm's baked runs (FTB1, BUILDINGS.md), read again at most every B_RECHECK ms
+    // with the telescope up (B_RETRY while there are none yet); bver counts the versions read.
+    const B_RECHECK = 600000, B_RETRY = 30000, BB = 16, B_WEDGE = 8, B_HIDDEN = 64;
+    // Per band: the cell (in 4 m cells) the runs are put on again before they are drawn (0: as baked), 3.5 km out.
+    const B_COARSE = [0, 0, 2, 2, 4];
+    let bdata = null, bbase = '', brealm = '', bLoading = false, bTried = 0, bver = 0;
     const tiles = new Map();   // id -> tile or null (missing), least recently used first
     const parseId = id => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(id); return m ? { q: (m[1] === 'm' ? -1 : 1) * +m[2], r: (m[3] === 'm' ? -1 : 1) * +m[4] } : null; };
     const centreOf = (id, q, r) => { const e = index && index.regions[id]; return e && Number.isFinite(e.cx) ? [e.cx, e.cy] : [1472 * (q + r / 2), -1472 * Math.sqrt(3) / 2 * r]; };
@@ -567,6 +599,163 @@
       return { data: out, count: list.length, sectors };
     }
 
+    // ---- buildings (1.5.0)
+    // FTB1 (inflated, BUILDINGS.md) -> { at, version, runs, regions: Map 'q,r' -> [first, count], and the columns }.
+    function readBuildings(buf) {
+      const dv = new DataView(buf), u8 = new Uint8Array(buf);
+      if (buf.byteLength < 32 || String.fromCharCode(u8[0], u8[1], u8[2], u8[3]) !== 'FTB1') return null;
+      const R = dv.getUint32(16, true), T = dv.getUint32(20, true), regions = new Map();
+      if (32 + 16 * R + 11 * T > buf.byteLength) return null;
+      for (let k = 0; k < R; k++) { const o = 32 + 16 * k; regions.set(dv.getInt16(o, true) + ',' + dv.getInt16(o + 2, true), [dv.getUint32(o + 4, true), dv.getUint32(o + 8, true)]); }
+      let o = 32 + 16 * R;
+      const w16 = () => { const a = new Uint16Array(buf.slice(o, o + 2 * T)); o += 2 * T; return a; };
+      const w8 = () => { const a = new Uint8Array(buf, o, T); o += T; return a; };
+      const i = w16(), j = w16(), bottom = w16(), top = w16(), len = w8(), rows = w8(), flags = w8();
+      return { at: dv.getFloat64(8, true), version: dv.getUint16(4, true), runs: T, regions, i, j, bottom, top, len, rows, flags };
+    }
+    // Reads the realm's buildings (the app bakes them; 404 while it has none), at most every B_RECHECK ms (B_RETRY
+    // while none came); a new version gets a new share of the layout.
+    async function loadBuildings() {
+      if (bLoading || !brealm || !bbase) return;
+      const now = performance.now();
+      if (bTried && now - bTried < (bdata ? B_RECHECK : B_RETRY)) return;
+      bLoading = true; bTried = now;
+      try {
+        const res = await fetch(bbase + brealm + '.bin');
+        if (!res.ok) return;
+        const raw = new Uint8Array(await res.arrayBuffer());
+        const buf = raw[0] === 0x46 && raw[1] === 0x54 && raw[2] === 0x42 ? raw.buffer
+          : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+        const d = readBuildings(buf);
+        if (!d || (bdata && d.at === bdata.at && d.version === bdata.version && d.runs === bdata.runs)) return;
+        bdata = d; bver++;
+        if (plan) await bplan(plan);
+      } catch (e) {
+        self.postMessage({ type: 'error', message: 'buildings: ' + String(e && e.message || e) });
+      } finally { bLoading = false; }
+    }
+    // The buildings' share of a layout: each region's runs that can show (not wholly inside the game's own map square;
+    // past the first ring, none under the canopy), in the land's chunk order, so the bands' bearing sectors hold for them.
+    function blayout(p) {
+      const d = bdata, ver = bver;
+      let n = 0, left = 0;
+      const bands = p.bands.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), chunks: 0 }));
+      for (const c of p.chunks) {
+        const g = d.regions.get(c.q + ',' + c.r), keep = [], s = B_COARSE[c.band] || 0;
+        const src = g && s ? bcoarse(d, g[0], g[0] + g[1], s, c.treeZone) : d;
+        if (g) for (let k = s ? 0 : g[0]; k < (s ? src.n : g[0] + g[1]); k++) {
+          if (!c.treeZone && (src.flags[k] & B_HIDDEN)) { left++; continue; }
+          const x0 = c.ox - HALF + 4 * src.i[k], y0 = c.oy - HALF + 4 * src.j[k], x1 = x0 + 4 * src.len[k], y1 = y0 + 4 * src.rows[k];
+          if (x0 > -SQ && x1 < SQ && y0 > -SQ && y1 < SQ) { left++; continue; }
+          keep.push(k);
+        }
+        if (g && s) left += src.hidden;
+        c.bsrc = s ? src : null;
+        c.bruns = Uint32Array.from(keep); c.boff = n; c.bsent = 0; n += keep.length;
+        const B = bands[c.band];
+        if (!B.chunks++) B.first = c.boff;
+        B.count = c.boff + c.bruns.length - B.first;
+        if (B.sectors[c.sector] < 0) B.sectors[c.sector] = c.boff;
+      }
+      for (const B of bands) {
+        B.sectors[SECTORS] = B.first + B.count;
+        for (let s = SECTORS - 1; s >= 0; s--) if (B.sectors[s] < 0) B.sectors[s] = B.sectors[s + 1];
+      }
+      p.bver = ver;
+      return { ver, total: n, left, at: d.at, bands: bands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })) };
+    }
+    // Far out (B_COARSE) a region's runs are put on s x s cells: a cell takes the highest run's top and flags and
+    // the lowest bottom of the runs on it, and the cells are joined into runs again (as the bake does, tops within
+    // 2 m, the higher kept). Fewer, larger boxes where a 4 m cell is well under a pixel; hidden runs go first unless
+    // the trees are drawn there.
+    function bcoarse(d, from, to, s, hidden) {
+      const cells = new Map();
+      let left = 0;
+      for (let k = from; k < to; k++) {
+        const fl = d.flags[k];
+        if (!hidden && (fl & B_HIDDEN)) { left++; continue; }
+        for (let j = d.j[k]; j < d.j[k] + d.rows[k]; j++) for (let i = d.i[k]; i < d.i[k] + d.len[k]; i++) {
+          const key = Math.floor(j / s) * 1024 + Math.floor(i / s);
+          let e = cells.get(key);
+          if (!e) cells.set(key, e = { i: key % 1024, j: Math.floor(key / 1024), len: 1, rows: 1, top: -1, bottom: 65535, flags: 0 });
+          if (d.top[k] > e.top) { e.top = d.top[k]; e.flags = fl; }
+          if (d.bottom[k] < e.bottom) e.bottom = d.bottom[k];
+        }
+      }
+      const list = [...cells.values()].sort((a, b) => a.j - b.j || a.i - b.i), max = Math.floor(255 / s);
+      const alongX = f => !(f & B_WEDGE) || ((f >> 4) & 1) === 1, alongY = f => !(f & B_WEDGE) || ((f >> 4) & 1) === 0;
+      const rows = [];
+      for (const e of list) {
+        const r = rows[rows.length - 1];
+        if (r && r.j === e.j && r.i + r.len === e.i && r.flags === e.flags && alongX(e.flags) && Math.abs(r.top - e.top) <= 32 && r.len < max) {
+          r.len++; r.top = Math.max(r.top, e.top); r.bottom = Math.min(r.bottom, e.bottom);
+        } else rows.push(e);
+      }
+      const open = new Map(), runs = [];
+      for (const e of rows) {
+        const key = e.i + ',' + e.len + ',' + e.flags, r = open.get(key);
+        if (r && r.j + r.rows === e.j && alongY(e.flags) && Math.abs(r.top - e.top) <= 32 && r.rows < max) {
+          r.rows++; r.top = Math.max(r.top, e.top); r.bottom = Math.min(r.bottom, e.bottom);
+        } else { runs.push(e); open.set(key, e); }
+      }
+      const n = runs.length, o = { n, hidden: left, i: new Uint16Array(n), j: new Uint16Array(n), len: new Uint8Array(n), rows: new Uint8Array(n),
+        flags: new Uint8Array(n), bottom: new Uint16Array(n), top: new Uint16Array(n) };
+      runs.forEach((e, k) => { o.i[k] = e.i * s; o.j[k] = e.j * s; o.len[k] = e.len * s; o.rows[k] = e.rows * s; o.flags[k] = e.flags; o.bottom[k] = e.bottom; o.top[k] = e.top; });
+      return o;
+    }
+    // A region's instances (BB bytes each): x, y (world m, the south-west corner) f32; bottom, top (game units) u16;
+    // cells along x and y, flags, shade u8. Each run stands on this region's level of detail of the ground (t: its
+    // tile; the mesh's own triangles), moved up or down by as much as that ground differs from the 16 m ground at
+    // its centre, its bottom 2 m under the lowest of its corners there: coarse land neither swallows a building
+    // nor leaves one in the air (or on a stick).
+    function binst(c, t, p) {
+      const d = c.bsrc || bdata, list = c.bruns, out = new ArrayBuffer(list.length * BB), f = new Float32Array(out), u16 = new Uint16Array(out), u8 = new Uint8Array(out);
+      const span = t ? (t.hMax - t.hMin) / 65535 : 0;
+      const raw = (i, j) => { const v = t.hMin + t.h[j * N + i] * span; return v < p.sea ? p.sea : v; };
+      const lodAt = (x, y, k) => {
+        const m = (N - 1) / k;
+        const fx = Math.max(0, Math.min(N - 1, (x + HALF) / SP)) / k, fy = Math.max(0, Math.min(N - 1, (y + HALF) / SP)) / k;
+        const a = Math.min(m - 1, Math.floor(fx)), b = Math.min(m - 1, Math.floor(fy)), u = fx - a, v = fy - b;
+        const h00 = raw(a * k, b * k), h10 = raw((a + 1) * k, b * k), h01 = raw(a * k, (b + 1) * k), h11 = raw((a + 1) * k, (b + 1) * k);
+        // The mesh's two triangles: (00, 10, 11) and (00, 11, 01).
+        return u >= v ? h00 + u * (h10 - h00) + v * (h11 - h10) : h00 + u * (h11 - h01) + v * (h01 - h00);
+      };
+      const lod = (x, y) => lodAt(x, y, c.k);
+      for (let n = 0; n < list.length; n++) {
+        const q = list[n], lx = 4 * d.i[q] - HALF, ly = 4 * d.j[q] - HALF, wx = 4 * d.len[q], wy = 4 * d.rows[q];
+        let bottom = d.bottom[q], top = d.top[q];
+        if (t && c.k > 1) {
+          const shift = lod(lx + wx / 2, ly + wy / 2) - lodAt(lx + wx / 2, ly + wy / 2, 1);
+          top += shift;
+          bottom = Math.min(bottom + shift, Math.min(lod(lx, ly), lod(lx + wx, ly), lod(lx, ly + wy), lod(lx + wx, ly + wy)) - 32);
+        }
+        bottom = Math.max(0, Math.min(65534, Math.floor(bottom)));
+        const o = n * BB;
+        f[o / 4] = c.cx + lx; f[o / 4 + 1] = c.cy + ly;
+        u16[o / 2 + 4] = bottom; u16[o / 2 + 5] = Math.max(bottom + 1, Math.min(65535, Math.round(top)));
+        u8[o + 12] = d.len[q]; u8[o + 13] = d.rows[q]; u8[o + 14] = d.flags[q]; u8[o + 15] = Math.floor(hash(d.i[q] + 4096 * c.q, d.j[q] + 4096 * c.r, 11) * 256);
+      }
+      return out;
+    }
+    // A new buildings version for a layout: its share (posted), then the instances of the regions built before it
+    // came, nearest first (the rest come with their regions).
+    async function bplan(p) {
+      const bl = blayout(p);
+      self.postMessage({ type: 'blayout', serial: p.serial, ...bl });
+      const done = p.chunks.filter(c => c.built).sort((a, b) => a.dc - b.dc);
+      for (const c of done) {
+        if (plan !== p || p.bver !== bl.ver) return;
+        if (c.bsent === bl.ver) continue;
+        if (!c.bruns.length) { c.bsent = bl.ver; continue; }
+        const t = await tile(c.id);
+        if (plan !== p || p.bver !== bl.ver) return;
+        if (c.bsent === bl.ver) continue;
+        const data = binst(c, t, p);
+        c.bsent = bl.ver;
+        self.postMessage({ type: 'bchunk', serial: p.serial, bver: bl.ver, boff: c.boff, data }, [data]);
+      }
+    }
+
     // The layout for a region: every land region within R_MAX, by band (level of detail) and
     // bearing sector, with exact offsets; then the sea plane.
     function layout(zone, sea, serial) {
@@ -653,10 +842,21 @@
             continue;
           }
           if (c.sea) m = seaPlane(p);
-          let tex = null;
-          if (!c.sea) { const t = await tile(c.id); if (plan !== p) break; m = mesh(c, t, p.sea, false); if (t && c.layer >= 0) tex = detail(c, t, p.sea, p.light); }
-          self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, tex, ms: performance.now() - b0, left: p.left },
-            tex ? [m.vertices, m.indices.buffer, tex.data] : [m.vertices, m.indices.buffer]);
+          let tex = null, bi = null;
+          if (!c.sea) {
+            const t = await tile(c.id);
+            if (plan !== p) break;
+            m = mesh(c, t, p.sea, false);
+            if (t && c.layer >= 0) tex = detail(c, t, p.sea, p.light);
+            // Its buildings (1.5.0), if the layout has them.
+            if (bdata && p.bver && c.bruns && c.bsent !== p.bver) { if (c.bruns.length) bi = binst(c, t, p); c.bsent = p.bver; }
+            c.built = true;
+          }
+          const list = [m.vertices, m.indices.buffer];
+          if (tex) list.push(tex.data);
+          if (bi) list.push(bi);
+          self.postMessage({ type: 'chunk', serial: p.serial, voff: c.voff, ioff: c.ioff, vertices: m.vertices, indices: m.indices, tex, ms: performance.now() - b0, left: p.left,
+            binst: bi, boff: c.boff, bver: p.bver }, list);
         }
       } catch (err) {
         self.postMessage({ type: 'error', message: String(err && err.message || err) });
@@ -670,9 +870,11 @@
         if (msg.type === 'view') {
           up = !!msg.up;
           if (Number.isFinite(msg.bearing)) bearing = msg.bearing;
-          if (up) pump();
+          if (up) { pump(); loadBuildings(); }
         } else if (msg.type === 'zone') {
           base = msg.base;
+          if (msg.realm !== brealm) { brealm = typeof msg.realm === 'string' ? msg.realm : ''; bdata = null; bTried = 0; }
+          bbase = msg.bbase || '';
           if (!index) { const res = await fetch(base + 'index.json'); index = res.ok ? await res.json() : { regions: {} }; biomes = biomeTable(index); }
           if (msg.maxLayers > 0) maxLayers = msg.maxLayers;
           plan = layout(msg.zone, msg.sea, msg.serial);
@@ -683,6 +885,9 @@
             bands: plan.bands.map((B, i) => ({ first: B.first, count: B.count, sectors: B.sectors, dmin: B.dmin, chunks: B.chunks, cls: CLASS_OF_BAND[i] })) });
           // The noise texture, once per worker (the page keeps it per GL context).
           if (!noiseSent) { noiseSent = true; const t0 = performance.now(), data = noiseTexture(); self.postMessage({ type: 'noise', n: NOISE_N, data: data.buffer, ms: performance.now() - t0 }, [data.buffer]); }
+          // Buildings: the share of this layout now if they are here, else read them.
+          if (bdata) bplan(plan).catch(err => self.postMessage({ type: 'error', message: 'buildings: ' + String(err && err.message || err) }));
+          loadBuildings();
           if (up) pump();
         }
       } catch (err) {
@@ -712,7 +917,20 @@
       } else if (m.type === 'chunk') {
         if (!L || m.serial !== L.serial) return;
         L.pending.push(m); L.done++; stats.built = L.done; stats.buildMs += m.ms;
+        if (m.binst && L.bl && L.bl.ver === m.bver) L.bl.pending.push({ boff: m.boff, data: m.binst });
         if (!stats.firstChunkMs) stats.firstChunkMs = Math.round(performance.now() - L.asked);
+        idle();
+      } else if (m.type === 'blayout') {
+        // A buildings version for this layout: its own instance buffer (the old one goes), filled as regions come.
+        if (!L || m.serial !== L.serial || !L.ready) return;
+        freeBuildings(L);
+        L.bl = { ver: m.ver, total: m.total, bands: m.bands, pending: [], gpu: null, upl: 0 };
+        stats.buildings = m.total; stats.buildingsLeftOut = m.left; stats.buildingsUploaded = 0; stats.buildingsReadyMs = 0;
+        stats.buildingsAt = m.at ? new Date(m.at).toISOString() : '';
+        idle();
+      } else if (m.type === 'bchunk') {
+        if (!L || m.serial !== L.serial || !L.bl || L.bl.ver !== m.bver) return;
+        L.bl.pending.push(m);
         idle();
       } else if (m.type === 'noise') {
         state.noise = { n: m.n, data: new Uint8Array(m.data) }; stats.noiseMs = Math.round(m.ms);
@@ -738,7 +956,21 @@
     stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0; stats.treesReadyMs = 0;
     let maxLayers = 256;
     try { maxLayers = state.gl.getParameter(state.gl.MAX_ARRAY_TEXTURE_LAYERS) || 256; } catch {}
-    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: state.layout.seaZ, serial: state.layout.serial, maxLayers, light });
+    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: state.layout.seaZ, serial: state.layout.serial, maxLayers, light, realm: realm(), bbase: BUILD_BASE });
+  }
+  // The game page's realm (its own runtime config: eu, na, ap, ...), '' if unknown: the buildings are per realm.
+  function realm() {
+    try { const r = window.BROWSERLANDS_RUNTIME && window.BROWSERLANDS_RUNTIME.realm; return typeof r === 'string' && /^[a-z]{2,8}$/.test(r) ? r : ''; } catch { return ''; }
+  }
+  // Once a page: tells the app the realm (a HEAD request for its buildings), so it can fetch them before the
+  // telescope first goes up. Nothing is read.
+  function primeBuildings() {
+    if (state.primed) return;
+    const r = realm();
+    if (!r) return;
+    state.primed = true;
+    stats.buildingsRealm = r;
+    try { fetch(BUILD_BASE + r + '.bin', { method: 'HEAD' }).catch(() => {}); } catch {}
   }
   // The worker builds only while the telescope is up; it hears where the view points.
   function view(up, bearing) {
@@ -1038,10 +1270,56 @@ void main(){
  v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
  v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
 
-  // Starts the compiles and links (terrain and trees); finishGl checks them (it waits if they are not done).
+  // Buildings (1.5.0): one instance a run of 4 m columns (x, y of its south-west corner in world metres; bottom and
+  // top in game units; cells along x and y; flags; a shade), 18 vertices: the x side and the y side that face the
+  // eye (none while the eye is between that pair) and the top, picked by gl_VertexID; corners worked out, not
+  // looked up (no constant arrays indexed per vertex). A roof wedge (flag 8) lowers the top's low edge by up to 2 m (the way the roof rises: flags >> 4 & 3,
+  // +x, +y, -x, -y), so the top is the roof's slope and its sides follow. Colours: the sides by the body's material,
+  // the top by the top piece's (a floor, a flat roof or a roof). The fragment shader is the trees'.
+  //   Faces 0-4: south, east, north, west, top; a face's corners (u, w): (0,0) (1,0) (1,1) (0,1).
+  // Full-light colours (as the game's meshes give them; the light and haze come after): wood and stone sides, a wood
+  // and a stone floor (or foundation) top, wood and stone roofs. Measured from a real base's mesh colours near
+  // explore-p20-m11 (Dec 10; walls, floors and the six roof kits averaged by area).
+  const BLD_COLOUR = [[136, 93, 55], [120, 126, 109], [125, 92, 57], [124, 129, 111], [146, 92, 54], [140, 132, 100]];
+  const BLD_VS = () => `#version 300 es
+precision highp float;precision highp int;
+in vec2 a_b0;in uvec2 a_b1;in uvec4 a_b2;uniform vec2 u_eye;
+uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
+uniform vec4 u_light;uniform vec3 u_sun;
+out float v_h;out vec3 v_rgb;out float v_dif;out float v_lit;out vec2 v_xy;out vec2 v_c;out float v_skip;
+const vec3 BC[6]=vec3[6](${BLD_COLOUR.map(c => `vec3(${c.map(v => v.toFixed(1)).join(',')})`).join(',')});
+void main(){
+ uint fl=a_b2.z;
+ if(a_b2.x==0u){gl_Position=vec4(2.0,2.0,2.0,1.0);v_h=0.0;v_rgb=vec3(0.0);v_dif=0.0;v_lit=0.0;v_xy=vec2(0.0);v_c=vec2(0.0);v_skip=1.0;return;}
+ float lx=float(a_b2.x)*4.0,ly=float(a_b2.y)*4.0,zb=float(a_b1.x),zt=float(a_b1.y);
+ vec2 o=a_b0-u_origin;int s=gl_VertexID/6;
+ int f=s==2?4:s==0?(u_eye.x<o.x?3:u_eye.x>o.x+lx?1:-1):(u_eye.y<o.y?0:u_eye.y>o.y+ly?2:-1);
+ if(f<0){gl_Position=vec4(2.0,2.0,2.0,1.0);v_h=0.0;v_rgb=vec3(0.0);v_dif=0.0;v_lit=0.0;v_xy=vec2(0.0);v_c=vec2(0.0);v_skip=1.0;return;}
+ int q=gl_VertexID%6;q=q<3?q:q==3?0:q-1;float u=(q==1||q==2)?1.0:0.0,w=q>=2?1.0:0.0;
+ vec3 c=f==0?vec3(u,0.0,w):f==1?vec3(1.0,u,w):f==2?vec3(1.0-u,1.0,w):f==3?vec3(0.0,1.0-u,w):vec3(u,w,1.0);
+ bool wedge=(fl&8u)!=0u;uint dir=(fl>>4u)&3u;
+ float rise=wedge?min(32.0,zt-zb):0.0;
+ float k=dir==0u?c.x:dir==1u?c.y:dir==2u?1.0-c.x:1.0-c.y;
+ float z=c.z<0.5?zb:zt-rise*(1.0-k);
+ vec2 xy=o+vec2(c.x*lx,c.y*ly);
+ float dist=dot(u_D,vec3(xy,1.0));
+ float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,z,1.0));
+ float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
+ gl_Position=vec4(2.0*cx/u_size.x-dist,2.0*cy/u_size.y-dist,0.0,dist);
+ v_h=z;v_xy=xy;v_skip=1.0;v_c=vec2(0.0);
+ vec3 n=f==0?vec3(0.0,-1.0,0.0):f==1?vec3(1.0,0.0,0.0):f==2?vec3(0.0,1.0,0.0):f==3?vec3(-1.0,0.0,0.0):vec3(0.0,0.0,1.0);
+ if(f==4&&wedge){vec2 d=dir==0u?vec2(1.0,0.0):dir==1u?vec2(0.0,1.0):dir==2u?vec2(-1.0,0.0):vec2(0.0,-1.0);
+  n=normalize(vec3(-d*(rise/16.0)/((dir&1u)==0u?lx:ly),1.0));}
+ int ci=f<4?int(fl&1u):(fl&2u)!=0u?4+int((fl>>2u)&1u):2+int((fl>>2u)&1u);
+ v_rgb=BC[ci]*(0.92+0.16*float(a_b2.w)/255.0);
+ v_dif=clamp(dot(n,u_light.xyz)*(1.0-0.5*u_light.w)+0.5*u_light.w+0.5,0.0,1.0);
+ v_lit=clamp((dot(n,u_sun)*0.75+0.25+0.5)*255.0,1.0,255.0);}`;
+
+  // Starts the compiles and links (terrain, trees and buildings); finishGl checks them (it waits if they are not done).
   function setupGl(gl, depth) {
-    const g = { prog: gl.createProgram(), tree: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
-    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)]]) {
+    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {}, depth,
+      par: gl.getExtension('KHR_parallel_shader_compile') };
+    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)]]) {
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const sh = gl.createShader(type);
         gl.shaderSource(sh, src); gl.compileShader(sh);
@@ -1052,18 +1330,19 @@ void main(){
     return g;
   }
   function finishGl(gl, g) {
-    for (const prog of [g.prog, g.tree]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    for (const prog of [g.prog, g.tree, g.bld]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = g.sh.map(sh => gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(sh)).join(' ');
       throw Error(log.trim() ? 'far-terrain shader: ' + log : 'far-terrain link: ' + gl.getProgramInfoLog(prog));
     }
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
-    for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); }
+    for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); g.bu[name] = gl.getUniformLocation(g.bld, name); }
     for (const name of ['a_p', 'a_c', 'a_n', 'a_l', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
     // The detail textures sit on a unit the game never uses (it uses 0 to 5).
     gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.uniform1i(g.u.u_ntx, NOISE_UNIT); gl.useProgram(null);
     g.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     for (const name of ['a_t0', 'a_t1', 'a_t2']) g.ta[name] = gl.getAttribLocation(g.tree, name);
+    for (const name of ['a_b0', 'a_b1', 'a_b2']) g.ba[name] = gl.getAttribLocation(g.bld, name);
     g.ready = true;
   }
   // The trees' instance buffer and VAO (the attribute offsets are set per draw: WebGL 2 has no
@@ -1147,7 +1426,39 @@ void main(){
       } catch {}
     }
     if (T && T.gl && !T.gl.isContextLost()) { try { T.gl.deleteBuffer(T.buf); T.gl.deleteVertexArray(T.vao); } catch {} }
+    freeBuildings(L);
     if (L) { L.gpu = null; L.trees = null; }
+  }
+  // The buildings' instance buffer of a layout (its version stays, to be allocated again).
+  function freeBuildings(L) {
+    const B = L && L.bl && L.bl.gpu;
+    if (B && !B.gl.isContextLost()) { try { B.gl.deleteBuffer(B.buf); B.gl.deleteVertexArray(B.vao); } catch {} }
+    if (B) stats.gpuBytes -= B.bytes;
+    if (L && L.bl) { L.bl.gpu = null; L.bl.upl = 0; }
+  }
+  // The buildings' instance buffer, zero-filled (a zero instance draws nothing) until each region's come.
+  function allocateBuildings(gl, g, L) {
+    const B = L.bl, vao = gl.createVertexArray(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, Math.max(1, B.total) * BUILD_BYTES, gl.STATIC_DRAW);
+    for (const name of ['a_b0', 'a_b1', 'a_b2']) { gl.enableVertexAttribArray(g.ba[name]); gl.vertexAttribDivisor(g.ba[name], 1); }
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    B.gpu = { gl, vao, buf, bytes: Math.max(1, B.total) * BUILD_BYTES };
+    stats.gpuBytes += B.gpu.bytes;
+  }
+  // Uploads the regions' buildings that came (they are small: all at once).
+  function uploadBuildings(gl, L) {
+    const B = L.bl;
+    if (!B || !B.gpu || !B.pending.length) return false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, B.gpu.buf);
+    for (const m of B.pending) { gl.bufferSubData(gl.ARRAY_BUFFER, m.boff * BUILD_BYTES, new Uint8Array(m.data)); B.upl += m.data.byteLength / BUILD_BYTES; }
+    B.pending = [];
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    stats.buildingsUploaded = B.upl;
+    if (B.upl >= B.total && !stats.buildingsReadyMs) stats.buildingsReadyMs = Math.round(performance.now() - L.asked);
+    return true;
   }
   // The noise texture (from the worker): tiling, mipmapped, anisotropic, on unit NOISE_UNIT; kept
   // with the program (a new context makes both again).
@@ -1223,7 +1534,7 @@ void main(){
   // ---------------------------------------------------------------- idle time
   // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
   function noteGl(gl, depth) {
-    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); state.gl.deleteProgram(state.glData.bld); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
     if (state.layout) { freeGpu(state.layout); if (state.layout.ready) state.layout.pending = []; state.asked = ''; }
     state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
     idle();
@@ -1243,7 +1554,7 @@ void main(){
     if (!state.glData) { state.glData = setupGl(gl, state.depth); idle(); return; }
     const g = state.glData;
     if (!g.ready) {
-      if (g.par && !(gl.getProgramParameter(g.prog, g.par.COMPLETION_STATUS_KHR) && gl.getProgramParameter(g.tree, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
+      if (g.par && ![g.prog, g.tree, g.bld].every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
       if (!program(gl)) return;
     }
     const L = state.layout;
@@ -1252,6 +1563,8 @@ void main(){
     if (state.noise && !g.noiseTex) { noiseTexture(gl, g, state.noise); if (telescopeUp()) wantRedraw(); }
     let shown = uploadSome(gl, L);
     if (L.treesPending) { allocateTrees(gl, g, L); shown = true; }
+    if (L.bl && !L.bl.gpu) allocateBuildings(gl, g, L);
+    if (uploadBuildings(gl, L)) shown = true;
     if (shown && telescopeUp()) wantRedraw();
     if (L.pending.length) idle();
   }
@@ -1279,6 +1592,7 @@ void main(){
   function draw(gl, framePtr, depth) {
     state.stopped = false;
     if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
+    if (!state.primed) primeBuildings();
     const up = telescopeUp();
     if (!up) { if (state.telescopeWas) { state.telescopeWas = false; view(false, state.lastBearing); } return; }
     const now = performance.now();
@@ -1331,8 +1645,20 @@ void main(){
     let calls = 0, drawn = 0;
     const range = (first, count) => { if (count > 0) { gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); calls++; drawn += count; } };
     const step = 2 * Math.PI / SECTORS;
-    for (const B of L.bands) {
-      if (!B.count) continue;
+    // Per band: the spans of bearing sectors in view ([first, last] sector), the buildings' too.
+    const spans = L.bands.map(B => {
+      if (!B.count) return [];
+      const margin = (rE + 850) / B.dmin >= 1 ? Math.PI : Math.asin((rE + 850) / B.dmin);
+      const hw = half + margin;
+      if (hw >= Math.PI * 0.97) return [[0, SECTORS - 1]];
+      const s0 = Math.floor((ac - hw + Math.PI) / step), s1 = Math.floor((ac + hw + Math.PI) / step);
+      if (s1 - s0 + 1 >= SECTORS) return [[0, SECTORS - 1]];
+      if (s0 < 0) return [[s0 + SECTORS, SECTORS - 1], [0, s1]];
+      if (s1 >= SECTORS) return [[s0, SECTORS - 1], [0, s1 - SECTORS]];
+      return [[s0, s1]];
+    });
+    L.bands.forEach((B, bi) => {
+      if (!B.count) return;
       if (B.cls !== boundCls) {
         // This band's detail texture array.
         boundCls = B.cls;
@@ -1343,23 +1669,63 @@ void main(){
           gl.activeTexture(gl.TEXTURE0 + TEX_UNIT); gl.bindTexture(gl.TEXTURE_2D_ARRAY, T.t);
         }
       }
-      const margin = (rE + 850) / B.dmin >= 1 ? Math.PI : Math.asin((rE + 850) / B.dmin);
-      const hw = half + margin;
-      if (hw >= Math.PI * 0.97) { range(B.first, B.count); continue; }
-      let s0 = Math.floor((ac - hw + Math.PI) / step), s1 = Math.floor((ac + hw + Math.PI) / step);
-      if (s1 - s0 + 1 >= SECTORS) { range(B.first, B.count); continue; }
-      const sec = B.sectors, span = (a, b) => range(sec[a], sec[b + 1] - sec[a]);
-      if (s0 < 0) { span(s0 + SECTORS, SECTORS - 1); span(0, s1); }
-      else if (s1 >= SECTORS) { span(s0, SECTORS - 1); span(0, s1 - SECTORS); }
-      else span(s0, s1);
-    }
+      for (const [a, b] of spans[bi]) range(B.sectors[a], B.sectors[b + 1] - B.sectors[a]);
+    });
     gl.uniform1i(g.u.u_sea, 1); gl.uniform1i(g.u.u_tex, 0);
     range(L.sea.first, L.sea.count);
     gl.bindVertexArray(null);
     gl.activeTexture(prevUnit);
     stats.draws++; stats.calls = calls; stats.drawnTris = drawn / 3;
-    stats.treeCalls = 0; stats.drawnTrees = 0;
+    stats.treeCalls = 0; stats.drawnTrees = 0; stats.buildingCalls = 0; stats.drawnBuildings = 0;
+    if (L.bl && L.bl.gpu && L.bl.upl) drawBuildings(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
     if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+  }
+  // The uniforms the trees' and the buildings' programs share with the land's (u: that program's locations).
+  function common(gl, u, L, p, size, f32, i32, f, sky) {
+    gl.uniform2f(u.u_size, size[0], size[1]);
+    gl.uniform2f(u.u_ofs, size[2], size[3]);
+    gl.uniform3f(u.u_P0, p.P0[0], p.P0[1], p.P0[2]);
+    gl.uniform4f(u.u_P1, p.P1[0], p.P1[1], p.P1[2], p.P1[3]);
+    gl.uniform3f(u.u_D, p.D[0], p.D[1], p.D[2]);
+    gl.uniform2f(u.u_origin, L.origin[0], L.origin[1]);
+    gl.uniform4f(u.u_light, f32[f + 13], f32[f + 14], f32[f + 15], f32[f + 16]);
+    gl.uniform3f(u.u_sun, f32[f + 17], f32[f + 18], f32[f + 19]);
+    gl.uniform1i(u.u_flip, i32[f + 30]);
+    gl.uniform2f(u.u_eye, p.E[0], p.E[1]);
+    gl.uniform2f(u.u_fade, FADE_AIR, FADE_TO);
+    gl.uniform3f(u.u_sky, sky[0], sky[1], sky[2]);
+  }
+  // The buildings: the land's bands and sectors in view (spans), one instanced draw per run of instances (abutting
+  // ranges joined; the attribute offsets move per draw: WebGL 2 has no base instance).
+  function drawBuildings(gl, g, L, p, spans, size, f32, i32, f, sky) {
+    const B = L.bl, ranges = [];
+    B.bands.forEach((band, bi) => {
+      if (!band.count || !spans[bi]) return;
+      for (const [a, b] of spans[bi]) {
+        const first = band.sectors[a], count = band.sectors[b + 1] - first;
+        if (count <= 0) continue;
+        const last = ranges[ranges.length - 1];
+        if (last && last[0] + last[1] === first) last[1] += count; else ranges.push([first, count]);
+      }
+    });
+    if (!ranges.length) return;
+    gl.useProgram(g.bld);
+    common(gl, g.bu, L, p, size, f32, i32, f, sky);
+    gl.bindVertexArray(B.gpu.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, B.gpu.buf);
+    const a = g.ba;
+    let calls = 0, drawn = 0;
+    for (const [first, count] of ranges) {
+      const o = first * BUILD_BYTES;
+      gl.vertexAttribPointer(a.a_b0, 2, gl.FLOAT, false, BUILD_BYTES, o);
+      gl.vertexAttribIPointer(a.a_b1, 2, gl.UNSIGNED_SHORT, BUILD_BYTES, o + 8);
+      gl.vertexAttribIPointer(a.a_b2, 4, gl.UNSIGNED_BYTE, BUILD_BYTES, o + 12);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, count);
+      calls++; drawn += count;
+    }
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    stats.buildingCalls = calls; stats.drawnBuildings = drawn;
   }
   // The trees: the bearing sectors whose stretch of the tree ring is in view from the eye, in runs.
   function drawTrees(gl, g, L, p, ac, half, size, f32, i32, f, sky) {
@@ -1374,18 +1740,7 @@ void main(){
     if (!vis.includes(true)) return;
     const u = g.tu;
     gl.useProgram(g.tree);
-    gl.uniform2f(u.u_size, size[0], size[1]);
-    gl.uniform2f(u.u_ofs, size[2], size[3]);
-    gl.uniform3f(u.u_P0, p.P0[0], p.P0[1], p.P0[2]);
-    gl.uniform4f(u.u_P1, p.P1[0], p.P1[1], p.P1[2], p.P1[3]);
-    gl.uniform3f(u.u_D, p.D[0], p.D[1], p.D[2]);
-    gl.uniform2f(u.u_origin, L.origin[0], L.origin[1]);
-    gl.uniform4f(u.u_light, f32[f + 13], f32[f + 14], f32[f + 15], f32[f + 16]);
-    gl.uniform3f(u.u_sun, f32[f + 17], f32[f + 18], f32[f + 19]);
-    gl.uniform1i(u.u_flip, i32[f + 30]);
-    gl.uniform2f(u.u_eye, ex, ey);
-    gl.uniform2f(u.u_fade, FADE_AIR, FADE_TO);
-    gl.uniform3f(u.u_sky, sky[0], sky[1], sky[2]);
+    common(gl, u, L, p, size, f32, i32, f, sky);
     gl.bindVertexArray(T.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, T.buf);
     const a = g.ta;
@@ -1415,7 +1770,7 @@ void main(){
     state.worker = null; state.asked = ''; state.layout = null;
     if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
+    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();

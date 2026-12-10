@@ -208,14 +208,15 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.4.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.5.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
   it and, in the first 1.2 km past the square, low instanced trees on the true ground; the engine
   fits glyphs, haze and light to it like any other mesh face. The far edge melts into the sky. A
   worker builds the land and trees only while the telescope is up; each frame draws only the bearing
-  sectors in view. Details of each version below.
+  sectors in view. Since 1.5.0 also the players' buildings of the other regions, from the wiki's
+  public map feed, which the app fetches (hourly at most) and bakes. Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
@@ -390,6 +391,39 @@ the game's own JavaScript loops, and are upper bounds.
     so it turns with the land (checked turning in the telescope; walking not checked).
   - **Cost** (timer queries around the draw, 1.3.0 and 1.4.0 switched every 30 frames, 600 frames
     each, two runs per view): forest view median 0.044 → 0.055 ms, mountain view 0.037 → 0.061 ms.
+- **Buildings (10 Dec 2026, version 1.5.0):** towns of the other regions were missing: a far
+  hillside with a town on it showed bare land (tallest base in reach, Raven Bracken Heights
+  next door, 74 m).
+  - **Data:** the wiki's public map feed (`wiki.asciilands.io/api/map?realm=`), one per realm:
+    every placed piece with region, type, region-local x, y, height above its base's floor, yaw;
+    about hourly; `?since=` answers 204 when nothing is new. Full description in
+    `builtin-mods/far-terrain/BUILDINGS.md`.
+  - **App side:** `src/far-buildings.js` in the main process, not a mod permission. The realm is
+    the game page's `BROWSERLANDS_RUNTIME.realm` (page.js sends one HEAD request for
+    `asciiwraps-theme://mod/far-terrain/buildings/<realm>.bin`; the app fetches only that realm).
+    At most once an hour while the app runs, at start only if the copy is over an hour old;
+    `?since=`; back-off 1, 2, 4, 8 h on errors; generic User-Agent, no cookies, no personal data.
+    Raw and baked copies per realm in `<user data>/far-buildings/`; offline: the copy; no copy: no
+    buildings. The bake (`src/far-buildings-bake.js`) runs in a `worker_threads` worker: bases
+    grouped, each piece on the highest shipped-tile ground near it (a single floor per base had
+    hillside towns up to 500 m), walls, floors, roofs, foundations, town halls and stalls on 4 m
+    columns, joined into runs with a class (wood/stone body, top) and a roof slope. EU: 489,948
+    pieces used, 21,217 bases, 109,300 runs, 0.53 MB deflated, 1.4 s. `src/mods.js` serves it on
+    the data folder's terms (game page, only while far-terrain's game code runs), the only such
+    route.
+  - **Drawn (page.js):** instanced boxes with roof wedges in the land's own band and sector order,
+    the trees' fragment shader (haze, fog depth, sky fade, square discard), the game's mesh-face
+    light, colours measured from a real base's meshes near 20,-11. Runs under the far canopy are
+    left out past the first ring; from 3.5 km a region's runs go on 8 m cells (16 m past 15 km).
+    Each run is put on its region's level of detail of the ground. Nothing in `GetTerrainHeightAt`
+    or other wasm calls; `far-terrain-trial` untouched.
+  - **Cost** (timer queries, buildings on/off every 30 frames, 1,200 frames each, region 20,-11):
+    toward Raven Bracken Heights 0.051 → 0.076 ms (13,300 boxes), south 0.085 → 0.107 ms mean.
+    The first build (all five faces, no far coarsening: 20,800 boxes) had median 0.097 ms but one
+    frame in ten at 0.3 to 1.5 ms (mean 0.209); two faces and the top, and fewer far boxes, took the
+    spikes away. Far coarsening changed 320 of 1.9 million pixels in that view.
+  - **Not tested:** other realms than EU (the code takes any `[a-z]{2,8}`), a feed update arriving
+    while playing (the hourly path is covered by tests with a mocked fetch only), night.
 
 ## Checked and dropped
 

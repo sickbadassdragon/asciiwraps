@@ -13,7 +13,9 @@
    (scripts/builtin-mods-tests.js: each mod parses, LEGACY_SETTINGS, off
    keys, and every ported patch byte-identical to the old built-in list; with
    ASCIIWRAPS_CLIENT_DIR set, also against the game's client scripts there),
-   the recommended settings tests
+   the far buildings tests (scripts/far-buildings-tests.js: far-terrain's
+   bake of the wiki's map feed and its fetch schedule and cache, with a
+   mocked fetch), the recommended settings tests
    (scripts/recommend-tests.js: the preset, glyph density and resolution
    rules, and the GPU type) and the uninstaller tests
    (scripts/uninstall-tests.js: checkTarget's refusals, shipped-files.json
@@ -81,10 +83,12 @@ try {
   console.log(`recommended settings tests: ${recommended.passed} passed, ${recommended.failed} failed`);
   const uninstall = require('./uninstall-tests.js').run();
   console.log(`uninstaller tests: ${uninstall.passed} passed, ${uninstall.failed} failed`);
+  const farBuildings = await require('./far-buildings-tests.js').run();
+  console.log(`far buildings tests: ${farBuildings.passed} passed, ${farBuildings.failed} failed`);
   const google = require('./google-signin-tests.js').run();
   for (const s of google.skipped) console.log('google sign-in tests: skipped ' + s);
   console.log(`google sign-in tests: ${google.passed} passed, ${google.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || google.failed ? 1 : 0);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || google.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);

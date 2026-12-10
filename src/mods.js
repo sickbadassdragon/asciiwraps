@@ -376,7 +376,7 @@ function setFrameCap(value) {
 // optimizations... opens it).
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once
-// scriptmods.js: { activePatches(), perfOffKeys(), dataFile() } (setGameMods).
+// scriptmods.js: { activePatches(), perfOffKeys(), dataFile(), gameCodeRuns() } (setGameMods).
 let gameMods = { activePatches: () => [], perfOffKeys: () => [] };
 // Every patch in force: the mods', in mod id order.
 // The app's own always-on patches (game-patches.js BUILTIN_PATCHES), then the mods'.
@@ -821,11 +821,25 @@ function serveThemeAudio() {
 // and checked against the mod's signature at start (scriptmods.dataFile), so
 // a file changed on disk afterwards is never served. GET and HEAD only.
 const modDataStats = { requests: 0, bytes: 0, refused: 0 };
+// far-buildings.js's instance (main.js, setFarBuildings): request(realm) -> { bytes, etag } | null.
+let farBuildings = { request: () => null };
+const setFarBuildings = fb => { if (fb && typeof fb.request === 'function') farBuildings = fb; };
 function serveModData(request, rel, refuse) {
   const parts = rel.split('/');
   if (parts.length !== 4 || (request.method !== 'GET' && request.method !== 'HEAD')) { modDataStats.refused++; return refuse(404); }
   const origin = request.headers.get('origin');
   if (origin && !isGamePage(origin + '/play')) { modDataStats.refused++; return refuse(403); }
+  // far-terrain's buildings (far-buildings.js): asciiwraps-theme://mod/far-terrain/buildings/<realm>.bin, baked by
+  // the app from the wiki's map feed; only for far-terrain, only while its game code runs. Not a data folder file.
+  if (parts[1] === 'far-terrain' && parts[2] === 'buildings') {
+    const m = /^([a-z]{2,8})\.bin$/.exec(parts[3]);
+    let got = null;
+    try { got = m && gameMods.gameCodeRuns && gameMods.gameCodeRuns('far-terrain') ? farBuildings.request(m[1]) : null; } catch { got = null; }
+    if (!got) { modDataStats.refused++; return refuse(404); }
+    modDataStats.requests++; modDataStats.bytes += got.bytes.length;
+    return new Response(request.method === 'HEAD' ? null : got.bytes, { status: 200, headers: {
+      'Content-Type': 'application/octet-stream', 'Content-Length': String(got.bytes.length), 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ETag: got.etag } });
+  }
   let bytes = null;
   try { bytes = gameMods.dataFile ? gameMods.dataFile(parts[1], parts[2], parts[3]) : null; } catch { bytes = null; }
   if (!bytes) { modDataStats.refused++; return refuse(404); }
@@ -1312,7 +1326,7 @@ module.exports = {
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout, setStateFeed,
   packState, setSoundPack, rescan,
   setFrameCap, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
-  setGameMods, gameModsChanged,
+  setGameMods, gameModsChanged, setFarBuildings,
   setDefaultTheme, MIN_FRAME_CAP,
   diagnostics,
 };

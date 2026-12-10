@@ -1175,6 +1175,21 @@ if (!app.requestSingleInstanceLock()) {
     mods.setThemeListener(themeChanged);
     scriptmods.init({ mods, getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null) });
     scriptmods.onChange(() => { Menu.setApplicationMenu(buildMenu()); launcherChanged(); });
+    // far-terrain's far buildings: the wiki's map feed of the player's realm, fetched and baked here (far-buildings.js),
+    // served to the mod's page only (mods.js). Nothing is fetched while far-terrain's game code does not run.
+    {
+      const farBuildings = require('./far-buildings.js').create({
+        dir: path.join(paths.userData, 'far-buildings'),
+        runs: () => scriptmods.gameCodeRuns('far-terrain'),
+        tiles: () => {
+          const index = scriptmods.dataFile('far-terrain', 'tiles', 'index.json');
+          return index ? { index, file: name => scriptmods.dataFile('far-terrain', 'tiles', name) } : null;
+        },
+      });
+      mods.setFarBuildings(farBuildings);
+      farBuildings.start();
+      app.on('will-quit', () => farBuildings.stop());
+    }
     Menu.setApplicationMenu(buildMenu());
     registerLauncherIpc();
     // The launcher first; Play opens the game. Closing the launcher without

@@ -1,0 +1,155 @@
+# Far-terrain buildings (1.5.0)
+
+The players' bases of the other regions, drawn in the telescope with the far
+land. The terrain tiles are in TILES.md; this file covers the buildings: where
+they come from, how the app fetches and bakes them, the baked format, and how
+page.js draws them.
+
+## The feed
+
+`https://wiki.asciilands.io/api/map?realm=<realm>` (public, no sign-in) gives
+one JSON object per realm:
+
+    { realm, recordedAt, pieces, zones: [[id, name, biome, q, r, count, at], ...],
+      types: [67 type names], s: [zoneIdx, typeIdx, x, y, z, yawDeg, ...] }
+
+x and y are region-local metres (the tile frame: (0, 0) is the region's
+centre), z is metres above the base's floor (storeys of 6 m), yaw in degrees.
+A piece's position is its centre; its base stands at z. No colours, no
+absolute heights. `&since=<recordedAt>` answers 204 when nothing is newer.
+New data comes about once an hour; a realm is about 2.4 MB with brotli.
+
+## Fetching (the app: src/far-buildings.js)
+
+- **Only the app fetches**, in the main process, never the game page or the
+  mod's script. Mods get no network permission: page.js reads the baked file
+  through the mod data scheme, at
+  `asciiwraps-theme://mod/far-terrain/buildings/<realm>.bin`, served (by
+  src/mods.js) only to the game page, only while far-terrain's game code runs.
+  It is the only route of its kind and only for this mod.
+- **Realm:** the game page's own `BROWSERLANDS_RUNTIME.realm` (`eu`, `na`,
+  `ap`; checked in-game: the realm picker's ids are the same). page.js sends a
+  HEAD request for `<realm>.bin` once per page load, which tells the app the
+  realm; only that realm is ever fetched (`/^[a-z]{2,8}$/`).
+- **Schedule:** at most once an hour while the app runs; at start once (15 s
+  after it) if the cached copy is over an hour old. With a copy it asks
+  `&since=<recordedAt>` (204: nothing new). Errors back off 1, 2, 4, 8 h (then
+  8 h). The request sends a plain generic User-Agent
+  (`Mozilla/5.0 (compatible; far-terrain)`), no cookies (`credentials: 'omit'`),
+  no personal data; a 120 s timeout.
+- **Cache:** `<user data>/far-buildings/`: `<realm>.json.br` (the raw feed,
+  brotli), `<realm>.ftb` (baked), `state.json` (realm, recordedAt, last try,
+  last success, failures, bake version, tiles key). Written atomically.
+  Offline or a failed fetch: the cached copy. No copy: no buildings. A new
+  bake version or new tiles re-bake from the raw copy without a fetch.
+- **Bake** in a worker thread (src/far-buildings-bake.js, `worker_threads`
+  from the module's source, so it works from the asar), never in the main
+  thread or the render thread: EU 1.4 s.
+
+## The bake (src/far-buildings-bake.js)
+
+1. Pieces kept: foundations, floors, flat roofs, roofs (and inner/outer
+   corners), stairs, walls, window walls, doorways, gables, doors, posts,
+   town halls, market stalls. Small stations, furniture, fences, plots are
+   left out. Footprints from the piece's size and yaw (along axis
+   (cos yaw, -sin yaw)); a roof rises toward (sin yaw, cos yaw).
+2. Bases: pieces grouped by 6 m buckets (8 neighbours, union-find).
+3. Floor: per 6 m bucket the highest ground (shipped tile, 16 m points,
+   bilinear, not below sea level) under the base's ground-level pieces; a
+   piece takes the highest within one bucket (then two; else the base's).
+   A hillside town keeps each house on its own ground (a single floor per
+   base lifted some to 500 m).
+4. Columns: each footprint (shrunk 0.5 m a side) on a 4 m grid (512 x 512
+   cells a region). A cell keeps its highest top, the top piece's kind (roof,
+   wedge and its direction, stone) and the material of the highest non-roof
+   piece. Bottom: the lowest ground at its corners less 1 m. Flag *hidden*:
+   the top is under the far canopy around it (raw ground + 0.45 x canopy x
+   foliage at the 4 surrounding 16 m points, less 1 m).
+5. Runs: cells joined along x, then y (same flags, tops within 0.5 m, not
+   across a roof's rise).
+
+EU, 10 Dec feed: 613,644 pieces, 489,948 used, 21,217 bases, 517,372 cells,
+109,300 runs (33,279 with a roof slope, 10,867 hidden) in 575 regions;
+1,211,532 bytes raw, 560,923 deflated. Column heights: median 10.4 m, 90 %
+22.8 m, 99 % 31.5 m, highest 136 m. Raven Bracken Heights (21,-12): 151 bases,
+955 runs, tallest 74 m.
+
+## FTB1 (deflated)
+
+    0   'FTB1'
+    4   u16 version (BAKE_VERSION, 1)
+    8   f64 recordedAt (ms)
+    16  u32 R regions
+    20  u32 T runs
+    24  char[4] realm
+    32  R x 16 B: i16 q, i16 r, u32 first run, u32 run count, u16 bases,
+        u8 tallest (m), u8 0
+    ..  T runs, by column: u16 i[T], u16 j[T] (4 m cell from the region's
+        south-west corner), u16 bottom[T], u16 top[T] (game units, 1/16 m),
+        u8 len[T], u8 rows[T] (cells along x, y), u8 flags[T]
+
+Flags: 1 body stone, 2 top is a roof, 4 top stone, 8 roof slope (wedge),
+16-48 the slope's rise (0 +x, 1 +y, 2 -x, 3 -y), 64 hidden.
+
+## Drawing (page.js)
+
+- The worker reads the file (re-checks every 10 min; every 30 s while none
+  came), gives each region of the layout its slice of one instance buffer
+  in the land's band and bearing-sector order, and fills a slice when it
+  builds that region (nearest and in view first). Hidden runs are left out
+  past the first ring (no far trees there to stand among), runs inside the
+  game's own square always.
+- **Far coarsening:** from 3.5 km (bands 2 and 3) a region's runs are put on
+  8 m cells, past 15 km 16 m cells (a cell: the highest run's top and flags,
+  the lowest bottom), and joined again with tops within 2 m. There a 4 m cell
+  is well under a pixel even in the telescope. In the dense view it cut the
+  boxes drawn from 20,800 to 13,300, and 320 pixels of 1.9 million changed.
+- **Ground:** each run is moved onto its region's level of detail of the
+  ground (by how much that differs from the 16 m ground at its centre, the
+  mesh's own triangle split), its bottom 2 m under the lowest of its corners.
+- **Instances**, 16 B: f32 x, y (world m, south-west corner); u16 bottom, top;
+  u8 len, rows, flags, shade. Read with `vertexAttribIPointer` (integers
+  are not converted).
+- **Shader:** 18 vertices an instance: the x side and the y side that face the
+  eye and the top (a roof slope tilts the top and its normal). Lit as the game
+  lights a mesh face (its light word and sun term), colour by class:
+
+  | class                      | colour        | measured on a real base |
+  |----------------------------|---------------|-------------------------|
+  | wood side                  | 136, 93, 55   | wood walls 126-139, 81-95, 43-56 |
+  | stone side                 | 120, 126, 109 | stone walls 119-127, 126-134, 109-116 |
+  | wood top (floor)           | 125, 92, 57   | wood floors 127, 93, 57 |
+  | stone top (floor, found.)  | 124, 129, 111 | stone floors 121-127, 127-133, 109-114 |
+  | wood roof                  | 146, 92, 54   | wood roof kits 127,93,57 to 179,87,49 |
+  | stone roof                 | 140, 132, 100 | stone roof kits 121,127,109 to 178,149,72 |
+
+  Measured Dec 10 near explore-p20-m11 from the game's own mesh colours in
+  the pass (area-weighted per mesh, top- and side-facing faces apart). A
+  shade of 0.92 to 1.08 per run breaks up flat towns. The fragment shader
+  is the trees' (haze, fog depth = the map edge's, sky fade, square discard).
+- Draws: per band the land's sector spans in view, abutting ranges merged:
+  one draw call a band (5 in the dense view).
+
+## Cost (timer queries around the mod's draw)
+
+Region 20,-11, EU feed, telescope up, pitch 8, buildings on and off switched
+every 30 frames.
+
+| view | boxes drawn | off | on (median / mean) | added |
+|------|-------------|-----|--------------------|-------|
+| toward Raven Bracken Heights (yaw 30), first build: 5 faces, no coarsening | 20,815 | 0.051 | 0.097 / 0.209 (95 %: 1.15) | +0.16 mean |
+| same, 3 faces | 20,815 | 0.051 | 0.087 / 0.149 (95 %: 0.73) | +0.10 mean |
+| same, 3 faces + far coarsening (shipped) | 13,317 | 0.051 | 0.074 / 0.076 (95 %: 0.076) | +0.025 |
+| looking south (yaw 150), shipped | 13,239 | 0.085 mean | 0.089 / 0.107 | +0.022 |
+
+All in ms, 1,200 frames each (600 in the first two rows). Above about
+15,000 boxes (some 300,000 vertices) one frame in ten took 0.3 to 1.5 ms on
+this GPU; splitting into more draw calls did not help, fewer boxes did.
+
+## Not covered
+
+- Buildings inside the game's own square are the game's; the feed's for the
+  current region are never drawn.
+- Lakes, creatures, players, light at night (windows) are not drawn.
+- The feed is the wiki's (hourly); a base built since shows at the next
+  fetch.

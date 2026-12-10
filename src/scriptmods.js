@@ -442,7 +442,7 @@ function init(options) {
   modsApi = options.mods;
   getGameContents = options.getGameContents || getGameContents;
   ensureState();
-  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys, dataFile });
+  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys, dataFile, gameCodeRuns });
   scan();
   require('./mod-broker.js').register({
     scriptmods: module.exports, getGameContents, isGamePage: modsApi.isGamePage,
@@ -799,5 +799,5 @@ module.exports = {
   prepare, seedBuiltins, init, list, inspect, install, remove, setEnabled, getAllowUnsigned, setAllowUnsigned, onChange,
   confirmInstall, approvalDialog,
   preloadArgument, runnable, anyRunning, themeChanged, installablePath, trustedKeys, ModError, EXTENSION,
-  activePatches, perfOffKeys, dataFile, modsDir: modsRoot,
+  activePatches, perfOffKeys, dataFile, gameCodeRuns, modsDir: modsRoot,
 };
