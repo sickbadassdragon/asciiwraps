@@ -9,6 +9,8 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 - Each patch was switched off and on in the running game with its own comparison switch, three rounds of 6 seconds each way, in alternating order. "Before" is the patch off, "After" is the patch on, with every other patch on.
 - **Standing** rows give main-thread time in ms per second of play. The frame rate stayed at 120 fps either way, so time is the only number that moves. The baseline drifted between 560 and 690 ms/s during the run; differences under about 15 ms/s are noise.
 - **Walking** rows give frames per second. The main thread was fully busy while walking, so the frame rate is the number that moves. Differences under about 4 fps are noise.
+- **Crossing** rows give the frozen time per region crossing: the sum of all frames longer than 50 ms from just before the crossing until 3 seconds after it. The patch was switched after every second crossing, so each state has both directions.
+- The crossing, menu, creature and forge rows come from a second run that recorded frame times only, not main-thread time.
 - "No clear difference" means the rounds disagreed or the difference was inside the noise. "Not exercised" means the run never reached the situation the patch acts in.
 
 | Patch | What was measured | Before | After | Change |
@@ -16,12 +18,14 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | `auto-half-resolution` | Not measured: it changes a setting, and does not apply at this window size | | | |
 | `character-uploads` | Walking, fps | 68.4 | 110.1 | +41.7 fps (rounds: +6, +59, +60) |
 | | Standing, ms/s | 607 | 604 | No clear difference |
-| `combat-calls` | Walking, fps; no combat in the run | 109.9 | 106.1 | No clear difference |
+| `combat-calls` | Standing with 3 creatures in view, fps (eight rounds); the frame rate was at the screen's limit, and main-thread time was not recorded in this run | 119.7 | 119.8 | No clear difference |
+| | Walking, fps; no creatures in the run | 109.9 | 106.1 | No clear difference |
 | | Standing, ms/s | 573 | 569 | No clear difference |
 | `effect-overlay` | Standing, ms/s | 611 | 578 | No clear difference (rounds: -6, +72, +32) |
 | | Walking, fps | 79.1 | 81.0 | No clear difference |
-| `forge-screen` | Not exercised: no forge was open | | | |
-| `game-menu` | Not exercised: the menu stayed closed | | | |
+| `forge-screen` | Working a piece at the forge, fps (13 windows each; how often the piece was heated or struck was not controlled) | 110.6 | 112.7 | +2.1 fps, small |
+| | The same: windows of 13 in which 1 frame in 20 took two screen refreshes | 8 | 1 | 7 fewer |
+| `game-menu` | Closing the menu in the town: longest frame in the 1.2 seconds after, ms (10 closes each) | 23.5 | 18.6 | No clear difference; one close of 58 ms with it off, none over 33 ms with it on |
 | `gc-savings` | Standing, ms/s | 688 | 680 | No clear difference |
 | | Walking, fps | 84.1 | 83.4 | No clear difference |
 | `ground-wear` | Walking, fps | 52.7 | 71.8 | +19.1 fps (rounds: +16, +14, +28) |
@@ -44,7 +48,10 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | `preset-density` | Not measured: it changes what a preset selects | | | |
 | `readback-copy` | Standing, ms/s, eight rounds | 556 | 556 | No clear difference |
 | | Walking, fps | 75.7 | 74.4 | No clear difference |
-| `region-crossing` | Not exercised: no region was crossed | | | |
+| `region-crossing` | Crossing into the town's region (7,367 structures): frozen time per crossing, ms | 773 | 534 | -239 ms (3 crossings each) |
+| | The same: longest single frame, ms | 697 | 414 | -283 ms |
+| | Crossing into the neighbouring region (3,501 structures): frozen time, ms | 492 | 367 | -125 ms (3 crossings each) |
+| | The same: longest single frame, ms | 417 | 273 | -144 ms |
 | `region-edge-guide` | Standing, ms/s | 617 | 604 | No clear difference |
 | | Walking, fps | 74.1 | 75.3 | No clear difference |
 | `structure-updates` | Not measured: it has no switch | | | |
