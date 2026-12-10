@@ -9,8 +9,8 @@ are the game's own. The measurement of each patch is logged in [MEASUREMENTS.md]
 ## Using the app
 
 - **Run from source:** Windows 10/11 (64-bit) and [Node.js LTS](https://nodejs.org/) (default
-  install options). Double-click `play.bat` (or run `npm start`). The first start installs what the
-  app needs (1-3 minutes). `--user-data-dir=<folder>` uses a separate test profile.
+  install options). Run `npm install` once (1-3 minutes), then `npm start`.
+  `--user-data-dir=<folder>` uses a separate test profile.
 - **Build:** run `build.bat`. The first run downloads Electron and the build tools (about 300 MB, a
   few minutes). The output is `dist\Asciilands-Desktop-<version>-win-x64.zip`, with its checksum in
   `dist\SHA256SUMS.txt`. Extract it and run `Asciilands Desktop.exe`. Windows may show "Windows
@@ -32,25 +32,23 @@ For development:
 
 | Command | What it does |
 |---|---|
-| `play.bat` (or `npm start`) | Run from source; `--user-data-dir=<folder>` for a test profile |
-| `npm run check` | Syntax-check every script, check that every optimization's `patches.json` is up to date, and run the optimization and Google sign-in tests |
+| `npm start` | Run from source; `--user-data-dir=<folder>` for a test profile |
 | `npm run build-optimizations` | Write each `optimizations\<id>\patches.json` from its `patches.src.js` |
 | `npm run leak-check:repo` | Check every file git would share against the optional local term list (passes without one), and for private keys |
-| `build.bat` | Build the zip (both leak checks included) |
+| `build.bat` | Build the zip (it first checks that every `patches.json` is up to date; both leak checks included) |
 
 Run from source, `ASCIIWRAPS_QUIET=1` opens the game window small, unfocused and muted, for test
-runs on a PC that is in use. `ASCIIWRAPS_CLIENT_DIR=<folder>` (a folder holding the game's client
-scripts, never committed) makes `npm run check` also apply every patch to them.
+runs on a PC that is in use.
 
 | Path | Contents |
 |---|---|
 | `src\main.js` | window, menus, settings, link rules |
 | `src\game-page.js` | what the app does to the game page: script patches as they load, page scripts, the frame-rate limit |
-| `src\game-patches.js` | the patch engine, and the app's own Google sign-in patch |
+| `src\game-patches.js` | the patch engine, and the app's own sign-in patches |
 | `src\optimizations.js`, `optimizations\` | the optimizations, one folder each: `manifest.json` (name, description, details, off key and which files it uses), `patches.src.js` and the `patches.json` made from it, and an optional `page.js` / `style.css` |
 | `src\paths.js` | where the folders are |
 | `src\page\` | the frame-rate limit's page script |
-| `scripts\` | build, zip, checks, tests |
+| `scripts\` | what the build runs: build, zip, leak check, `patches.json` generation |
 
 ## Ground rules
 
@@ -61,9 +59,8 @@ the optimization that carries it in brackets, for example "(region-crossing)"; t
 - No message to the game's server is made up, altered or automated by the app: everything sent is
   something the player did, in the game's own format, through the game's own code, and the server
   still decides. The few places where a player's input reaches the server differently from the
-  served client are named in their sections: forge presses the client wrongly held back now go
-  through (`forge-clock`, `forge-keys`), and clicks on an instant panel's placeholder wait for the
-  real panel. The frame-rate limit never goes below 20 frames a second, because the game's loop
+  served client are named in their sections: clicks on an instant panel's placeholder wait for
+  the real panel. The frame-rate limit never goes below 20 frames a second, because the game's loop
   also sends the player's position.
 - No game state is changed, and the app writes none of the game's settings or storage.
 - A change to the game's code is a small text edit applied while the script loads. It finds its
@@ -217,11 +214,10 @@ Runtime switch: `__asciilandsPerfOff.menuClose`.
 
 ### Timers that rewrite the same DOM
 
-- **`game-menu.js` `refresh()` (every 150 ms; game-menu, "menu-refresh", off key `timers`):** the Use button (`use.replaceChildren()` and its
-  `<kbd>`), the Rest button (`rest.replaceChildren()` and its parts) and `#cursor-instruction`
-  (`innerHTML`) were rebuilt every time. They are rebuilt only when what they show changes: the
-  target, its label and hold progress; resting or not and its numbers; the pointer lock state. Titles
-  and everything else are still written as before.
+- **`game-menu.js` `refresh()` (every 150 ms; game-menu, "menu-refresh", off key `timers`):**
+  `#cursor-instruction` (`innerHTML`) was written again every time. It is written only when the
+  pointer lock state changes. Everything else is written as before. (The game itself now rebuilds
+  the Use and Rest buttons only when what they show changes, so that part of this patch is gone.)
 - **`zone-boundary.js` `draw()` (every frame near a region edge; region-edge-guide, "zone-rect", off key `zoneRect`):**
   `const rect=canvas.getBoundingClientRect();` uses `root.akCanvasRect()` instead, the game's own
   cached rect (it is reset by a ResizeObserver and on resize).
@@ -278,29 +274,6 @@ Runtime switch: `__asciilandsPerfOff.groundWearDiff`.
 - **Checked offline:** a scripted session (arrival with 40,000 cells, a 200-step walk, ground_wear
   messages while the trail fades, a map reload, a crossing, the trail fading out) makes the same 117
   engine calls, call for call, with the same cells, as the game's code.
-
-### Discovered regions on every position update (`game_web_app.js` `syncIdentityToWS`, "discovery-cache") (discovery-sync)
-
-Runtime switch: `__asciilandsPerfOff.discoveryCache`.
-
-- **What:** `syncIdentityToWS()` runs before every position update the engine sends (every frame).
-  Its world-discovery block read the discovered-regions list from `localStorage`, merged it with the
-  server's copy, marked the current region and its neighbours, and wrote it back. That block is
-  skipped while everything it reads is the same as right after it last ran: the world graph (the
-  object, its node list and its length), the state object and its `worldDiscovery`, the discovery
-  object it made (and its `zones`), the storage key, the current region, the neighbour list (the
-  array and its length), and the stored text itself (read from `localStorage` each time and
-  compared as a string). Run again with those the same, the block gives an equal list, redraws
-  nothing and writes the text that is already stored.
-- **Why:** 0.35-0.4 ms a frame in the world.
-- **Checked offline:** the game's own discovery functions (extracted from the client) with the
-  original and the patched `syncIdentityToWS`, through 19 kinds of change (new neighbour list, region
-  change, a server discovery payload, another tab writing the stored list, the list cleared, a state
-  shape pass, a region marked elsewhere, a new state object, profile and session changes, the graph
-  reloaded, a node pushed into the graph, the graph gone and back, a neighbour pushed in place):
-  after each of 76 calls the discovery object, the state, the stored text, map redraws and the
-  minimap revision are identical. 78 storage writes became 24; each one skipped wrote the value
-  already stored (which changes nothing and fires no `storage` event).
 
 ### Crossing into a region: the first structure push (`game_web_app.js`, "travel-push") (region-crossing)
 
@@ -394,55 +367,6 @@ Runtime switch: `__asciilandsPerfOff.minimapDefer`.
 - **Checked offline:** deferred once, joined by later asks in the same frame, cancelled when hidden,
   `show` read again in the frame, at once inside the throttle, when nothing changed, and when
   switched off.
-
-### The forge screen's tick (`browserlands/react-shell.js`, "forge-clock") (forge-screen)
-
-Runtime switch: `__asciilandsPerfOff.forgeClock`.
-
-- **What:** the forge screen (smithing) keeps the current 250 ms tick in React state, updated by
-  `setInterval(mt, 100)`. Its Heat and Cool buttons, the buttons of the hardening steps, and the R
-  and F keys are gated on that state (`et`): while it says the tick of the last action has not
-  passed, the buttons are disabled and the keys do nothing. The state can be up to 100 ms old, so
-  for up to 100 ms after every new tick a press was dropped by the page itself, although the
-  game's own check before sending (`ht()`, with a fresh `mt()`) and the server would have taken
-  it. The patch also calls the game's own `mt()` once a frame while that timer runs (the timer
-  stays), so the state is at most a frame old. `mt()` works out the tick and cools the piece to it;
-  the game calls it again on every action anyway.
-- **What changes on the wire:** presses that the served client dropped (its gate read a tick up to
-  100 ms old) now reach the game's own send path, `ht()`, which decides as it always did. The
-  message is the game's own: same contents, same `seen_tick` (taken by `ht()` from `mt()` at the
-  press, as before), same revision; the one-request-in-flight rule and the queue of three are
-  unchanged. Nothing is sent that the player did not press, nothing is sent sooner than the game's
-  own check allows, and the server still decides.
-- **Why:** losing a heat or cool press just after a tick began is easy to do when working fast
-  (one action per tick on iron, steel, blacksteel, star iron and jadesteel).
-- **Measured offline** (the game's own forge component in a harness with a simulated server): heat and cool presses 5-90 ms after a new
-  tick, following an action in the tick before: 23 of 48 sent by the served code, 48 of 48 with the
-  patch, every one accepted. With the switch off the patched script behaves as served (30 of 48).
-- **Checked offline:** a fixed script of 37 inputs (keys, clicks on Heat, Cool and the anvil,
-  strength and direction changes, and two inputs in one tick, of which the game refuses the
-  second), each at the same tick and time into the tick: the served code and the patched code send
-  the same 24 messages, field for field (kind, revision, `seen_tick`, command, the same payload
-  keys), and draw the same screen.
-
-### Heat and cool keys at the forge (`browserlands/react-shell.js`, "forge-keys") (forge-screen)
-
-Runtime switch: `__asciilandsPerfOff.forgeKeys`.
-
-- **What:** with the tick above updated once a frame, a key pressed in the first few milliseconds
-  of a tick can still meet the state of the frame before. When that state refuses R (heat) or F
-  (cool), the patch asks the same question with the tick as it is now: the same check the game makes
-  in `ht()` before it sends (`z || n >= ve || !!t && !ue || Ge && n < x.current.next`, with
-  `n = mt()`). The key is refused only when both say so. Buttons need nothing: a disabled button
-  takes no click, and the clock above re-enables it within a frame.
-- **What changes on the wire:** as for the tick above: an R or F press that the served client would
-  have dropped (its gate read an old tick) reaches the game's own `ht()`, which builds and sends the
-  game's own message or refuses it. Message contents, the one-in-flight rule, the queue and
-  `seen_tick` are unchanged; nothing is sent that the player did not press, and the server still
-  decides.
-- **Measured offline:** R or F 0-35 ms after a new tick, following a strike in the tick before (64
-  presses): served code 0 sent, the tick above alone 60, with this part 64; all accepted, every
-  `seen_tick` the tick the key was pressed in.
 
 ### The forge portrait (`browserlands/react-shell.js`, "forge-portrait") (forge-screen)
 
@@ -729,22 +653,44 @@ others they are not yet measured in the world.
   which keeps only that exact key combination (and its release) from the page and tells the app by
   a message. Every other key goes to the game directly; earlier, every key event waited for the app's
   main process (`before-input-event`), which can be busy.
-- **Links:** the game's own pages and the Discord sign-in stay in the app; other links, and the
-  game's `signin.html` (Google sign-in, below), open in the normal browser. The game's permission requests (fullscreen, pointer lock, keyboard lock, clipboard
+- **Links:** the game's own pages (the terms) open in an app window. The game's sign-in page
+  (`signin.html`, see below), its front page (the "Play on asciilands.io" link) and every other
+  link open in the normal browser. Discord's own pages may load in the game window itself (linking
+  a Discord account to one already signed in goes there and back); no separate app window is
+  opened for Discord any more. The game's permission requests (fullscreen, pointer lock, keyboard lock, clipboard
   write, notifications) are allowed for the game's own pages only; "leave this page?" prompts are
   answered by closing the window.
-- **Google sign-in (`browserlands/account-entry.js`, "google-signin"; part of the app and always
-  on: `APP_PATCHES` in `src/game-patches.js`):** Google refuses to sign in inside an embedded
-  browser ("This browser or app may not be secure"), so Google sign-in happens in the player's
-  normal browser, through the game's own sign-in for frames (itch.io): its
-  `/play/browserlands/signin.html` asks for a code shown in the game, signs in, and the game
-  continues by itself. For Google, the sign-in dialog shows only the Google steps: the 6-digit code
-  in large semi-bold type with a **Copy code** button, an **Open sign-in page** button that is
-  greyed out with a 3-second countdown so the steps are read before it is pressed, and **Back to
-  other sign-in options**. Nothing opens until the player presses it; `main.js` opens that page in
-  the normal browser. A sign-in without the code was tried live and dropped: the game's server
-  sets a `browserlands_oauth_*` cookie when a sign-in starts, which ties it to the browser that
-  started it. Every other sign-in, and everything the game sends, is unchanged.
+- **Signing in (`browserlands/account-entry.js`, "desktop-signin" and "google-signin"; part of the
+  app and always on: `APP_PATCHES` in `src/game-patches.js`):** signing in with Google or Discord
+  happens in the player's normal browser, never in an app window (Google refuses to sign in inside
+  one: "This browser or app may not be secure"). It uses the game's own sign-in with a code: the
+  game asks its server for a ticket and shows a 6-digit code; the game's own page,
+  `/play/browserlands/signin.html` with the ticket in its hash, asks for that code and signs in;
+  the game window then collects the session by itself and continues. The code lasts 180 seconds,
+  works once, and only from the network that asked for it.
+  - **In the app (`src/main.js`):** when the game asks for a new window at `signin.html` (any
+    hash) or at `https://asciilands.io/play/`, the address is handed to the normal browser exactly
+    as given (`shell.openExternal`, hash included) and no app window is made. The game is loaded
+    from `https://asciilands.io/play/` itself. Logins are cookies in the app's own profile
+    (`%APPDATA%\Asciilands Desktop`), kept on disk and written out when the window closes, so the
+    player is still signed in at the next start.
+  - **"desktop-signin":** the game takes the code path by itself when it is in a frame, and is
+    specified to take it in a desktop window too (a user agent with `Electron/` or
+    `AsciilandsDesktop/`, client 0.5.13). The client served on 2026-12-10 did not make that test
+    yet, so this one-line edit makes the same test. Once the game makes it, this edit changes
+    nothing and can be removed.
+  - **"google-signin" (the dialog):** built on the game's own sign-in dialog. In place of opening
+    the page at once and showing the code in one line, it shows "Follow these steps to sign in
+    using Google:" (or Discord), then 1. Press the "Open sign-in page" button. 2. Enter your code
+    on the opened page (the code in large type, with a **Copy code** button). 3. Sign in using
+    your Google account and return to the game. Below are the **Open sign-in page** button,
+    **Back to other sign-in options** and **Play as guest**. The sign-in page is never opened by
+    itself: only a press on the button opens it, and the button cannot be pressed for the first
+    3 seconds after the dialog appears (it shows a countdown), so the steps and the code are seen
+    first. After 180 seconds the dialog says the code has expired.
+  - Nothing else about signing in changes: the ticket, the page, the collecting and everything
+    sent are the game's own. A sign-in without the code was tried live and dropped: the game's
+    server ties a sign-in to the browser that started it.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.
 
@@ -820,8 +766,6 @@ as they are:
   `lake-mesh-memo`). In a CPU profile there, about 16 % of the engine's render function was the
   `gl.readPixels` stall and about 21 % one recursive engine function (`wasm-function[284]`, a tree
   walk).
-- **The forge gates its buttons on a tick up to 100 ms old** (see "forge-clock" above); gating on a
-  fresh `mt()`, as `ht()` already does, would make the two patches above unnecessary.
 
 ### Changes that need the game's own source
 

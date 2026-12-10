@@ -5,11 +5,11 @@
    Chromium runs (GPU, throttling, frame pacing) and where links open, and
    applies the game optimizations (optimizations\, all always on: they only
    change how much work the page does to show the same thing) and the
-   built-in Google sign-in patch (game-page.js, game-patches.js). The
+   built-in sign-in patches (game-page.js, game-patches.js). The
    frame-rate limit (Performance menu) paces the game's own loop, which also
    runs its network and sends the player's position 20 times a second; so it
    never goes below 20 frames a second. */
-const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, session: electronSession } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,14 +28,14 @@ const { version } = require('../package.json');
 const GAME_URL = 'https://asciilands.io/play/';
 const GAME_HOST = /(^|\.)asciilands\.(io|com)$/;
 const DISCORD_HOST = /(^|\.)discord(app)?\.com$/;
-// Discord pages that are part of signing in. Other Discord links (invites,
-// channels) open in the normal browser, where the player is already signed in.
-const DISCORD_LOGIN_PATH = /^\/(oauth2|api\/(v\d+\/)?oauth2|login|register|verify)(\/|$)/;
-// The game's own sign-in page for signing in in another tab (with a code).
-// Google refuses embedded browsers, so the google-signin patch
-// (game-patches.js) sends Google sign-in here, and it opens in the player's
-// normal browser; the game then waits for it with the code it shows.
-const BROWSER_SIGNIN_PATH = /^\/play\/browserlands\/signin\.html$/;
+// Signing in happens in the player's normal browser, never in an app window:
+// the game shows a code and opens its own sign-in page (signin.html, with a
+// ticket in the hash), the player signs in there, and the game collects the
+// session by itself. Google refuses to sign in inside an app window. That
+// page, and the game's "Play on asciilands.io" link, always go to the normal
+// browser, with the address exactly as the game gave it.
+const BROWSER_SIGNIN_PATH = /^\/play\/browserlands\/signin(\.html)?$/;
+const PLAY_PATH = /^\/play\/?$/;
 const GAME_PERMISSIONS = new Set([
   'fullscreen', 'pointerLock', 'keyboardLock', 'clipboard-sanitized-write', 'notifications',
 ]);
@@ -187,17 +187,15 @@ function isGameUrl(url) {
   const u = parse(url);
   return !!u && u.protocol === 'https:' && GAME_HOST.test(u.hostname);
 }
-function isDiscordLogin(url) {
-  const u = parse(url);
-  return !!u && u.protocol === 'https:' && DISCORD_HOST.test(u.hostname) && DISCORD_LOGIN_PATH.test(u.pathname);
-}
 function isDiscord(url) {
   const u = parse(url);
   return !!u && u.protocol === 'https:' && DISCORD_HOST.test(u.hostname);
 }
-function isBrowserSignIn(url) {
+// The game's sign-in page (any hash) or its front page, asked for as a new window.
+function opensInBrowser(url) {
   const u = parse(url);
-  return !!u && u.protocol === 'https:' && GAME_HOST.test(u.hostname) && BROWSER_SIGNIN_PATH.test(u.pathname);
+  return !!u && u.protocol === 'https:' && GAME_HOST.test(u.hostname)
+    && (BROWSER_SIGNIN_PATH.test(u.pathname) || PLAY_PATH.test(u.pathname));
 }
 function extraAllows(url) {
   return extras.navigation.some(fn => { try { return !!fn(url); } catch { return false; } });
@@ -211,11 +209,13 @@ const permissionSessions = new WeakSet();   // sessions given the permission rul
 app.on('web-contents-created', (_event, contents) => {
   gamePage.track(contents);
 
-  // New windows: the game's own pages and Discord sign-in stay in the app.
-  // The game's sign-in-with-a-code page goes to the normal browser.
+  // New windows: the game's sign-in page and its front page go to the normal
+  // browser, the address unchanged (the ticket in its hash must arrive as
+  // given). The game's other pages (the terms) open in an app window.
+  // Everything else goes to the normal browser.
   contents.setWindowOpenHandler(({ url }) => {
-    if (isBrowserSignIn(url)) { openOutside(url); return { action: 'deny' }; }
-    if (isGameUrl(url) || isDiscordLogin(url)) {
+    if (opensInBrowser(url)) { shell.openExternal(url); return { action: 'deny' }; }
+    if (isGameUrl(url)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -228,7 +228,8 @@ app.on('web-contents-created', (_event, contents) => {
     return { action: 'deny' };
   });
 
-  // Same-window navigation: the game and the Discord sign-in round trip only.
+  // Same-window navigation: the game, and Discord's own pages (linking a
+  // Discord account to one that is already signed in goes there and back).
   const guard = (event, url) => {
     if (isGameUrl(url) || isDiscord(url) || extraAllows(url)) return;
     event.preventDefault();
@@ -293,6 +294,7 @@ function createMainWindow() {
     mainWindow.maximize();
     mainWindow.show();
   });
+  mainWindow.on('close', flushCookies);
   mainWindow.on('closed', () => { mainWindow = null; });
   // On a screen with another refresh rate, a number limit moves to the
   // nearest one that divides it.
@@ -383,7 +385,13 @@ async function toggleSetting(key, item) {
   await askRestart();
 }
 
-function restart() {
+// Logins are cookies in the app's own profile (the default session, kept on
+// disk in userData). They are written out before the app leaves, so the
+// player is still signed in at the next start.
+const flushCookies = () => electronSession.defaultSession.cookies.flushStore().catch(() => {});
+
+async function restart() {
+  await flushCookies();
   app.relaunch();
   app.exit(0);
 }

@@ -7,7 +7,6 @@ This is a log of the performance measurement for each individual patch (see [PAT
 | `auto-half-resolution` | | | | |
 | `character-uploads` | | | | |
 | `combat-calls` | | | | |
-| `discovery-sync` | | | | |
 | `effect-overlay` | | | | |
 | `forge-screen` | | | | |
 | `game-menu` | | | | |

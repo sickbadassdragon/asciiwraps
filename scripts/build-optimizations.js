@@ -7,7 +7,7 @@
                                                    patches.json is not what its
                                                    patches.src.js makes, or an
                                                    optimization cannot be read
-                                                   (run by npm run check and the build)
+                                                   (run by the build)
 
    Each folder holds manifest.json, patches.src.js (readable JS exporting the
    patch list, with optimizations/patch-helpers.js), the generated

@@ -1,7 +1,7 @@
 'use strict';
 /* What the app does to the game page: the game optimizations
    (optimizations.js; all always on), the frame-rate limit and the built-in
-   Google sign-in patch. Nothing here sends input to the game, acts for the
+   sign-in patches. Nothing here sends input to the game, acts for the
    player, writes the game's settings or storage, or reads anything else.
 
    - The game's own scripts are patched as they load (game-patches.js's

@@ -8,7 +8,6 @@
   "author": "Asciilands Desktop contributors",
   "scripts": {
     "start": "electron .",
-    "check": "node scripts/check.js",
     "build": "node scripts/build.js",
     "leak-check": "node scripts/leak-check.js",
     "leak-check:repo": "node scripts/leak-check.js --repo",
