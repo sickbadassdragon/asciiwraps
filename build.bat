@@ -3,10 +3,7 @@ setlocal EnableExtensions
 rem ------------------------------------------------------------------------
 rem  Builds Asciilands Desktop from this folder into a zip in dist\.
 rem
-rem    build.bat                        every theme in themes\ (the zip's
-rem                                     name ends in -local: keep it to yourself)
-rem    build.bat --public               only the themes shared in the
-rem                                     project's source (official releases)
+rem    build.bat                        the release zip
 rem    build.bat --copy-to-documents    also put a copy of the zip in
 rem                                     your Documents folder
 rem    build.bat --no-pause             do not wait for a key at the end
@@ -40,7 +37,7 @@ where npm >nul 2>nul
 if errorlevel 1 goto nonpm
 
 rem ---- 2. Build tools (first time only)
-if exist "node_modules\electron-builder\package.json" if exist "node_modules\css-tree\package.json" goto tools_ready
+if exist "node_modules\electron-builder\package.json" goto tools_ready
 echo.
 echo  Installing the build tools. This is only needed the first time and
 echo  takes 1-3 minutes. Lines starting with "npm warn" are normal.

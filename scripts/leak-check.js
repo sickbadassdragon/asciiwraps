@@ -3,7 +3,7 @@
    this repository) ends up in the packaged app or in the repository.
 
    App mode reads every file the app adds to Electron (the app archive, the
-   shipped themes in resources\themes, any other file that is not part of Electron
+   resources folder, any other file that is not part of Electron
    itself) and looks, case-insensitively, for a list of terms. Electron's own
    files are skipped: they are the same for every Electron app.
    Repo mode (--repo) reads every file git would share: the tracked files and
@@ -13,7 +13,7 @@
 
    One rule needs no local file and has no allowlist: in app mode, any file
    (text or not) whose bytes hold "PRIVATE KEY" fails the check, so a
-   signing key (scripts/sign-mod.js) can never be shipped. In repo mode the
+   private key can never be shipped. In repo mode the
    same goes for a PEM private key block.
 
    Usage: node scripts/leak-check.js "<folder with Asciilands Desktop.exe>"

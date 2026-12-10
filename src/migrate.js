@@ -13,6 +13,10 @@
    A file that already exists in userData is never replaced. Nothing is ever
    deleted or moved: the old folders stay where they are.
 
+   This version no longer has themes, mods or sound packs; the copy is kept
+   so a player's files from those versions are not lost (an older build run
+   with the same profile finds them).
+
    When it has run, userData\migration.json records what was copied, and it
    never runs again. Run from source (npm start) it does nothing: the
    project's own folders are not the player's data. Any error is logged and

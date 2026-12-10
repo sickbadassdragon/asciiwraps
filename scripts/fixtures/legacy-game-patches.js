@@ -1,6 +1,6 @@
 /* FROZEN COPY of src/game-patches.js as it was at commit 94c596b, before its
-   patch list moved into the bundled mods (builtin-mods/). Read only by
-   scripts/builtin-mods-tests.js, which checks that every ported mod patch
+   patch list moved into the bundled mods (now optimizations/). Read only by
+   scripts/optimizations-tests.js, which checks that every ported mod patch
    changes the game's scripts exactly as the old PATCHES entry did. Not
    shipped, never required by the app. Do not edit. */
 'use strict';

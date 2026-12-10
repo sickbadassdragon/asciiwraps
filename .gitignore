@@ -8,21 +8,9 @@ npm-debug.log*
 # ---- local-only extras (never part of the public app or this repository)
 personal/
 
-# ---- themes that may not be shared publicly
-# A theme with files you may not redistribute can sit in themes\ for your own
-# builds; list its folder in .git/info/exclude (local to your clone) so git
-# never shares it.
-# Arcane's two fonts (Alagard, Romulus) have no licence file; see
-# themes/arcane/README.txt for where to get them.
-themes/arcane/assets/modfonts/*.ttf
-# Work-in-progress or preview folders inside any theme
-themes/*/previews/
-themes/_*/
-themes/*/_*/
-
-# ---- the mods folder is your own: only its README is part of the project
-mods/*
-!mods/README.txt
+# ---- local folders left from older versions (themes, sound packs), never shared
+themes/
+sounds/
 
 # ---- app profiles / userData-style folders (logins, caches, settings)
 userData/
@@ -41,7 +29,6 @@ Network/
 Cookies
 Cookies-journal
 settings.json
-recolor-cache/
 
 # ---- backups
 *.bak
@@ -56,6 +43,3 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
-# ---- installed sound packs are your own: only their README is part of the project
-sounds/*
-!sounds/README.txt

@@ -11,7 +11,7 @@ algorithms, and are upper bounds for the WebAssembly build.
 Related lists, so nothing is repeated here:
 - [CHANGES.md](../CHANGES.md): what asciiwraps already patches, and its "Found but not changed"
   list (the async `readPixels`, HUD setters, structure reapply, and others).
-- [CHANGESEXPERIMENTAL.md](../CHANGESEXPERIMENTAL.md): client-side fixes asciiwraps plans to make
+- [CHANGES.md, Experimental optimizations](../CHANGES.md#experimental-optimizations): client-side fixes asciiwraps makes
   itself. Some of them would be simpler, and help every player, if done in the game.
 
 ---

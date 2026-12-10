@@ -1,17 +1,24 @@
 # What asciiwraps changes on top of the game
 
+> [!NOTE]
+> **2.0.0: just the game, with its optimizations.** The app now opens the game directly and applies
+> all 23 game optimizations, always on. The launcher, themes, sound packs, `custom.css`, script mods
+> and the mods folder, the position readout, the telescope's far terrain, Recommended settings and
+> the Uninstall button are gone, and so is the theme and sound kit website. Everything from 1.x
+> lives on in the `deprecated` branch. The Experimental notes (formerly `CHANGESEXPERIMENTAL.md`)
+> are now [Experimental optimizations](#experimental-optimizations) at the end of this page.
+
 asciiwraps (the app is called Asciilands Desktop) loads the official client from
 `https://asciilands.io/play/` in its own window. This page lists everything it changes, where, and
 why. It is written mainly for the game's developer: everything here is offered freely, and any of
 it may be useful in the game itself. File names refer to the client as served at the time of
 writing; function names are the game's own.
 
-The game optimizations below are bundled mods: each is a folder in the mods folder
-(`builtin-mods/<id>` in the source), put there at start when it is missing or out of date (one the
-player deleted is not put back), on by default and switchable one by one in Configure
-(**Performance > Game optimizations...** opens it). Each change names the mod that carries it as
-"(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console notes as applied.
-The Experimental mods, on by default like every bundled mod, are in [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
+The game optimizations below are built into the app and always applied: each is a folder in
+`optimizations/<id>` in the source. They were bundled mods in 1.x, switchable one by one; since
+2.0 there is no mod system, and every one of them is on. Each change names the optimization that
+carries it as "(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console notes
+as applied. The Experimental ones are under [Experimental optimizations](#experimental-optimizations).
 
 Ground rules for every change:
 
@@ -21,30 +28,22 @@ Ground rules for every change:
   served client are named in their sections: forge presses the client wrongly held back now go
   through (`forge-clock`, `forge-keys`), and clicks on an instant panel's placeholder wait for the
   real panel. The frame-rate limit never goes below 20 frames a second, because the game's loop
-  also sends the player's position. Script mods, which the player installs and turns on, are given
-  no way to call the game's code or reach its servers; what they could still do through the page
-  they share with the game is under [Script mods](#script-mods).
-- No game state is changed. The one game setting the app writes is the player's own video settings
-  in the game's localStorage, and only when the player presses Apply in
-  [Recommended settings](#recommended-settings).
+  also sends the player's position.
+- No game state is changed, and the app writes none of the game's settings or storage.
 - A change to the game's code is a small text edit applied while the script loads. It finds its
   target by exact text. If the text is not there (the game changed), the edit is skipped as a whole,
   with one console note, and the game's code runs as served.
-- Each part can be switched off, except the GPU and background-throttling settings in
-  [App and Chromium settings](#app-and-chromium-settings), which are always set, and the built-in
-  Google sign-in there. Script mods are off until the player installs one and turns it on. The
-  performance edits also check
-  `window.__asciilandsPerfOff` at run time (each mod its own keys); when its mod is turned off they
-  run the game's own code at once, without a reload. Two have no key: structure-updates (its
-  comparison gives the game's own answer; the edit goes at the next reload) and instant-panels
-  (its page part stops at once, and the hooks then do nothing).
+- The optimizations are always on. The performance edits still check
+  `window.__asciilandsPerfOff` at run time (each optimization its own keys), as they did when they
+  could be switched off: nothing in the app sets it, but setting it (or `.all`) by hand runs the
+  game's own code at once, without a reload, for comparing.
 - An optimization must not change how many pixels or samples are drawn: no lower resolution, glyph
   density or level of detail. Players pick many pixels because it looks nice; an optimization
   takes frame time away in ways that are not seen. Entries that do or recommend fewer pixels say
-  so and are not listed as fixes: [Recommended settings](#recommended-settings), **Render at 100%
-  display scale** in [App and Chromium settings](#app-and-chromium-settings), and the two settings
-  mods `preset-density` and `auto-half-resolution` (kept, on by default) at the end of
-  [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
+  so and are not listed as fixes: **Render at 100% display scale** in
+  [App and Chromium settings](#app-and-chromium-settings), and the two settings optimizations
+  `preset-density` and `auto-half-resolution` (kept, always on) at the end of
+  [Experimental optimizations](#experimental-optimizations).
 
 ## In short
 
@@ -83,16 +82,13 @@ The rest is under [Found but not changed](#found-but-not-changed-suggestions-for
 
 Contents: [In short](#in-short) · [Game performance patches](#game-performance-patches) ·
 [Open panels instantly](#open-panels-instantly) · [App and Chromium settings](#app-and-chromium-settings) ·
-[Themes and mods](#themes-and-mods) · [Launcher and data location](#launcher-and-data-location) ·
-[Recommended settings](#recommended-settings) · [Script mods](#script-mods) · [Measurements](#measurements) ·
-[Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself)
+[Data location](#data-location) · [Measurements](#measurements) ·
+[Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself) ·
+[Experimental optimizations](#experimental-optimizations)
 
 ## Game performance patches
 
-Each is a bundled mod (Configure, Game Optimization), on by default. Turning one off stops its page
-parts at once; its script edits fall back to the game's code at once and are gone after a reload.
-An old **Game performance patches** switch that was off turns them off when they are first put in
-the mods folder.
+Each is an optimization (`optimizations/<id>`), always on.
 
 ### Structure comparison (`game_web_app.js`) (mod: structure-updates)
 
@@ -486,8 +482,7 @@ Runtime switch: `__asciilandsPerfOff.forgePortrait`.
 
 ## Open panels instantly
 
-Mod: **instant-panels** (Configure, Game Optimization), on by default. An old **Open panels
-instantly** switch that was off turns it off when it is first put in the mods folder.
+Optimization: **instant-panels**, always on.
 
 - **What (`game_web_app.js`):** two one-line hooks, after the game's own code:
   `pendingStationOpen = {id:String(station.id), at:Date.now()};` gets
@@ -543,196 +538,13 @@ instantly** switch that was off turns it off when it is first put in the mods fo
   started it. Every other sign-in, and everything the game sends, is unchanged.
 - **Start-up log:** whether Chromium's accessibility support is on is written to the log once. It is
   never changed.
-- **Uninstall (launcher):** deletes the app's data folder and the program (the single exe, or only
-  the files the zip shipped), after the player confirms. It changes nothing in the game.
+## Data location
 
-## Themes and mods
-
-Menu: **Mods**. **Mods > Theme > Original** is the unmodified game, and **Mods > Enable mods** turns
-all of this off.
-
-- **Themes and `custom.css`:** a theme's `custom.css`, then the player's own `mods\custom.css`, go in
-  as page stylesheets with the same specificity boost as the recolour, so plain rules compete with
-  the game's on equal terms. Only their `!important` declarations are also added as a user-level
-  sheet, where they win over the game's own `!important` rules. A sheet whose text has not changed
-  is left in place; when one changes, it and those after it are put back in order. They switch live.
-- **Palette recolour:** with a `palette.json`, the game's own stylesheets are read and their greens
-  moved to the palette's hue, and the result is laid over the page. It is rebuilt from whatever CSS
-  the game serves, so it follows game updates. Full builds are cached on disk (keyed by every
-  stylesheet's text, the palette and the recolour code) and built in a worker thread; small
-  `<style>` elements the game adds later are recoloured alone, on top, without a full rebuild.
-- **File overrides:** an image, font or sound that exists in the theme (or the player's `mods\`
-  folder) at the same path as the game's file is answered from disk for that exact URL, through
-  Chromium's request interception (`Fetch.requestPaused` / `Fetch.fulfillRequest`). Only files that
-  exist are intercepted; everything else goes to the server untouched. Encoded answers are kept in
-  memory (up to 64 MB) while the file is unchanged, so a repeated request is not read and encoded
-  again on the main thread.
-- **Theme sounds and music (Mods > Theme sounds and music):** `src/theme-audio.js` sees which sound
-  the game is about to play (through its sound functions) and which region, town or fight the player
-  is in (the game's read-only music state), and plays the theme's file instead. It writes no game
-  setting or storage. While a theme has music, the game's own music files (`media/music/*`, not its
-  stingers) are answered with a second of silence, so its music logic runs as usual and is not
-  heard. The theme's own audio files are read through an app scheme (`asciiwraps-theme://`), streamed
-  in byte ranges from disk, instead of being handed to the page as one base64 block per request on
-  the app's main thread (a music track is several MB and the media player asks for it more than
-  once). If that scheme ever fails, the page falls back to the interception.
-- **Live reload:** the themes and mods folders are watched. An event counts only when it names a
-  file that can change the look or sound, and then only when some such file's size or time really
-  changed, so reading a file or saving it unchanged does nothing.
-- **Position readout (Mods > Position readout):** one line under the minimap with the player's own
-  region and position, read a few times a second from `readCameraPoseSafe()` while the region panel
-  is shown. Read-only; nobody else's position is read.
-
-## Launcher and data location
-
-- **Launcher:** the exe opens a small local page first (`src/launcher/`). It looks like a classic
-  game launcher: a grey dialog face, bevelled buttons, etched group boxes, an ASCII landscape picture
-  with the ASCIILANDS wordmark, and an **Exit** button. The home buttons are **Play**, **Themes and
-  mods…**, **Recommended settings…** and **Uninstall…**. It is sandboxed, has its own in-memory
-  session (`asciiwraps-launcher`), sees none of the game's cookies or storage, and cannot navigate
-  or open windows. Play opens the game window as before; the game page is not changed by the
-  launcher.
-- **Configure themes and mods** (Themes and mods… in the launcher; from the game, **Mods >
-  Configure themes and mods...** or **Performance > Game optimizations...**, without Play and
-  Uninstall): the theme and sound pack, then the mods grouped by type. Each mod is a frame with its
-  name, type and tags (Verified or Unsigned, Experimental, Built in, Not running) and an
-  **Enable**/**Disable** button. An arrow opens its description, details, what it changes (the
-  game's code, a state feed, a worker, network), version and author, and **Remove**.
-- **Data location:** everything the app writes is in Electron's profile folder
-  (`%APPDATA%\Asciilands Desktop`): installed themes, the player's `mods\` folder (also every
-  installed mod, bundled ones included, one folder each, and `mods\mods.json` with which are on and
-  what was approved), sound packs and `settings.json`. Mods that older versions kept in
-  `scriptmods\` and `scriptmods.json` are moved into `mods\` once. The themes that come with the
-  app are read-only in `resources\themes\`. Versions up to 1.2 kept `themes\`, `mods\` and
-  `sounds\` beside the exe; on the first start of a newer release build they are copied into the
-  profile once (`src/migrate.js`), never replacing a file already there and never deleting
-  anything, and `migration.json` records what was copied. The game's own cookies and localStorage
-  are in the same profile as before.
-
-## Recommended settings
-
-Launcher: **Recommended settings…**. It proposes the game's own video settings for this PC, shows
-them next to the current values with a reason for each, and writes them only when the player
-presses **Apply**. Only the settings table scrolls; **Apply** and **Cancel** (and **Undo**, **Try
-again** or **Reload the game** when they apply) stay at the bottom right. Why: the High and Ultra
-presets also raise glyph density, which multiplies the cells the engine draws on the CPU, and Half
-resolution is off by default even where it pays off (see the settings mods at the end of
-[CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md)).
-
-**Draws fewer pixels, so not an optimization:** this is a settings helper: nothing changes until the player presses Apply. But it recommends fewer pixels:
-glyph density Standard on High, and Half resolution on tall screens and integrated GPUs. The same
-goes for [docs/browser-settings.md](docs/browser-settings.md), which recommends Standard glyph
-density.
-
-- **What it reads about the PC:** processor cores, memory, the active GPU (from Chromium's GPU
-  info: Intel and Qualcomm count as integrated, NVIDIA as discrete, AMD as integrated only for
-  APU names without "RX" and no other discrete GPU; anything else as unknown, treated as discrete)
-  and the screen's height in physical pixels.
-- **The rules:**
-  - Preset **Low** with an integrated GPU and either 4 cores or fewer or under 8 GB of memory;
-    **High** only with a discrete GPU, 8 cores or more and 16 GB or more; **Medium** otherwise.
-  - Glyph density always **Standard** (1). High is written the way the game itself saves "High
-    with glyph density changed by hand", so lights, shadows and water stay at High.
-  - Resolution **Half** when the screen is taller than 1600 physical pixels or the GPU is
-    integrated, unless the cell is already the smallest (6 px, about `ceil(height / 124)`), where
-    the game's `render-resolution.js` makes Half the same as Full.
-- **Keys written** (localStorage on `https://asciilands.io`; values in the game's own formats, from
-  `browserlands/scene-effects.js` `QUALITY`, `render-resolution.js` and `game-menu.js`). The writer
-  refuses any other key.
-
-  | Key | Low / Medium | High |
-  | --- | --- | --- |
-  | `browserlands.quality` | `low` / `medium` | `custom` |
-  | `browserlands.qualityBase` | `low` / `medium` | `high` |
-  | `browserlands.qualityCustom` | `{}` | `{"density":"1"}` |
-  | `browserlands.graphicsDetail` | `1` | `1` |
-  | `browserlands.waterReflections` | `0` / `1` | `1` |
-  | `browserlands.terrainSmoothLight` | `0` / `0` | `1` |
-  | `browserlands.canvasScale` | `half` or `full` | `half` or `full` |
-
-- **When:** opening the screen reads these seven keys. **Apply** writes only the keys whose value
-  differs, reads them back, and if one did not keep its new value puts all of them back as they
-  were. **Undo** writes back exactly what Apply found (a key that was not set is removed again);
-  it is offered until the app quits. Nothing is read or written at start or on Play.
-- **How:** a hidden window on the game's session loads `https://asciilands.io/robots.txt` (the
-  same origin, so the same localStorage, but not the game page, so none of the app's page scripts
-  run there), calls `localStorage.getItem` / `setItem` / `removeItem`, and is closed. Each read,
-  Apply or Undo is one request for `robots.txt`. The game reads these keys when it loads, so the
-  app offers to reload it.
-
-## Script mods
-
-Configure: **Mods** (with **Allow unsigned mods** under the list). Nothing runs until the player
-installs an `.asciimod` file and turns it on. Format and API for mod authors: [docs/script-mod-format.md](docs/script-mod-format.md).
-
-- **Where a mod runs:** in its own isolated world on the game page (Electron's
-  `executeJavaScriptInIsolatedWorld`), never in the game's own world. Its JavaScript globals are
-  its own: it cannot see `ak_wsState`, `Module` or any other variable or function of the game.
-- **What it gets** (one object, `asciiwraps`):
-  - **A read-only state feed:** whether the player is in the world, their own region id, their
-    position in it in whole metres, and the theme in use. It comes from the position readout's
-    reader (`readCameraPoseSafe()`, `ak_wsState.currentZoneId`, at most 4 times a second and only
-    while the region panel is shown), which writes it to a `data-position-readout` attribute on
-    `<html>`; the mod reads that attribute. Nobody else's position, and nothing else of the game's
-    state: no inventory, chat, messages or map data.
-  - **A panel:** an element with a closed shadow root, for its own display over the game.
-  - **A worker** (optional), with the same restrictions.
-  - **Network**, for Verified mods only, through the broker below.
-- **Taken away in its world and its worker:** `fetch`, `XMLHttpRequest`, `WebSocket`,
-  `EventSource`, `navigator.sendBeacon`, `Worker`, `SharedWorker`, `RTCPeerConnection`,
-  `WebTransport`, `window.open`, service worker registration and `Cache.add`; a frame's
-  `contentWindow` is `null`. Each throws.
-- **The broker** (`src/mod-broker.js`, in the app's main process) is the only way a mod reaches the
-  network. A request is refused unless:
-  - it comes from the game window's own page (its main frame, on the game's URL);
-  - the mod is installed, on, approved in its current form, and signed with a signature that
-    verifies (unsigned mods: every request refused);
-  - it is `https:` (`net.fetch`) or `wss:` (`net.socket`), and its origin is exactly one its signed
-    manifest lists;
-  - the host is not `asciilands.io`, `asciilands.com` or any subdomain of them, not a local name,
-    not a private, loopback, link-local, shared or reserved IP address, and every address it
-    resolves to is public too.
-
-  Requests go out through their own in-memory session with no cookies, no cache and no referrer;
-  `Cookie`, `Origin`, `Referer` and the headers the network stack owns are dropped, and
-  `Set-Cookie` is removed from answers. Redirects are followed by hand, only to listed origins, at
-  most 5. Limits: 10 MB answers, 1 MB request bodies, 30 s, 8 requests at a time; 4 sockets per
-  mod, 1 MB a message, all closed when the page reloads. Left open: a host that changes its DNS
-  answer between the check and the connection could still reach a private address; checking the
-  session's own resolver as well narrows that.
-- **The backstop:** while any script mod runs on the game page, every request the game window
-  makes to a host other than the game's own (`asciilands.io` / `.com` and subdomains), Cloudflare's
-  page insights (`static.cloudflareinsights.com`, `cloudflareinsights.com`) and Discord (only a
-  top-level GET, for signing in) is cancelled. The list was made by logging every host the title
-  screen and Discord's sign-in page asked for; `*.discordsays.com` from the game's CSP is left out
-  on purpose, since an Activity proxy can forward anywhere. With no script mod on, such requests
-  are only logged, so a new host in the game never breaks it for players without mods. Also while
-  a mod runs, a link the page opens in the browser is shown to the player first.
-- **Signing and approval:** a mod is **Verified** when its `signature.txt` is an Ed25519 signature,
-  over its manifest and its scripts, by the maintainer's key (the public half is in
-  `src/mod-signing-key.js`; the private half is never in the repository or a build, and the leak
-  check fails on any private key). It is checked on install and at every start; a file whose
-  signature does not match is refused. **Unsigned** mods (no signature) run only after the player
-  turns on **Allow unsigned mods** and then approves the mod itself, with a warning; they never
-  get network access. Turning any mod on shows what it can do and asks. The approval is tied to the
-  hash of the exact files, so any change to a mod means asking again.
-- **The developer's rule** (no AFK resource automation, no glitches that harm the economy): the
-  API gives a mod nothing to act with. It has no input, no game functions, no game messages and no
-  route to the game's servers, and it sees nothing the player can't see on screen, apart from
-  their own position as numbers. What it can do is show things, and, if Verified, talk to its own
-  listed server (a shared map, a timer, notes). The maintainer signs only mods that keep to the
-  rule.
-- **The limit:** an isolated world has its own globals but shares the page's DOM with the game.
-  A mod can read and change what the page shows, dispatch synthetic clicks and key events
-  (`isTrusted` is `false` on them), and put a `<script>` element or an inline event handler into
-  the page, which then runs in the game's own world with the game's own functions, from where
-  anything the page can do is possible. The prelude does not stop that, and neither does the
-  backstop: it stops data leaving to new hosts, not a mod acting in the game itself. So the rule
-  rests on who signs and what the player approves: Verified mods are signed only when they keep
-  to it, and unsigned mods are off by default, take two separate steps to turn on, and say that
-  the mod "could click or type in the game for you". If the game wants a firm line against
-  synthetic input, checking `event.isTrusted` in its input handlers would stop that part (not an
-  injected script).
+Everything the app writes is in Electron's profile folder (`%APPDATA%\Asciilands Desktop`):
+`settings.json`, and the game's own cookies and localStorage. Versions up to 1.2 kept `themes\`,
+`mods\` and `sounds\` beside the exe; on the first start of a release build they are copied into
+the profile once (`src/migrate.js`), never replacing a file already there and never deleting
+anything, and `migration.json` records what was copied. This version does not read them.
 
 ## Measurements
 
@@ -770,9 +582,6 @@ Each part alone outside (interior, HUD, timers, containment): 119.7-119.9 fps, o
 all inside the noise there. The HUD changes skipped 26,000-27,000 of about 28,800 setter calls a
 30 s block (90-94 %).
 
-- **Themes:** Original 6.18 ms other; a full theme with its own sounds and music 6.17-6.24 ms,
-  without its audio 6.17 ms. Renderer CPU 4.4 % (Original) against 5.9-6.1 % (the full theme), the
-  same with and without its audio.
 - **World effects:** five alternating 30 s blocks with the effects parts on and off: other
   6.64-6.71 ms against 6.69 ms. There was no fire in view (torches only, which already made one
   depth test each) and no rune, so this spot does not exercise them. Offline (the game's
@@ -934,3 +743,291 @@ as they are:
   [Looking at buildings](#looking-at-buildings-in-the-world-9-dec-2026)). Under investigation.
 - **The forge gates its buttons on a tick up to 100 ms old** (see "forge-clock" above); gating on a
   fresh `mt()`, as `ht()` already does, would make the two patches above unnecessary.
+
+## Experimental optimizations
+
+These were built on the `Experimental` branch as Experimental mods, and like every optimization
+they are **always on**. **None of them is measured in the world yet.** Two of them draw fewer
+pixels, so they are not listed as fixes: see
+[Settings mods that draw fewer pixels](#settings-mods-that-draw-fewer-pixels-not-fixes) at the end.
+Each entry says which optimization it is and exactly what was built, and what was left out. Once a
+change is measured, its entry is rewritten in the format above (what, why, edits, measured).
+
+Changes that only the game's developer can realistically make are in
+[docs/developer-fixes.md](docs/developer-fixes.md).
+
+The same ground rules as above apply:
+- Nothing sent to the server changes.
+- Each edit is skipped with a console note if the game's code has changed.
+- Each change has its own off key (`window.__asciilandsPerfOff`), which only a hand-set value
+  switches off.
+- An optimization must not change how many pixels or samples are drawn: no lower resolution,
+  glyph density or level of detail. Fixes 3 to 9 draw the same pixels. The two that don't
+  (formerly fixes 1 and 2) are kept and always on, as the user decided, but they are settings,
+  not fixes, and are listed apart at the end.
+
+Matching uses short, stable anchors (setting keys, function names) wherever possible, so that
+small game updates don't break the edits.
+
+**Evidence levels:**
+- **measured:** timed in the game or offline.
+- **verified in live code:** read in the client served on 9 Dec 2026, or in its decompiled engine.
+- **estimate:** reasoned from the code, not timed.
+
+None of the gains below were measured in the game. The figures marked "Node" are offline timings of
+the game's own JavaScript loops, and are upper bounds.
+
+### Big fixes
+
+#### 3. Effect overlay: don't redraw and upload when there is nothing new
+- **Built as:** `effect-overlay` ("Effect overlay redraws only when needed"), all three parts. The
+  overlay's drawing calls (fill, stroke, fillRect, strokeRect, fillText, strokeText, drawImage,
+  putImageData, drawFocusIfNeeded) note that something drew; a paint of a surface that is still empty
+  and was sent empty to the same texture skips the clear, and if nothing draws, the upload. Sky
+  treasures are active only while a node is within the range its own draw() uses. Target lock has a
+  stamp made of the rounded screen positions and colour of its marks (the fading x of a broken lock
+  still repaints every frame).
+- **Problem:** the effect overlay is a 2D canvas, up to 1920×1200, that the effect layers draw
+  into. It is uploaded to the GPU every time it repaints (`paint()` in
+  `browserlands/scene-effects.js`). Three things make it repaint far more often than needed:
+  - **The `fires` layer is always active** (`active: s => s.active`), so the overlay repaints on
+    every moving frame, and at `paintMs` while standing still (33 ms on Medium, 16 ms on
+    High/Ultra), even with no fire in sight.
+  - **`sky-treasures`** is registered with `everyFrame: true` and no `stamp`. Its range check is
+    inside `draw()`, not `active()`. Any star sap, comet dust or eclipse glass node anywhere in the
+    region forces a full clear, draw and upload every frame, even when it is far out of range.
+  - **`target-lock`** (`everyFrame: true`) does the same while a lock is held.
+
+  The developer's own comment measured an every-frame surface at 5 ms a frame in Firefox at
+  2560×1314.
+- **Proposed fix:**
+  - Skip the clear and the upload when no layer drew anything this paint or the last one. The GPU
+    keeps the previous, empty texture.
+  - Move the `sky-treasures` range check into `active()`.
+  - Give `target-lock` a `stamp`, so it repaints only when the lock moves.
+- **Why it helps:** it removes a full-canvas clear, draw pass and texture upload from most frames
+  where no effect is on screen. The gain is medium on Firefox, integrated GPUs and large windows,
+  and small on Chrome with a discrete GPU.
+- **Size:** small (three short edits).
+- **Evidence:** verified in live code; the cost is the developer's figure.
+
+---
+
+### Smaller but good to have
+
+#### 4. Characters: skip uploads that haven't changed
+- **Built as:** `character-uploads` ("Character textures sent only when changed"). Each slot keeps a
+  copy of the art and mask bytes it last sent and skips the upload (and the mask rebuild) when the
+  engine's bytes are the same. The comparison is **full, byte for byte**, not the planned sampled
+  checksum, which could miss a change. **Left out:** the R8 mask: the game uses RGBA on purpose
+  (single-channel formats are emulated on some backends) and may run on WebGL 1, so that shader
+  change could not be shown to draw exactly the same.
+- **Problem:** every frame, for every visible character, `browserlands/character-renderer.js`
+  `draw()` does all of the following, with no check whether anything changed:
+  - uploads the character's art texture
+  - rebuilds an RGBA mask in a JavaScript loop
+  - uploads that mask
+- **Proposed fix:**
+  - Keep a cheap checksum (size plus a few sampled words) per slot, and skip both uploads when it
+    matches.
+  - Upload the mask as a single-channel (R8) texture straight from the engine's memory, so the
+    JavaScript loop goes away.
+- **Why it helps:** the cost grows with the number of players and creatures on screen, so this
+  matters in busy towns and at events.
+- **Size:** small to medium (the mask format change touches the shader).
+- **Evidence:** verified in live code; cost estimate 0.5–2 ms a frame in a busy town.
+
+#### 5. Mesh pass: a tighter readback copy
+- **Built as:** `readback-copy` ("Tighter mesh readback copy"). **Left out:** the whole-row `set()`
+  copy: the readback has 4 words a pixel and the samples 2 (sun and fog depth go to other arrays), so
+  no layout is ever the same. **Built instead:** the same copy with its two per-sample checks made once
+  a row (four specialised loops that write exactly what the game's loop writes); offline at 384x216:
+  about 0.37 to 0.28 ms, and 0.19 to 0.11 ms for a reflection pass. "Skip untouched samples" is left
+  out too: which samples the pass touched is not known without reading them.
+- **Problem:** after the blocking readback (already noted in CHANGES.md), `browserlands/gpu-renderer.js` `pass()` copies the result back into the engine's memory in a per-sample JavaScript loop that writes up to 4 values per sample. This copy is separate from the stall itself.
+- **Proposed fix:** where the layouts allow, copy whole rows with typed-array `set()`, and skip the
+  samples the mesh pass didn't touch.
+- **Why it helps:** the loop took 0.40 / 0.85 / 1.08 ms a frame in Node at density 1 / 1.5 / 2.
+  Near water it runs twice, because the reflection pass goes through it too.
+- **Size:** small to medium (the copy must stay exact).
+- **Evidence:** measured (Node); doubled near water: verified in live code.
+
+#### 6. Mesh cache: evict by time, not by passes
+- **Built as:** `mesh-cache` ("Mesh cache kept for a minute"). Each mesh remembers the start time of
+  the last pass that drew it, and `evict()` drops it after 60 s unused. No memory budget.
+- **Problem:** `evict()` in `browserlands/gpu-renderer.js` drops mesh types unused for 600 passes.
+  That is 5 s at 120 Hz, and half that near water, because reflection passes also count.
+  Turning around in a town can bring back about 100 mesh types at once, which causes a hitch of
+  about 5–25 ms.
+- **Proposed fix:** evict by time (60 s unused), or only when over a memory budget.
+- **Why it helps:** fewer rebuild hitches when looking around in towns.
+- **Size:** one line.
+- **Evidence:** verified in live code; rebuild time measured (Node: 0.02 / 0.08 / 0.5 ms for a
+  50 / 300 / 2,000-face mesh).
+
+#### 7. Network poses: cheaper calls into the engine
+- **Built as:** `pose-calls` ("Cheaper pose calls"). `handleRemotePose` and `applyPeerBoat` call
+  `Module._AK_CoopReceivePose` and `Module._AK_SetPeerVessel/Sail/Deck` directly (the engine's
+  `ccall` does only that for number-only calls; its `cwrap` returns the same function). `sendPose`
+  keeps the field names and plain values of the pose last sent; when the new pose has the same names in
+  the same order and the same values, the JSON text kept from that send is used instead of making it
+  again. No send is skipped, added or changed.
+- **Problem:** in `game_web_app.js`:
+  - Each remote pose in a `pose_batch` (20 a second) makes 4 `Module.ccall`s plus tag and wear
+    updates. That is about 4,000 `ccall`s a second with 50 players nearby, and `ccall` converts
+    its arguments generically on every call.
+  - On the sending side, `linkSendPose` builds a snapshot and a `JSON.stringify` key every frame,
+    even when nothing is sent.
+- **Proposed fix:**
+  - Bind the hot calls once with `cwrap`, or call `Module._AK_*` directly.
+  - Compare the pose fields before building the string key.
+- **Why it helps:** it cuts a steady 1–3% of a core in crowded places, and some garbage.
+- **Size:** small.
+- **Evidence:** verified in live code; cost estimate.
+
+#### 8. Combat: per-frame engine calls
+- **Built as:** `combat-calls` ("Cheaper creature and collider calls"). `AK_CombatActor` is called
+  directly. The body colliders are worked out as before, and the engine's list is rebuilt only when
+  that sequence of numbers differs from the last one built (a creature or player moved, came or went).
+  Checked in the engine (`index.wasm` of 9 Dec): clearing sets a count to 0, adding appends; nothing else
+  writes the list, and the movement code only reads it.
+- **Problem:** in `browserlands/combat.js`, the per-frame `wildlife-motion` task does two things:
+  - Makes one `ccall` per creature with a freshly built argument-type array and a copied position.
+  - Clears and re-adds every body collider each frame.
+- **Proposed fix:**
+  - Use bound functions for the per-creature call.
+  - Rebuild the colliders only when a creature or peer moved.
+- **Why it helps:** the work grows with the number of creatures and peers, so it matters most in
+  hunts and crowds.
+- **Size:** small.
+- **Evidence:** verified in live code; cost estimate.
+
+#### 9. Small garbage-collection savings
+- **Built as:** `gc-savings` ("Less garbage in telemetry and the mesh pass"). Telemetry frames go into
+  one reused `Float64Array` ring (same numbers, same order, same 30 s rule); the list the game reads
+  for /fpsreport is made from it only when read, so that report is the same. The instance copy is a
+  word-by-word 32-bit copy through one view a pass (bit for bit what `set()` gives).
+- **Problem:**
+  - `browserlands/render-telemetry.js` runs its own `requestAnimationFrame` loop. Every frame it
+    makes about 20 engine calls and pushes a new array into a 30-second buffer.
+  - The mesh loop's `inst.set(f32.subarray(...))` creates a temporary view for every draw.
+- **Proposed fix:**
+  - Reuse a ring buffer of typed arrays for telemetry.
+  - Replace the subarray with a plain copy loop.
+- **Why it helps:** less garbage collection. The gain is small: all scavenges together already cost
+  only about 0.3% of frame time with the larger nursery.
+- **Size:** small.
+- **Evidence:** the subarray cost was measured (Node: 0.10 ms against 0.06 ms for 2,000 draws); the
+  telemetry cost is an estimate.
+
+---
+
+#### 10. Lake in view: mesh passes reused while nothing changes
+- **Built as:** `lake-mesh-memo` ("Lake mesh passes reused while still"). In
+  `browserlands/gpu-renderer.js` `pass()`: before the upload, the frame record, the draw list with
+  each mesh's serial, the starting samples and the sun bytes are compared with the last call for the
+  same sample buffer; when all are the same, the kept result is written back and the upload, draws
+  and `readPixels` are skipped. Passes with GPU terrain are never reused; up to 4 results are kept.
+  `window.__asciiwrapsMeshMemo` counts hits and misses; with `verify = true` nothing is skipped and
+  every would-be reuse is drawn for real and compared. **Left out:** the terrain walk and the cell
+  fitting of the lake render (in index.wasm), which are the larger part.
+- **Problem:** the building lag is the lake, not the number of pieces. With a lake in view the
+  engine (wasm func 277) renders the world a second time at the lake's level (phase 4 of
+  `AK_RenderPhaseMs`, labelled "lakes" in the game's debug panel), full screen as soon as a lake
+  cell shows a reflection, which buildings beside the lake cause, and without any of the
+  still-camera caches of the main render. Per frame: terrain walk ~9-10 ms, two mesh passes ~8 ms,
+  cell fitting ~7.7 ms.
+- **Why it helps:** removes two blocking readbacks a frame while standing still. Nothing while
+  moving (0.02 ms added a pass).
+- **Measured in the world** (9 Dec 2026, Ultra, 4K, standing still facing a lake with buildings):
+  39.7 fps (25.2 ms a frame, lake stage 15.2 ms) with the mod off, **45.8 fps** (21.8 ms, lake stage
+  12.0 ms) with it on; 2 reuses a frame. Verify mode for 10 s: 688 passes compared, 0 differences.
+  For comparison, Water reflections off (a visual choice, not part of the mod): 52.3 fps.
+- **Evidence:** cause and cost split measured (CPU profile in the game, decompiled engine); reuse
+  exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
+
+### Checked and dropped
+
+- **Turning water reflections off automatically when no water is nearby.** The game's engine
+  already does this: before the reflection pass it scans for underwater samples and skips the
+  pass when there are none (verified in the decompiled engine). A mod would save almost nothing on
+  land. The game also reapplies the Water reflections setting every 100 ms from `scene-effects.js`,
+  so any future change here should go through that line rather than call the engine directly.
+- **A smaller effect overlay** (lowering its 1920×1200 cap). Fix 3 removes most of the redraws
+  instead, without lowering the overlay's quality; a smaller overlay would also break the pixel
+  rule.
+- **Character texture slots that only grow.** The slots are only a few KB; fix 4 deals with the real
+  cost, the uploads.
+
+---
+
+### Settings mods that draw fewer pixels (not fixes)
+
+These two change how much is drawn rather than how fast the same picture is drawn, so under the
+pixel rule they are not optimizations. They are kept and always on like the others, as the user
+decided.
+
+#### Presets keep glyph density (`preset-density`, formerly fix 1)
+- **Draws fewer pixels:** it keeps glyph density at 1 for
+  High and Ultra, so the world is drawn with fewer, larger cells than the player's preset asks for.
+- **Built as:** `preset-density` ("Presets keep glyph density"). One edit to the Quality preset's
+  change handler in `scene-effects.js`: a preset never *raises* Glyph density; when its density is
+  above the current one, the density select is left alone. Everything else the preset sets still
+  applies, a preset that keeps or lowers density does what the game does, and a Fine or Finest
+  density picked by hand is never changed. **Left out:** the grid readout under Glyph density, and a
+  separate menu toggle.
+- **Problem:** the High and Ultra presets (`browserlands/scene-effects.js`, `QUALITY`) also set Glyph
+  density to 1.5 and 2. The engine draws every cell on the CPU, and the number of cells grows with
+  density (`Resize` and `akSnapCell` in `play.html`). With glyph snap on, which is the default:
+
+  | Screen | Medium (1) | High (1.5) | Ultra (2) |
+  | --- | --- | --- | --- |
+  | 1080p | 192×108 | 320×180 (2.78×) | 320×180 (2.78×, same as High) |
+  | 1440p | 213×120 | 320×180 (2.25×) | 426×240 (4.0×) |
+  | 4K | 213×120 | 320×180 (2.25×) | 384×216 (3.25×) |
+
+  Players choosing "High" for nicer lighting and water also triple the engine's per-cell work,
+  without knowing it. Low and Medium both use density 1, so dropping from Medium to Low saves almost
+  no CPU.
+- **Proposed fix:**
+  - A Performance menu toggle, "Presets keep standard glyph density", **on by default**. With it on,
+    the presets keep everything else (lights, shadows, water detail, effect frame rate) but leave
+    density at 1. Glyph density stays a setting of its own, so it can still be raised by hand.
+  - Under the Glyph density setting, show the real grid ("320×180 cells, 2.8× Medium").
+- **Why it helps:**
+  - Everything that runs once per sample or per cell scales with the grid: clearing the sample
+    buffer, terrain rasterising, water fitting, the light map, the sample upload and the mesh
+    readback copy.
+  - The readback copy loop alone took 0.40 / 0.85 / 1.08 ms a frame in Node at density 1 / 1.5 / 2.
+  - Native render time at Medium on the RTX 3070 PC is 1.3–4.6 ms (CHANGES.md), so High/Ultra
+    likely cost 2–3× that. Weak CPUs feel this most.
+- **Size:** small (one edit to `QUALITY` behind a runtime switch, plus one label).
+- **Evidence:**
+  - Presets and grid sizes: verified in live code.
+  - CPU scaling: estimate.
+  - Readback loop: measured (Node).
+
+#### Half resolution where it pays off (`auto-half-resolution`, formerly fix 2)
+- **Draws fewer pixels:** it chooses Half resolution for
+  players who never picked one, so the world is drawn with about a quarter to a third of the
+  pixels.
+- **Built as:** `auto-half-resolution` ("Half resolution where it pays off"). In
+  `render-resolution.js` `ratio()`: while no `browserlands.canvasScale` key exists, the game's own Half
+  step is used when the buffer is taller than 1600 px or the game's own WebGL context (`ak_ctx`, no
+  second context) reports an integrated GPU (`UNMASKED_RENDERER_WEBGL`: Intel HD/UHD/Iris, Radeon(TM)
+  Graphics, Radeon Vega Graphics, Adreno; Intel Arc A/B, Radeon RX/Pro/R9/VII and NVIDIA are ruled
+out; an unknown name counts as not integrated). The 6 px case
+  is the game's own check. The key is never written, the rule is worked out again each load and
+  resize, and the `scale` value the game's /fpsreport reads stays the stored one. In `game-menu.js`
+  the Resolution box shows Half while it applies, so picking Full stores the player's choice in one step.
+- **Problem:** the world is drawn into a scene texture at full drawing-buffer size, then composited
+  at full size again. On 4K/high-DPI screens and integrated GPUs, that fill rate is the limit. The
+  game has a fix (Resolution: Half, `browserlands.canvasScale`), but it is off by default. The
+  developer's own comment gives 40 fps at Full and 55–72 fps at Half in Firefox at 4K.
+- **Proposed fix:** if the player has never picked a Resolution, use Half when the drawing buffer is
+  taller than 1600 px, or when the GPU is an integrated one. Skip this when the cell is already
+  6 px (the smallest font), because Half does nothing there. A player's own choice always wins.
+- **Why it helps:** about 64–75% fewer pixels in both full-screen passes. It doesn't change the cell
+  grid, so it saves GPU time only, not CPU time.
+- **Size:** small (`browserlands/render-resolution.js`).
+- **Evidence:** verified in live code; the gain is the developer's own figure.

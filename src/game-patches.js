@@ -4,20 +4,22 @@
 
    The engine (scriptPatterns, forUrl, apply, applyAll) takes a list of
    patches: { id, file, edits: [{ find, replace }], append?, match? }. The
-   patches come from enabled, Verified mods (scriptmods.activePatches(), each
-   mod's patches.json, see docs/script-mod-format.md). The game optimizations
-   that come with the app are such mods (builtin-mods/<id>/, written as
-   patches.src.js); there is no built-in patch list any more. Mods are
-   applied in mod id order, each mod's patches in its own order.
+   patches are the built-in ones below (google-signin), then every game
+   optimization's (optimizations/<id>/patches.json, made from its
+   patches.src.js; src/optimizations.js reads them), optimizations in id
+   order, each one's patches in its own order. All of them are always on.
 
    Every patch:
      - finds its target by exact text, and when a target is not there exactly
        once (the game changed) does nothing at all, with one console note;
      - should only change work the page does for itself: nothing that is sent
        to the game's server, and no game state, is changed;
-     - checks window.__asciilandsPerfOff (.all, or its mod's offKey) before
-       its own code, and then does exactly what the game's own code does, so
-       turning its mod off works at once, without a reload. */
+     - checks window.__asciilandsPerfOff (.all, or its optimization's
+       offKey) before its own code, and then does exactly what the game's own
+       code does. Nothing in the app sets it any more (every optimization is
+       always on); it is kept so the patches stay byte-identical, and so
+       window.__asciilandsPerfOff.all = true in the developer tools still
+       runs the game's own code, for comparing. */
 
 const GAME_WEB_APP = /\/play\/game_web_app\.js(\?|$)/;
 
@@ -147,4 +149,40 @@ const BUILTIN_PATCHES = [
   },
 ];
 
-module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, BUILTIN_PATCHES };
+// A patch list (an optimization's patches.json), checked strictly:
+// [{ id, file, edits: [{ find, replace }], append? }], file
+// "game_web_app.js" or "browserlands/<name>.js". Returns a clean copy, or
+// throws with what is wrong.
+const PATCH_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const PATCH_FILE = /^(game_web_app\.js|browserlands\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.js)$/;
+function validatePatches(value, name = 'patches.json') {
+  const refuse = message => { throw new Error(message); };
+  if (!Array.isArray(value) || !value.length) refuse(`${name} must be a list ([ ... ]) of at least one patch.`);
+  const ids = new Set();
+  return value.map((patch, i) => {
+    const where = `${name}, patch ${i + 1}`;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) refuse(`${where} must be an object.`);
+    for (const key of Object.keys(patch)) if (!['id', 'file', 'edits', 'append'].includes(key)) refuse(`${where} has an unknown field "${key}".`);
+    if (typeof patch.id !== 'string' || !PATCH_ID.test(patch.id)) refuse(`${where}: "id" must be 1 to 48 lower-case letters, digits or "-".`);
+    if (ids.has(patch.id)) refuse(`${name} has the patch id "${patch.id}" twice.`);
+    ids.add(patch.id);
+    if (typeof patch.file !== 'string' || !PATCH_FILE.test(patch.file)) refuse(`${where}: "file" must be "game_web_app.js" or "browserlands/<name>.js".`);
+    if (!Array.isArray(patch.edits) || !patch.edits.length) refuse(`${where}: "edits" must be a list of at least one { "find", "replace" }.`);
+    const edits = patch.edits.map((edit, j) => {
+      const at = `${where}, edit ${j + 1}`;
+      if (!edit || typeof edit !== 'object' || Array.isArray(edit)) refuse(`${at} must be an object.`);
+      for (const key of Object.keys(edit)) if (key !== 'find' && key !== 'replace') refuse(`${at} has an unknown field "${key}".`);
+      if (typeof edit.find !== 'string' || !edit.find) refuse(`${at}: "find" must be text that is not empty.`);
+      if (typeof edit.replace !== 'string') refuse(`${at}: "replace" must be text.`);
+      return { find: edit.find, replace: edit.replace };
+    });
+    const out = { id: patch.id, file: patch.file, edits };
+    if (patch.append !== undefined) {
+      if (typeof patch.append !== 'string') refuse(`${where}: "append" must be text.`);
+      out.append = patch.append;
+    }
+    return out;
+  });
+}
+
+module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, validatePatches, BUILTIN_PATCHES };

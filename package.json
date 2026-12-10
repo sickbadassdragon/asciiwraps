@@ -1,8 +1,8 @@
 {
   "name": "asciilands-desktop",
   "productName": "Asciilands Desktop",
-  "version": "1.2.0",
-  "description": "Unofficial desktop window for the Asciilands web game, with themes. Not made by or affiliated with the Asciilands developers.",
+  "version": "2.0.0",
+  "description": "Unofficial desktop window for the Asciilands web game, with performance optimizations. Not made by or affiliated with the Asciilands developers.",
   "main": "src/main.js",
   "private": true,
   "author": "Asciilands Desktop contributors",
@@ -10,14 +10,9 @@
     "start": "electron .",
     "check": "node scripts/check.js",
     "build": "node scripts/build.js",
-    "build:public": "node scripts/build.js --public",
     "leak-check": "node scripts/leak-check.js",
     "leak-check:repo": "node scripts/leak-check.js --repo",
-    "sign-mod": "node scripts/sign-mod.js",
-    "sign-builtin-mods": "node scripts/build-builtin-mods.js --sign"
-  },
-  "dependencies": {
-    "css-tree": "3.2.1"
+    "build-optimizations": "node scripts/build-optimizations.js"
   },
   "devDependencies": {
     "electron": "45.5.0",
@@ -34,10 +29,9 @@
     "files": [
       "package.json",
       "src/**/*",
-      "mods/README.txt",
-      "builtin-mods/**/*",
-      "!builtin-mods/**/patches.src.js",
-      "!builtin-mods/patch-helpers.js",
+      "optimizations/**/*",
+      "!optimizations/**/patches.src.js",
+      "!optimizations/patch-helpers.js",
       "!**/*.bak*",
       "!**/*.map"
     ],

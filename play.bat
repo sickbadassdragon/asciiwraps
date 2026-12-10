@@ -12,7 +12,7 @@ title Asciilands Desktop
 where node >nul 2>nul
 if errorlevel 1 goto nonode
 
-if exist "node_modules\electron\package.json" if exist "node_modules\css-tree\package.json" goto ready
+if exist "node_modules\electron\package.json" goto ready
 echo  First start: installing what the app needs (1-3 minutes).
 echo  Lines starting with "npm warn" are normal.
 echo.
