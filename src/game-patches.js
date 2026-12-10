@@ -998,7 +998,20 @@ const FORGE_PORTRAIT = `
 
 const REACT_SHELL = script('react-shell.js');
 
+// ---------------------------------------------------------------- account-entry.js Google sign-in
+// Google refuses to sign in inside an app's own browser window ("This browser
+// or app may not be secure"), whatever the user agent says. The game already
+// has a way for that case: for game portals that frame it, it opens its own
+// sign-in page (browserlands/signin.html) in a new tab, shows a short code,
+// and collects the sign-in with a secret only it gave that tab
+// (/v1/auth/portal/claim). Here Google sign-in takes that path too; main.js
+// opens that page in the player's normal browser, where Google allows it.
+// Discord still signs in inside the app as before.
+const GS_FIND = 'if(window.BROWSERLANDS_RUNTIME?.activity)framed=false;';
+const GS_REPLACE = GS_FIND + "if(provider==='google')framed=true;";
+
 const PATCHES = [
+  { id: 'google-signin', group: 'signIn', file: 'browserlands/account-entry.js', match: script('account-entry.js'), edits: [{ find: GS_FIND, replace: GS_REPLACE }] },
   {
     id: 'structure-compare',
     group: 'gamePatches',

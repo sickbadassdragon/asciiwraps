@@ -7,7 +7,7 @@
 
    1. electron-builder makes the app folder (no installer, nothing signed).
       Only package.json, src\ and mods\README.txt go into the app; never the
-      optional local extras.
+      optional local extras, and never web\ (the editors' web pages).
    2. The release folder is put together:
         Asciilands Desktop\Asciilands Desktop.exe (+ Electron's files)
         Asciilands Desktop\themes\   the chosen themes
@@ -15,6 +15,8 @@
                                      version is extracted over the old
                                      folder, and the player's own must stay.
                                      (Mods > Edit custom.css makes one.)
+        Asciilands Desktop\sounds\   README.txt only: sound packs are
+                                     installed by the player.
    3. The leak check reads it; any problem stops the build.
    4. It is zipped to dist\Asciilands-Desktop-<version>-win-x64.zip (with
       --public) or ...-win-x64-local.zip (without: may hold themes that are
@@ -140,6 +142,9 @@ async function main() {
   fs.mkdirSync(path.join(stage, 'themes'), { recursive: true });
   fs.mkdirSync(path.join(stage, 'mods'), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'mods', 'README.txt'), path.join(stage, 'mods', 'README.txt'));
+  // No packs: the player installs them. The README is the one the app writes.
+  fs.mkdirSync(path.join(stage, 'sounds'), { recursive: true });
+  fs.writeFileSync(path.join(stage, 'sounds', 'README.txt'), require('../src/sound-packs.js').README.replace(/\r?\n/g, '\r\n'));
   console.log('   Themes: ' + ([...themes.keys()].join(', ') || '(none)'));
 
   step('3/5  Leak check');

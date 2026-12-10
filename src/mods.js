@@ -14,7 +14,9 @@
    Files come from two folders read as one (themes.js): themes\ beside the
    app, one folder per theme, and the editable mods\ folder, whose files take
    the place of a theme's at the same relative path. The active theme is laid
-   under the player's own custom.css, palette and assets.
+   under the player's own custom.css, palette and assets. A third folder,
+   sounds\, holds sound packs (sound-packs.js); the chosen one is laid over
+   the theme's sounds and music.
 
    Page scripts (frame-rate limit, game performance patches, instant panels,
    and any registered by optional extras) go through one small registry: each is put
@@ -28,6 +30,7 @@ const recolor = require('./recolor.js');
 const recolorService = require('./recolor-service.js');
 const themes = require('./themes.js');
 const audioConfig = require('./theme-audio-config.js');
+const soundPacks = require('./sound-packs.js');
 const paths = require('./paths.js');
 const gamePatches = require('./game-patches.js');
 
@@ -49,6 +52,7 @@ const sha1 = text => crypto.createHash('sha1').update(text).digest('hex');
 let defaultTheme = null;
 const modsDir = paths.modsDir;
 const themesDir = paths.themesDir;
+const soundsDir = paths.soundsDir;
 const cssFile = path.join(modsDir, 'custom.css');
 // The mods folder's README, kept in the app as the copy to restore it from.
 const templateDir = path.join(__dirname, '..', 'mods');
@@ -66,6 +70,11 @@ const served = new Map();           // override path -> times served (diagnostic
 const localMisses = new Map();      // theme/, modfonts/ path not there -> times answered 404 (diagnostics)
 let themeAudio = true;              // Mods > Theme sounds and music
 let audioPack = null;               // what theme-audio.js gets, or null: no theme audio
+let chosenPack = null;              // Mods > Sound pack (saved in settings), or null: none
+let activePack = null;              // chosenPack while it is installed, else null
+let packList = [];                  // [{ id, name, ... }] sorted by name
+let packFiles = new Map();          // 'pack/sounds/<file>' -> file of the active pack
+const packServed = new Map();       // 'pack/...' path -> times served (diagnostics)
 const audioState = { injections: 0, pushes: 0, stops: 0, warnings: [] };   // diagnostics
 const cssState = { applies: 0, inserts: 0, skipped: 0, bytes: 0 };         // diagnostics
 const assetListeners = [];          // extras: told about each game file that loads
@@ -325,7 +334,8 @@ function setFrameCap(value) {
 // is patched through the same request interception that serves theme files;
 // the page halves (page/hud-dedup.js, page/instant-panels.js) go in through
 // the registry.
-const patchGroups = { gamePatches: true, instantPanels: true };
+// signIn is not a performance option: Google sign-in needs it, so it is always on.
+const patchGroups = { gamePatches: true, instantPanels: true, signIn: true };
 const groupOn = group => !!patchGroups[group];
 const anyPatchesOn = () => Object.values(patchGroups).some(Boolean);
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
@@ -399,8 +409,9 @@ function track(contents) {
 
 // ---------------------------------------------------------------- palette recolour
 // With a palette.json present (the player's own, else the theme's), the
-// page's own stylesheets are read, their greens are moved to the palette's
-// hue, and the result is laid over the page.
+// page's own stylesheets are read, the colours its "colors" map names are
+// swapped and their greens are moved to the palette's hue, and the result is
+// laid over the page.
 // It is rebuilt from whatever CSS the game serves, so it follows game updates;
 // recolor-service.js keeps the result on disk and builds off the main thread.
 // The only thing read from the page is its list of stylesheets.
@@ -440,10 +451,11 @@ function loadPalette() {
   paletteText = text;
   palette = null;
   if (text.trim()) {
-    try { palette = recolor.normalizePalette(JSON.parse(text.replace(/^﻿/, ''))); }
+    try { palette = recolor.normalizePalette(JSON.parse(text.replace(/^﻿/, '')), message => console.warn('mods: palette.json: ' + message)); }
     catch (err) { console.error('mods: palette.json is not valid JSON:', err.message); }
   }
-  if (palette && !palette.enabled) palette = null;
+  // Off, or nothing to do (no hue rule and no colour map): no recolour.
+  if (!recolor.paletteActive(palette)) palette = null;
   return true;
 }
 
@@ -624,8 +636,10 @@ function noteStylesheet(details) {
 // A theme's sounds.json / music.json (theme-audio-config.js checks them) go
 // to theme-audio.js, which runs in the page's own world because the game's
 // sound functions and music state live there. It is injected only while a
-// theme with audio is active and Mods > Theme sounds and music is ticked; with
-// none, nothing is injected and no extra request is made.
+// theme with audio is active and Mods > Theme sounds and music is ticked, or
+// a sound pack is chosen (Mods > Sound pack: sounds\<id>\, laid over the
+// theme's audio); with neither, nothing is injected and no extra request is
+// made.
 //
 // While the theme has music.json, every request for the game's own music
 // (media/music/*) is answered with a second of silence, so its music logic
@@ -658,29 +672,58 @@ function audioWarn(message) {
   console.warn(text);
 }
 
+function packWarn(message) {
+  const text = 'mods: sound pack ' + activePack + ': ' + message;
+  if (warned.has(text)) return;
+  warned.add(text);
+  audioState.warnings.push(text);
+  console.warn(text);
+}
+
 // The page's copy: the checked settings, the files that exist (so the page
 // never asks the game's server for one that does not), and a revision that
 // changes whenever a json file or a referenced audio file changes.
+// With a sound pack on (Mods > Sound pack), its sounds.json entries replace
+// the theme's for the ids they cover and its music.json, if any, replaces
+// the theme's music (audioConfig.layer); its files are named "pack:<file>"
+// and served by the app's scheme only, so the pack needs that scheme.
+const PACK_FILE = 'pack:';
 function buildAudioPack() {
-  if (!enabled || !themeAudio || !activeTheme) return null;
-  const prefix = `themes/${activeTheme}/`;
-  const config = audioConfig.load(name => themes.resolve(store, prefix + name), audioWarn);
+  packFiles = new Map();
+  if (!enabled) return null;
+  const themeConfig = themeAudio && activeTheme
+    ? audioConfig.load(name => themes.resolve(store, `themes/${activeTheme}/` + name), audioWarn) : null;
+  let packConfig = null;
+  if (activePack && themeAudioBase) {
+    packConfig = audioConfig.load(name => soundPacks.file(soundsDir, activePack, name), packWarn);
+    if (packConfig) {
+      for (const folder of ['sounds', 'music']) {
+        for (const [name, file] of soundPacks.audioFiles(soundsDir, activePack, folder)) {
+          if (audioConfig.AUDIO_TYPES.has(path.extname(name).toLowerCase())) packFiles.set(`pack/${folder}/${name}`, file);
+        }
+      }
+    }
+  }
+  const config = audioConfig.layer(themeConfig, packConfig, PACK_FILE);
   if (!config) return null;
   const present = prefix => [...overrides.keys()].filter(rel => rel.startsWith(prefix)).map(rel => rel.slice(prefix.length));
-  const files = { sounds: present('theme/sounds/'), music: present('theme/music/') };
+  const packPresent = folder => [...packFiles.keys()].filter(rel => rel.startsWith(`pack/${folder}/`)).map(rel => PACK_FILE + rel.slice(`pack/${folder}/`.length));
+  const files = { sounds: [...present('theme/sounds/'), ...packPresent('sounds')], music: [...present('theme/music/'), ...packPresent('music')] };
   const wanted = audioConfig.referencedFiles(config);
   const rev = {};
   for (const folder of ['sounds', 'music']) {
-    const stamp = crypto.createHash('sha1').update(activeTheme + '\n' + JSON.stringify(config[folder]));
+    const stamp = crypto.createHash('sha1').update((activeTheme || '') + '\n' + (packConfig ? activePack : '') + '\n' + JSON.stringify(config[folder]));
     for (const name of wanted[folder]) {
-      const file = overrides.get(`theme/${folder}/${name}`);
+      const file = name.startsWith(PACK_FILE) ? packFiles.get(`pack/${folder}/${name.slice(PACK_FILE.length)}`) : overrides.get(`theme/${folder}/${name}`);
       let stat = null;
       try { if (file) stat = fs.statSync(file); } catch {}
       stamp.update(`${name}:${stat ? stat.size + ':' + stat.mtimeMs : 'missing'}`);
     }
     rev[folder] = stamp.digest('hex').slice(0, 12);
   }
-  return { rev, theme: activeTheme, sounds: config.sounds, music: config.music, files, base: themeAudioBase };
+  const out = { rev, theme: activeTheme, sounds: config.sounds, music: config.music, files, base: themeAudioBase };
+  if (packConfig) { out.soundPack = activePack; out.packBase = PACK_BASE; }
+  return out;
 }
 
 // ---------------------------------------------------------------- theme audio files
@@ -693,7 +736,12 @@ function buildAudioPack() {
 // streamed chunks and byte ranges. Only files the theme lists are answered,
 // for the game page's origin only. theme-audio.js falls back to the
 // interception (theme/... under the game's address) if this ever fails.
+// A sound pack's files are served by the same scheme under another host,
+// asciiwraps-theme://pack/sounds/<file> (and /music/), from the active
+// pack's folder only; they never go through the interception, so nothing
+// changes there (the theme/ and modfonts/ "not found" answers included).
 const THEME_SCHEME = 'asciiwraps-theme';
+const PACK_BASE = THEME_SCHEME + '://pack/';
 let themeAudioBase = '';            // '' until the scheme is ready: theme-audio.js uses relative paths
 function registerSchemes() {
   protocol.registerSchemesAsPrivileged([{
@@ -712,11 +760,13 @@ function serveThemeAudio() {
       try { u = new URL(request.url); } catch { return refuse(400); }
       let rel;
       try { rel = decodeURIComponent(u.hostname + u.pathname); } catch { return refuse(400); }
-      if (!enabled || !/^theme\/(sounds|music)\//.test(rel) || !SAFE_PATH.test(rel) || rel.split('/').includes('..')) return refuse(404);
+      if (!enabled || !/^(theme|pack)\/(sounds|music)\//.test(rel) || !SAFE_PATH.test(rel) || rel.split('/').includes('..')) return refuse(404);
       const origin = request.headers.get('origin');
       if (origin && !isGamePage(origin + '/play')) return refuse(403);
-      const file = overrides.get(rel);
+      const fromPack = rel.startsWith('pack/');
+      const file = fromPack ? packFiles.get(rel) : overrides.get(rel);
       if (!file || file === SILENT) return refuse(404);
+      if (fromPack) packServed.set(rel, (packServed.get(rel) || 0) + 1);
       let size;
       try { size = fs.statSync(file).size; } catch { return refuse(404); }
       audioStats.requests++;
@@ -1000,6 +1050,19 @@ function ensureModsDir() {
 function readThemes() {
   themeList = themes.listThemes(store);
   activeTheme = themes.readActive(store, defaultTheme);
+  packList = soundPacks.listPacks(soundsDir);
+  activePack = chosenPack && packList.some(p => p.id === chosenPack) ? chosenPack : null;
+}
+
+// The sounds folder, made on first use with a short guide.
+function ensureSoundsDir() {
+  fs.mkdirSync(soundsDir, { recursive: true });
+  const readme = path.join(soundsDir, 'README.txt');
+  if (!fs.existsSync(readme)) {
+    try { fs.writeFileSync(readme, soundPacks.README); } catch (err) { console.error('mods: could not write the sounds README:', err.message); }
+  }
+  watchFolders();
+  return soundsDir;
 }
 
 // For optional local extras (main.js host.setDefaultTheme), before init.
@@ -1007,7 +1070,8 @@ function setDefaultTheme(id) {
   defaultTheme = themes.isThemeId(id) ? id : null;
 }
 
-const themeKey = () => (activeTheme || '') + '|' + themeList.map(t => t.id + '=' + t.name).join('|');
+const themeKey = () => (activeTheme || '') + '|' + themeList.map(t => t.id + '=' + t.name).join('|')
+  + '||' + (activePack || '') + '|' + packList.map(p => p.id + '=' + p.name).join('|');
 
 // Runs after a relevant change in either folder, including active-theme.json
 // being edited by hand. One at a time, so two quick edits cannot interleave.
@@ -1053,6 +1117,13 @@ function setTheme(id) {
   return refresh();
 }
 
+// Mods > Sound pack: a pack's id, or null for none. main.js saves it in the
+// settings. Switches live, like a theme: only the page's table changes.
+function setSoundPack(id) {
+  chosenPack = soundPacks.isPackId(id) ? id : null;
+  return refresh();
+}
+
 // ---------------------------------------------------------------- live reload
 // Both folders are watched. An event only counts when it names a file that
 // can change the look or sound (themes.isRelevant), and then only when the
@@ -1063,7 +1134,11 @@ const watchers = new Map();         // folder -> fs.FSWatcher
 const parentWatchers = new Map();   // folder -> watcher of its parent, until it appears
 let reloadTimer = null;
 const watched = () => [{ dir: modsDir, themes: false }, { dir: themesDir, themes: true }];
-const currentPrint = () => themes.fingerprint(watched(), keepAsset);
+// Which changed names count, per folder (the sounds folder has its own rule).
+const relevantIn = (dir, inThemes) => (dir === soundsDir
+  ? name => soundPacks.isRelevant(name, null)
+  : name => themes.isRelevant(name, keepAsset, inThemes, null));
+const currentPrint = () => themes.fingerprint(watched(), keepAsset) + '\n' + soundPacks.fingerprint(soundsDir);
 let lastPrint = '';
 
 function changed() {
@@ -1080,9 +1155,10 @@ function watchFolder(dir, inThemes) {
   if (watchers.has(dir)) return;
   if (fs.existsSync(dir)) {
     try {
+      const relevant = relevantIn(dir, inThemes);
       const watcher = fs.watch(dir, { recursive: true }, (_type, name) => {
         refreshState.events++;
-        if (name && !themes.isRelevant(String(name), keepAsset, inThemes, null)) { refreshState.ignored++; return; }
+        if (name && !relevant(String(name))) { refreshState.ignored++; return; }
         changed();
       });
       watcher.on('error', () => { watcher.close(); watchers.delete(dir); });
@@ -1110,11 +1186,13 @@ function watchFolder(dir, inThemes) {
 
 function watchFolders() {
   for (const { dir, themes: inThemes } of watched()) watchFolder(dir, inThemes);
+  if (soundsDir) watchFolder(soundsDir, false);
 }
 
 function init(startEnabled, options = {}) {
   enabled = !!startEnabled;
   themeAudio = options.themeAudio !== false;
+  chosenPack = soundPacks.isPackId(options.soundPack) ? options.soundPack : null;
   patchGroups.gamePatches = options.gamePatches !== false;
   patchGroups.instantPanels = options.instantPanels !== false;
   positionReadout = !!options.positionReadout;
@@ -1139,6 +1217,10 @@ function setThemeAudio(value) {
 }
 
 const themeState = () => ({ active: activeTheme, list: themeList });
+const packState = () => ({ active: activePack, chosen: chosenPack, list: packList });
+// Look at both folders again now (after an install), without waiting for
+// the watcher.
+const rescan = () => { lastPrint = currentPrint(); return refresh(); };
 const setThemeListener = fn => { onThemeChange = fn; };
 const onAsset = fn => { if (typeof fn === 'function') assetListeners.push(fn); };
 const diagnostics = () => ({
@@ -1146,13 +1228,15 @@ const diagnostics = () => ({
   css: cssState, refresh: refreshState, audio: audioState, patches: patchState, served: Object.fromEntries(served),
   localMisses: Object.fromEntries(localMisses),
   audioFiles: { ...audioStats, base: themeAudioBase }, encodedCache: { files: encoded.size, bytes: encodedBytes },
+  soundPack: { active: activePack, chosen: chosenPack, files: packFiles.size, served: Object.fromEntries(packServed) },
 });
 
 module.exports = {
   registerSchemes, serveThemeAudio,
-  init, track, attach, setEnabled, served, modsDir, themesDir, cssFile, ensureModsDir, recolorState,
+  init, track, attach, setEnabled, served, modsDir, themesDir, soundsDir, cssFile, ensureModsDir, ensureSoundsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout,
+  packState, setSoundPack, rescan,
   setFrameCap, setGamePatches, setInstantPanels, patchApplied, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
-  setDefaultTheme, modsDirIsFallback: paths.modsDirIsFallback, MIN_FRAME_CAP,
+  setDefaultTheme, modsDirIsFallback: paths.modsDirIsFallback, soundsDirIsFallback: paths.soundsDirIsFallback, MIN_FRAME_CAP,
   diagnostics,
 };

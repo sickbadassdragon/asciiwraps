@@ -1,6 +1,9 @@
 /* Theme sounds and music, page half. Injected by mods.js into the game page's
-   own script world only while a theme with sounds.json or music.json is
-   active (the isolated world cannot see the game's sound objects).
+   own script world only while a theme with sounds.json or music.json, or a
+   sound pack (Mods > Sound pack), is active (the isolated world cannot see
+   the game's sound objects). A sound pack changes nothing here but the table
+   it is given: mods.js lays the pack's entries over the theme's, and names
+   the pack's files "pack:<file>" (served under pack.packBase).
 
    What it reads: the id of each sound the game is about to play (the first
    argument of its public sound functions), the game's read-only music state
@@ -84,6 +87,15 @@
       if (!(Number.isInteger(last) && last >= 0 && last < n)) return Math.min(n - 1, Math.floor(random() * n));
       const i = Math.min(n - 2, Math.floor(random() * (n - 1)));
       return i >= last ? i + 1 : i;
+    }
+    // "order": "sequence": the position in usable (indices into the entry's
+    // files, ascending) of the first file at or after the one due next,
+    // round and round; -1 when none is usable.
+    function sequencePick(usable, next) {
+      if (!usable.length) return -1;
+      const n = Number.isInteger(next) && next >= 0 ? next : 0;
+      const at = usable.findIndex(i => i >= n);
+      return at >= 0 ? at : 0;
     }
     const between = ([low, high], random = Math.random) => low + random() * (high - low);
 
@@ -387,7 +399,7 @@
       if (i >= 0) p.pending.splice(i, 1);
       return record.action;
     }
-    return { matchKey, lookup, pickIndex, between, periodFiles, chooseSlot, seaSlot, placeOf, globMatch, shuffle, sameTracks,
+    return { matchKey, lookup, pickIndex, sequencePick, between, periodFiles, chooseSlot, seaSlot, placeOf, globMatch, shuffle, sameTracks,
       waterShare, seaWanted, holder, holdStep, SEA_POINTS, SEA_RADIUS, WET_DEPTH, SEA_DEFAULTS, INDOORS_HOLD, zoneTracker, zoneStep, zoneSound, readyQuiet, buildKind, doorOpen, buildKeys, buildSound, buildPairer, buildCalled, buildEvent, buildSettle, PERIOD_ORDER, ALIASES, ZONE_GAP_MS, READY_QUIET_MS };
   })();
 
@@ -403,12 +415,18 @@
   const TICK_MS = 1000;
   const LOG = '[theme audio]';
 
-  let pack = null;                // { rev, sounds, music, files: { sounds, music }, base }
+  let pack = null;                // { rev, sounds, music, files: { sounds, music }, base, packBase }
   // Where the theme's files are read: the app's own scheme (pack.base), or,
   // if that ever fails, theme/... under the game's address, which the app
-  // answers the same way.
+  // answers the same way. A file name starting with "pack:" belongs to the
+  // sound pack the player chose (Mods > Sound pack) and is only served by the
+  // app's scheme, under pack.packBase.
   let baseFailed = false;
-  const fileUrl = rel => (pack && pack.base && !baseFailed ? pack.base : 'theme/') + rel;
+  const PACK_FILE = 'pack:';
+  const isPackFile = file => file.startsWith(PACK_FILE);
+  const fileUrl = (folder, file) => (isPackFile(file)
+    ? (pack && pack.packBase || '') + folder + '/' + file.slice(PACK_FILE.length)
+    : (pack && pack.base && !baseFailed ? pack.base : 'theme/') + folder + '/' + file);
   let on = false;
   let timer = null;
   const logged = new Set();
@@ -446,11 +464,11 @@
     if (!buffers.has(file)) {
       const rev = pack && pack.rev;
       buffers.set(file, (async () => {
-        if (!pack || !pack.files.sounds.includes(file)) throw new Error('not found in the theme\'s assets\\theme\\sounds folder');
+        if (!pack || !pack.files.sounds.includes(file)) throw new Error('not found in the assets\\theme\\sounds folder');
         let response;
-        try { response = await fetch(fileUrl('sounds/' + file), { cache: 'no-store' }); }
+        try { response = await fetch(fileUrl('sounds', file), { cache: 'no-store' }); }
         catch (err) {
-          if (!pack || !pack.base || baseFailed) throw err;
+          if (!pack || !pack.base || baseFailed || isPackFile(file)) throw err;
           baseFailed = true;
           note('file-scheme-failed', { file, error: String(err && err.message || err) });
           response = await fetch('theme/sounds/' + file, { cache: 'no-store' });
@@ -529,13 +547,23 @@
   }
 
   // Plays an entry's file; resolves false when no usable file was found.
+  // "order": "sequence" takes the files in turn for each id (the turn moves
+  // on when the call is made, so quick calls never repeat one); otherwise any
+  // file but the one the key played last.
   const lastPick = new Map();     // key -> index of the file played last
+  const nextInSequence = new Map();   // id -> index of the file due next
   async function playEntry(match, id, options) {
     const { key, entry } = match;
     const usable = entry.files.map((f, i) => i).filter(i => !bad.has(entry.files[i]));
+    const sequence = entry.order === 'sequence';
     while (usable.length) {
-      const last = lastPick.get(key);
-      const at = core.pickIndex(usable.length, usable.indexOf(last));
+      let at;
+      if (sequence) {
+        at = core.sequencePick(usable, nextInSequence.get(id));
+        nextInSequence.set(id, (usable[at] + 1) % entry.files.length);
+      } else {
+        at = core.pickIndex(usable.length, usable.indexOf(lastPick.get(key)));
+      }
       const index = usable[at];
       const file = entry.files[index];
       const buf = await buffer(file);
@@ -948,15 +976,16 @@
     if (!c || !file) { music.waitUntil = 0; return; }
     if (!pack.files.music.includes(file)) {
       bad.add('music/' + file);
-      warnOnce(`music/${file} is not in the theme's assets\\theme\\music folder; skipped`);
+      warnOnce(`music/${file} is not in the assets\\theme\\music folder; skipped`);
       return startTrack(reason);
     }
     const ctx = musicContext();
     const audio = new Audio();
-    const viaBase = !!(pack && pack.base && !baseFailed);
+    const fromPack = isPackFile(file);
+    const viaBase = fromPack || !!(pack && pack.base && !baseFailed);
     // Read by Web Audio, so asked for with CORS; the app's scheme allows it.
     if (viaBase) audio.crossOrigin = 'anonymous';
-    audio.src = fileUrl('music/' + file);
+    audio.src = fileUrl('music', file);
     audio.preload = 'auto';
     // A single track for a fight or the menu loops without a gap.
     audio.loop = music.backToBack && music.files.length === 1;
@@ -972,7 +1001,7 @@
     audio.onended = () => { if (music.current === track) trackEnded(track); };
     audio.onerror = () => {
       if (music.current !== track) return;
-      if (viaBase && !baseFailed) {
+      if (viaBase && !baseFailed && !fromPack) {
         // The app's scheme failed: the same track again, the other way.
         baseFailed = true;
         note('file-scheme-failed', { file, error: audio.error ? 'code ' + audio.error.code : 'error' });
@@ -1220,7 +1249,7 @@
     if (soundsChanged) {
       // Start from fresh copies of the files. Problems already reported in
       // this page are not reported again.
-      buffers.clear(); lastPick.clear();
+      buffers.clear(); lastPick.clear(); nextInSequence.clear();
       for (const f of [...bad]) if (!f.startsWith('music/')) bad.delete(f);
     }
     if (musicChanged) for (const f of [...bad]) if (f.startsWith('music/')) bad.delete(f);
@@ -1265,7 +1294,7 @@
     window.removeEventListener('pointerdown', onGesture, true);
     window.removeEventListener('keydown', onGesture, true);
     pack = null;
-    buffers.clear(); bad.clear(); lastPick.clear(); lastFired.clear();
+    buffers.clear(); bad.clear(); lastPick.clear(); nextInSequence.clear(); lastFired.clear();
     if (decoder) decoder = null;
     if (was) note('off', {});
     return true;

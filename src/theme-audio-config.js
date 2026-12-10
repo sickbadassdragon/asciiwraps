@@ -1,6 +1,8 @@
 'use strict';
-/* Theme audio settings: reads and checks a theme's sounds.json and music.json
-   (described in the mods folder's README.txt). Only files are read here;
+/* Theme audio settings: reads and checks a theme's (or a sound pack's)
+   sounds.json and music.json (described in the mods folder's README.txt and
+   docs/sound-pack-format.md), and lays a sound pack over the theme's audio
+   (layer). Only files are read here;
    mods.js sends the result to theme-audio.js in the page. Kept free of
    Electron so it can be checked with plain node.
 
@@ -79,7 +81,7 @@ function soundEntry(value, key, warn) {
     return file ? { files: [file], volume: 1, rate: [1, 1] } : undefined;
   }
   if (!isObject(value)) { warn(`${where}: must be a file name, an object or false; left out`); return undefined; }
-  unknownFields(value, ['file', 'files', 'volume', 'rate'], where, warn);
+  unknownFields(value, ['file', 'files', 'volume', 'rate', 'order'], where, warn);
   let list = [];
   if (value.files !== undefined) {
     if (Array.isArray(value.files)) list = value.files;
@@ -88,11 +90,23 @@ function soundEntry(value, key, warn) {
   if (value.file !== undefined) list = [value.file, ...list];
   const files = [...new Set(list.map(item => fileName(item, where, warn)).filter(Boolean))];
   if (!files.length) { warn(`${where}: no usable file; the game's own sound stays`); return undefined; }
-  return {
+  const entry = {
     files,
     volume: volume(value.volume, where, warn),
     rate: value.rate === undefined ? [1, 1] : range(value.rate, where + ' rate', warn, 0.25, 4, [1, 1]),
   };
+  if (order(value.order, where, warn) === 'sequence') entry.order = 'sequence';
+  return entry;
+}
+
+// How the files of one entry take turns: "random" (the default: any file but
+// the one just played) or "sequence" (the listed order, round and round).
+const ORDERS = ['random', 'sequence'];
+function order(value, where, warn) {
+  if (value === undefined) return 'random';
+  if (ORDERS.includes(value)) return value;
+  warn(`${where}: "order" must be "random" or "sequence"; using "random"`);
+  return 'random';
 }
 
 function normalizeSounds(raw, warn) {
@@ -312,4 +326,54 @@ function referencedFiles(config) {
   return { sounds: [...sounds], music: [...music] };
 }
 
-module.exports = { load, normalizeSounds, normalizeMusic, referencedFiles, SOUND_IDS, BIOMES, AUDIO_TYPES, SEA_DEFAULTS, INDOORS_HOLD };
+// ---------------------------------------------------------------- sound pack over a theme
+// Whether every id that sound key a matches is also matched by key b
+// ("beast_roar" and "beast_r*" are covered by "beast_*"; everything by "*").
+function covers(b, a) {
+  if (b === a) return true;
+  if (!b.endsWith('*')) return false;
+  const prefix = b.slice(0, -1);
+  return a.startsWith(prefix);
+}
+
+// A music configuration with every file name passed through rename.
+function renameMusic(music, rename) {
+  if (!music) return null;
+  const slotOf = s => (s ? Object.fromEntries(Object.entries(s).map(([period, files]) => [period, files.map(rename)])) : s);
+  const out = { ...music, biomes: {} };
+  for (const name of ['menu', 'fallback', 'town', 'boss', 'pvp']) out[name] = slotOf(music[name]);
+  for (const [biome, s] of Object.entries(music.biomes || {})) out.biomes[biome] = slotOf(s);
+  if (music.underworld) out.underworld = { ...music.underworld, tracks: slotOf(music.underworld.tracks), deepest: slotOf(music.underworld.deepest), pvp: slotOf(music.underworld.pvp) };
+  if (music.sea) out.sea = { ...music.sea, tracks: slotOf(music.sea.tracks) };
+  if (music.indoors) out.indoors = { ...music.indoors, tracks: slotOf(music.indoors.tracks) };
+  return out;
+}
+
+// The audio the page gets when a sound pack is on: the pack's sounds.json
+// entries replace the theme's for every id they cover, and the pack's
+// music.json, when it has one, replaces the theme's music. Each side's
+// overall "volume" is folded into its own entries. The pack's file names
+// get prefix, so the page asks for them where the pack's files are served.
+// theme and pack: results of load(), either may be null.
+function layer(theme, pack, prefix) {
+  if (!pack) return theme;
+  const sounds = {};
+  const scaled = (entry, v, rename) => (entry ? { ...entry, files: entry.files.map(rename), volume: (entry.volume ?? 1) * v } : entry);
+  const packKeys = Object.keys(pack.sounds?.sounds || {});
+  if (theme && theme.sounds) {
+    const v = theme.sounds.volume ?? 1;
+    for (const [key, entry] of Object.entries(theme.sounds.sounds)) {
+      if (!packKeys.some(k => covers(k, key))) sounds[key] = scaled(entry, v, f => f);
+    }
+  }
+  if (pack.sounds) {
+    const v = pack.sounds.volume ?? 1;
+    for (const [key, entry] of Object.entries(pack.sounds.sounds)) sounds[key] = scaled(entry, v, f => prefix + f);
+  }
+  const anySounds = !!(theme && theme.sounds) || !!pack.sounds;
+  const music = pack.music ? renameMusic(pack.music, f => prefix + f) : (theme && theme.music) || null;
+  if (!anySounds && !music) return null;
+  return { sounds: anySounds ? { volume: 1, sounds } : null, music };
+}
+
+module.exports = { load, normalizeSounds, normalizeMusic, referencedFiles, layer, covers, SOUND_IDS, BIOMES, AUDIO_TYPES, SEA_DEFAULTS, INDOORS_HOLD };

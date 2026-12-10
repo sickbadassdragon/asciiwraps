@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview</title>
+<!-- The game's own pictures (item icons, the logo and so on) in the captured
+     screens load from the game, like its stylesheets. A theme's files never
+     do: the creator rewrites their url()s to local blob: addresses first. -->
+<base href="https://asciilands.io/play/">
+<!-- The theme creator fills this page: the game's live stylesheets, then the
+     theme. These base rules only stand in for layout the game sets from its
+     scripts; :where() gives them no weight, so any real rule wins. -->
+<style id="tc-base">
+:where(html, body) { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; }
+:where(canvas[data-tc-world]) { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+</style>
+<!-- Only for the hand-made stand-in screens (screens.js); off for the captured ones. -->
+<style id="tc-standin">
+:where(#hud-root) { position: absolute; inset: 0; flex-direction: column; justify-content: space-between; padding: 2.5vh 2.5vw; box-sizing: border-box; pointer-events: none; color: #f2eedc; }
+:where(#hud-root .hud-row) { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5vw; }
+:where(#hud-root .hud-row.bottom) { align-items: flex-end; }
+:where(#hud-root .hud-stack) { display: flex; flex-direction: column; gap: 1vh; }
+:where(#hud-root .hud-panel) { padding: 0.8em 1em; min-width: 220px; border-radius: 8px; background: rgba(16, 14, 10, 0.85); }
+:where(#hud-root .hud-bar) { position: relative; height: 1.1em; border-radius: 999px; overflow: hidden; margin-top: 0.5em; background: rgba(255, 255, 255, 0.08); }
+:where(#hud-root .hud-bar .fill) { position: absolute; top: 0; bottom: 0; left: 0; background: #5aa0e0; }
+:where(#hud-root .hud-bar.mana .fill) { background: #6d7cf0; }
+:where(#hud-root .hud-bar .label) { position: relative; display: flex; justify-content: space-between; padding: 0 0.6em; font-size: 0.75rem; }
+:where(#hud-root .hud-chat-panel) { display: flex; flex-direction: column; gap: 0.5em; width: clamp(240px, 28vw, 420px); }
+:where(#hud-root .hud-chat-log) { display: flex; flex-direction: column; gap: 0.3em; }
+:where(#hud-root .hud-chat-line .speaker) { margin-right: 0.35em; font-weight: 600; }
+:where(#hud-root .hud-chat-input) { display: flex; gap: 0.4em; align-items: center; }
+:where(#hud-root .hud-chat-input .caret) { width: 2px; align-self: stretch; background: currentColor; }
+:where(.bl-pack-vitals .hud-bar) { position: relative; height: 18px; margin-top: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
+:where(.bl-pack-vitals .hud-bar .fill) { position: absolute; top: 0; bottom: 0; left: 0; background: #5aa0e0; }
+:where(.bl-pack-vitals .hud-bar .label) { position: relative; display: flex; justify-content: space-between; padding: 0 0.5em; font-size: 11px; }
+:where(#minimap-zoom) { display: flex; gap: 4px; }
+:where(dialog[data-tc-modal]) { color: inherit; }
+</style>
+</head>
+<body></body>
+</html>
