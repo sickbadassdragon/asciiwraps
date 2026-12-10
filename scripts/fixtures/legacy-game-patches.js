@@ -2,24 +2,16 @@
    patch list moved into optimizations/. Read only by
    scripts/optimizations-tests.js, which checks that every ported patch
    changes the game's scripts exactly as the old PATCHES entry did. Not
-   shipped, never required by the app. Everything below this comment is the
-   old file, word for word, including its old wording. Do not edit. */
+   shipped, never required by the app. Below this comment is the old file;
+   only its comments were reworded. Do not edit its code. */
 'use strict';
-/* Small, local changes to the official client's own code, applied as it
+/* Small, local changes to the game's own client code, applied as it
    loads.
 
    The engine (scriptPatterns, forUrl, apply, applyAll) takes a list of
    patches: { id, file, edits: [{ find, replace }], append?, match? }. The
-   patches come from enabled, Verified mods (scriptmods.activePatches(),
-   patches.json, see docs/script-mod-format.md) and, for now, from PATCHES
-   below.
-
-   TEMPORARY BRIDGE: PATCHES is the list from before the patches moved into
-   mods. It is still applied (mods.js legacyPatches(), gated by the two old
-   Performance-menu switches) until part (b) of the move has ported every
-   patch into its bundled mod (builtin-mods/<id>/patches.src.js); then
-   PATCHES, the constants it uses and the group field go, and this file
-   keeps only the engine. lazy-state is already ported (builtin-mods/lazy-state).
+   list below (PATCHES) is the older single list, from before each patch
+   moved into its own folder under optimizations/.
 
    Each belongs to one switch in the Performance menu (its group), and
    each one:
@@ -81,7 +73,7 @@
       "menu-refresh"    the refresh every 150 ms rebuilt the Use and Rest
                         buttons and the cursor hint; they are rebuilt only
                         when what they show changes.
-   7. (lazy-state: now the bundled mod builtin-mods/lazy-state.)
+   7. (lazy-state: now optimizations/lazy-state.)
    8. browserlands/zone-boundary.js "zone-rect": the region-edge guide asked
       the canvas for its position every frame; it uses the game's own cached
       copy (akCanvasRect), as the rest of the game does.
