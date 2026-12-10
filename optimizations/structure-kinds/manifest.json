@@ -1,0 +1,8 @@
+{
+  "id": "structure-kinds",
+  "name": "Structure kinds",
+  "description": "The room code looks up a structure's kind by its type text instead of once per structure, which makes every pass over a town's structures cheaper.",
+  "details": "browserlands/interiors.js (\"kind-by-type\"). The code that works out which room you are in, and which roof pieces to hide, asks for each structure's kind (its type without \"wood_\" or \"stone_\") in every pass, for every structure, and kept the answers in a WeakMap with one entry per structure. The kind depends only on the type text, so the patch keeps one entry per type (a few dozen) in a Map, which is a much cheaper lookup; a type that is not text goes the game's own way. Evidence (MEASUREMENTS.md): in a CPU profile the room code took 48 ms of every second while walking outdoors in a town of 7,367 structures; offline, on a made-up town of that size, an update went from 1.24 to 0.84 ms with the same rooms and hidden pieces on 660 positions. Measured in the world (MEASUREMENTS.md): on that town's real structures one update of the room code went from 1.80 to 1.51 ms, with the same results. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "offKey": "structureKinds",
+  "patches": "patches.json"
+}
