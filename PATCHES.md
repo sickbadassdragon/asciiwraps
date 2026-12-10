@@ -1,6 +1,6 @@
 # Asciilands Desktop: patches
 
-Asciilands Desktop is a Windows window for [Asciilands](https://asciilands.io/play/). It loads the
+Asciilands Desktop is a Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the
 game from `https://asciilands.io/play/` and applies the patches below, all always on. Measurements
 are logged in [MEASUREMENTS.md](MEASUREMENTS.md). The full reasoning for each patch is in its
 `optimizations/<id>/patches.src.js` and `manifest.json`.
