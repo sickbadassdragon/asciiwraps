@@ -70,3 +70,50 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | Walking, fps | 56.1 | 77.0 | +20.9 fps (rounds: +19, +18, +26) |
 | | Walking, the game's own 30-second report: fps | 60.5 | 74.3 | +13.8 fps |
 | | Walking, the same report: time outside the render and lighting, ms per frame | 9.71 | 5.82 | -3.89 ms |
+
+## `readback-async` (off by default)
+
+This patch is loaded only with `--async-readback` and is not in any number above. It was measured
+on 2026-12-10 on the game's test server (same engine and scripts as the live game, version
+`d02a5a24655e`), in a window of 1011x604 CSS pixels (render buffer 356x214 samples) at a spot with
+about 10,700 terrain triangles and 180 mesh draws in view, no other players.
+
+The timing rows were taken with a test version of the same change, before it was written as this
+patch; the picture rows were taken with the patch itself, started with its flag.
+
+| What was measured | Game's read-back | Patch | Change |
+| --- | --- | --- | --- |
+| Camera turning at 36 degrees a second: the engine's own render timer, ms per frame (6,000 frames a run) | 4.43, 4.53 | 2.96, 3.17, 2.59 | About -1.5 to -1.9 ms |
+| The same runs: time in the read-back itself, ms per frame | 2.47, 2.75 | about 0.22 | About -2.4 ms |
+| The same runs: frame rate | 120 fps (the limit) | 120 fps (the limit) | Not shown at this limit |
+| Walking: main-thread time, ms/s (six rounds of 12 seconds each way) | 776 | 672 | -104 ms/s, better in 5 of 6 rounds |
+| Walking, the same rounds: script time, ms/s | 676 | 570 | -106 ms/s |
+
+### How much the picture changes
+
+The camera was turned to the same angle and stopped four times in a row, 0.8 seconds apart:
+game's read-back, patch, game's read-back, patch. After each stop the engine's sample buffer (what
+the read-back writes into: 76,184 samples of terrain and buildings, before lighting and characters)
+was copied, and a screenshot taken with the interface hidden. The run was made twice, at the
+game's 00:35 and at its midday.
+
+| Compared | Samples that differ, of 76,184 | Screenshot pixels that differ, of 1,870,890 (midday) |
+| --- | --- | --- |
+| Game's read-back, twice | 0 (both runs) | 1,487 (0.079%) |
+| Game's read-back and patch, first pair | 8 at night, 14 at midday | 848 (0.045%) |
+| Game's read-back and patch, second pair | 14 at night, 8 at midday | 968 (0.052%) |
+| Patch, twice | 22 (both runs) | 1,671 (0.089%) |
+
+- The sample buffer is exact: the game's read-back gives the same samples every time, and the
+  patch differs in 8 to 14 of them (0.01 to 0.02%). The patch stops with the camera at 199.998 or
+  200.002 degrees instead of 200, from its 0.002 degree turn.
+- The screenshots also change with the game's clock and the character's idle animation, which is
+  why two captures of the game's own read-back differ more than a capture of each method taken
+  right after one another. A pixel counts as different when a colour channel differs by more than 8
+  of 255.
+- This is the picture after the view stops. While the view moves, terrain and buildings are one
+  frame behind; that was looked at by eye only.
+- Pictures: [media/gpu-renderer-patch](media/gpu-renderer-patch) (the first midday pair).
+
+Not measured: mouse look and held turn keys with the patch's 0.002 degree turn, slow machines,
+busy towns, water reflections, the live servers.

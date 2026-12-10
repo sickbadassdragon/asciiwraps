@@ -1,7 +1,8 @@
 # Asciilands Desktop: patches
 
 Asciilands Desktop is a Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the
-game from `https://asciilands.io/play/` and applies the patches below, all always on. Measurements
+game from `https://asciilands.io/play/` and applies the patches below, all always on except the one
+under [Off by default](#off-by-default-readback-async). Measurements
 are logged in [MEASUREMENTS.md](MEASUREMENTS.md). The full reasoning for each patch is in its
 `optimizations/<id>/patches.src.js` and `manifest.json`.
 
@@ -74,6 +75,40 @@ Patch ids (the names the console notes as applied) are in quotes.
   GPU terrain are never reused. In the world, 688 reused passes were compared with real ones: no
   differences. The larger part of the lake cost is in the engine and is not touched.
 
+## Off by default: `readback-async`
+
+Loaded only when the app is started with `--async-readback`
+(`"Asciilands Desktop.exe" --async-readback`, or `npm start -- --async-readback`). Without the flag
+the app behaves exactly as if this patch did not exist.
+
+> [!CAUTION]
+> 🔴 **This patch changes the picture.** It does raise the frame rate, but unlike every other
+> patch here its output is not exactly the game's, even if only by a small amount. While the view
+> moves, terrain and buildings are one frame older than the characters drawn over them, and after a
+> stop the camera ends 0.002 degrees from where the game would leave it.
+
+![The game's read-back, the patch, and the pixels that differ](media/gpu-renderer-patch/side-by-side.png)
+
+The three pictures are also in [media/gpu-renderer-patch](media/gpu-renderer-patch) at full size.
+They were taken 0.8 seconds apart at the game's midday, at the same camera angle after the same
+turn, with the interface hidden. 848 of 1,870,890 pixels differ (0.045%).
+
+- **What it does** (`gpu-renderer.js`, "readback-async"): after drawing the mesh pass the game
+  calls `gl.readPixels`, which stops the main thread until the graphics card has finished (27% of
+  the main thread while walking through a town, see [DeveloperNote.md](DeveloperNote.md)). The
+  patch reads into a pixel buffer object, which does not wait, and gives the engine the result of
+  the pass before, fetched at the start of the next pass. The first pass and a pass at a new frame
+  size use the game's own blocking read.
+- **When the view stops** the engine keeps its last picture, which would stay one frame old. The
+  patch then turns the camera by 0.002 degrees once (alternating direction, so it never adds up),
+  so the engine draws once more and receives the result made for the final view.
+- **Measured** ([MEASUREMENTS.md](MEASUREMENTS.md)): about 1.5 to 1.9 ms less per frame with the
+  camera turning; walking, 776 to 672 ms of main-thread time per second.
+- **Not checked:** the 0.002 degree turn calls the engine's `AK_SetCameraYaw`, which was not tried
+  against mouse look or held turn keys. Slow machines, busy towns and the live servers were not
+  measured. With this patch on, `lake-mesh-memo` rarely has a result to reuse.
+- **Comparison switch:** `window.__asciilandsPerfOff.asyncRead`.
+
 ## Settings that draw fewer pixels
 
 These change how much is drawn, so they are not optimizations under the pixel rule. They are also
@@ -136,7 +171,8 @@ Fixes in the game would help every player. Most are worked around above.
 4. `_AK_GroundWearApply` costs about 12 ms per call whatever its size.
 5. HUD setters rewrite the DOM every frame; 90-94 % of the calls change nothing.
 6. The mesh readback uses a blocking `gl.readPixels` every frame, twice near water. An async
-   readback, or drawing reflections in the same pass, would remove the stall.
+   readback, or drawing reflections in the same pass, would remove the stall. `readback-async`
+   above tries the first from outside; in the engine it could be done without the one-frame lag.
 7. Small actions (`build_delete`, harvest resync, a denied build) reapply every structure.
 8. The High and Ultra presets raise Glyph density without saying so.
 9. Water shimmer is Perlin noise on the CPU for every water cell every frame (up to 4 octaves).

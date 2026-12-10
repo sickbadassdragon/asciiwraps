@@ -1,6 +1,8 @@
 'use strict';
 /* The game optimizations: optimizations\<id>\, one folder each, all always
-   on. No Electron here, so the checks and tests read them the same way.
+   on, except one whose manifest names a "flag": that one is loaded only when
+   the app is started with --<flag>. No Electron here, so the checks and
+   tests read them the same way.
 
    Each folder holds manifest.json (name, description, details, and which of
    its files are used: "patches", "page", "css"), the patches.json that
@@ -19,9 +21,10 @@ const { validatePatches } = require('./game-patches.js');
 const DIR = path.join(__dirname, '..', 'optimizations');
 const ID = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}\.(js|json|css)$/;
+const FLAG = /^[a-z][a-z0-9-]{1,31}$/;
 
 // One optimization's folder: { id, name, description, details, offKeys,
-// patches: [...], page: text|null, css: text|null }.
+// flag: text|null, patches: [...], page: text|null, css: text|null }.
 // Throws with what is wrong.
 function readOne(dir) {
   const id = path.basename(dir);
@@ -39,12 +42,14 @@ function readOne(dir) {
   const css = read('css');
   if (!patches.length && !page && !css) throw new Error(`${id}: it names no patches, page or css`);
   const offKeys = manifest.offKey === undefined ? [] : [].concat(manifest.offKey);
+  if (manifest.flag !== undefined && (typeof manifest.flag !== 'string' || !FLAG.test(manifest.flag))) throw new Error(`${id}: "flag" must be a short lower-case name`);
   return {
     id,
     name: String(manifest.name || id),
     description: String(manifest.description || ''),
     details: String(manifest.details || ''),
     offKeys,
+    flag: manifest.flag === undefined ? null : manifest.flag,
     patches,
     page,
     css,
@@ -52,14 +57,19 @@ function readOne(dir) {
 }
 
 // Every optimization, sorted by id. A folder that cannot be read is left out,
-// with a line in errors.
-function load(dir = DIR, errors = []) {
+// with a line in errors. One with a "flag" is left out unless argv has
+// --<flag> (argv null: every one, for the checks and the build).
+function load(dir = DIR, errors = [], argv = process.argv) {
   let names = [];
   try { names = fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && ID.test(e.name)).map(e => e.name).sort(); }
   catch (err) { errors.push(`${dir}: ${err.message}`); return []; }
   const out = [];
   for (const id of names) {
-    try { out.push(readOne(path.join(dir, id))); }
+    try {
+      const one = readOne(path.join(dir, id));
+      if (one.flag && argv && !argv.includes('--' + one.flag)) continue;
+      out.push(one);
+    }
     catch (err) { errors.push(err.message); }
   }
   return out;

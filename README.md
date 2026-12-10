@@ -5,6 +5,9 @@ A Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the ga
 them are always on. Nothing that is sent to the game's server changes, and no patch lowers the
 resolution or detail of the picture.
 
+One more patch, `readback-async`, is off by default because it changes the picture slightly. See
+[Optional patch](#optional-patch).
+
 - What each patch does: [PATCHES.md](PATCHES.md)
 - What each was measured to save: [MEASUREMENTS.md](MEASUREMENTS.md)
 - What is left to optimize, and why most of it is out of reach: [DeveloperNote.md](DeveloperNote.md)
@@ -28,6 +31,22 @@ To run it without building:
 npm ci
 npm start
 ```
+
+## Optional patch
+
+`readback-async` fetches the graphics card's result without stopping the game, which saved about
+1.5 to 1.9 ms per frame where it was measured. It is off unless you start the app with a flag:
+
+```
+"Asciilands Desktop.exe" --async-readback
+```
+
+From source: `npm start -- --async-readback`.
+
+> [!CAUTION]
+> It raises the frame rate, but the picture is no longer exactly the game's: terrain and buildings
+> are one frame behind while the view moves. See [PATCHES.md](PATCHES.md#off-by-default-readback-async)
+> for pictures of the difference.
 
 ## Signing in
 

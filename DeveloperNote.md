@@ -24,15 +24,27 @@ thread's time, which the game used almost completely.
 | # | Where | Share | Can a patch here reach it? |
 | --- | --- | --- | --- |
 | 1 | The engine (WebAssembly): drawing the world, fitting the characters, lighting | 35% | No |
-| 2 | Waiting for the graphics card to return the mesh pass (`readPixels` in `gpu-renderer.js`) | 27% | No. The engine uses the result in the same frame, so it cannot be fetched later without showing the picture a frame late. |
+| 2 | Waiting for the graphics card to return the mesh pass (`readPixels` in `gpu-renderer.js`) | 27% | Only by showing terrain and buildings a frame late. `readback-async` does that; it is off by default because it changes the picture. |
 | 3 | The browser itself: compositing, memory management, timers | 9% | Hardly |
 | 4 | Preparing and uploading the frame's data for the graphics card (`gpu-renderer.js`, texture uploads) | 7% | No. It is the real data for the frame. |
 | 5 | All the rest of the game's scripts together: HUD, effects, signs, sailing, menus | 19% | Partly. No single file is over 3%; the larger ones are already patched. |
 | | Idle: the main thread waiting for the next frame | 3% | |
 | | **Total** | **100%** | |
 
-Items 1, 2 and 4 are the engine and its graphics-card pass: 69% of the frame. Item 5 is where
+Items 1, 2 and 4 are the engine and its graphics-card pass: 69% of the frame. For item 2 there is
+now an optional patch, described below. Item 5 is where
 the patches work, and what is left of it is many small pieces.
+
+## The optional read-back patch
+
+`readback-async` (started with `--async-readback`, see [PATCHES.md](PATCHES.md#off-by-default-readback-async))
+reads the mesh pass into a buffer without waiting and gives the engine the pass before. Measured
+on the game's test server it took about 1.5 to 1.9 ms off each frame while the camera turned. It
+stays off by default for two reasons: the picture is not exactly the game's (terrain and buildings
+a frame behind while moving, 8 to 14 of 76,184 samples different after a stop), and to refresh the
+picture after a stop it turns the camera by 0.002 degrees, which was not tried against mouse look.
+The engine could do the same without either cost, because it knows which frame a result belongs
+to.
 
 ## What could still be done here
 
