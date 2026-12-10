@@ -32,5 +32,19 @@
         "replace": "    // asciiwraps far-terrain: the telescope came up during the trial: no verdict, the pass back on, one fresh frame.\n    if (asciiwrapsTelescope()) {\n      meshTrial = null; if (failed === 'mesh-trial') failed = '';\n      console.info('[debug] gpu renderer trial set aside: the telescope was up (asciiwraps far-terrain)');\n      sync();\n      if (typeof window !== 'undefined' && window.__asciiwrapsFarTerrainRedraw) window.__asciiwrapsFarTerrainRedraw();\n      return;\n    }\n    // A throttled world skews both windows (see worldThrottled): no verdict."
       }
     ]
+  },
+  {
+    "id": "far-terrain-parity",
+    "file": "browserlands/gpu-renderer.js",
+    "edits": [
+      {
+        "find": "  function checkTerrain() {\n    if (typeof Module === 'undefined' || !Module._AK_GpuParityRequest || !Module._AK_GpuParityStat) return;\n    const before = Module._AK_GpuParityStat(6);",
+        "replace": "  // asciiwraps far-terrain: the far land is not the game's drawing, so it is no misdraw: no check while the telescope\n  // is up (again 5 s later), and a check whose frame far-terrain drew into is dropped and tried again.\n  function asciiwrapsFarLand(since) {\n    if (typeof window === 'undefined' || typeof document === 'undefined' || (globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.farTerrain))) return false;\n    const ft = window.__asciiwrapsFarTerrain;\n    if (ft && ft.stats && ft.stats.drawnAt >= since) return true;\n    const m = document.getElementById('camera-telescope-mask');\n    return !!m && m.hidden === false;\n  }\n  function checkTerrain() {\n    if (typeof Module === 'undefined' || !Module._AK_GpuParityRequest || !Module._AK_GpuParityStat) return;\n    if (asciiwrapsFarLand(Infinity)) { setTimeout(checkTerrain, 5000); return; }\n    const asciiwrapsAsked = performance.now();\n    const before = Module._AK_GpuParityStat(6);"
+      },
+      {
+        "find": "      if (terrainTripped || !terrainChoice || !active() || stat(6) === before || stat(8) < 1) return;",
+        "replace": "      if (terrainTripped || !terrainChoice || !active() || stat(6) === before || stat(8) < 1) return;\n      if (asciiwrapsFarLand(asciiwrapsAsked)) { setTimeout(checkTerrain, 5000); return; }"
+      }
+    ]
   }
 ]

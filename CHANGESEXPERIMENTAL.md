@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.5.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.5.1):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -424,6 +424,62 @@ the game's own JavaScript loops, and are upper bounds.
     spikes away. Far coarsening changed 320 of 1.9 million pixels in that view.
   - **Not tested:** other realms than EU (the code takes any `[a-z]{2,8}`), a feed update arriving
     while playing (the hourly path is covered by tests with a mocked fetch only), night.
+- **Whole far land gone in some directions on a mountainside (10 Dec 2026, version 1.5.1):** testing
+  1.5.0 on the side of a mountain, the user found that some directions and angles showed only the
+  current hex.
+  - **Cause (measured):** far-terrain took the camera only from a tree's instance matrix in the mesh
+    pass (`projection()`); with no tree in the pass it returned no camera and the frame drew nothing.
+    Measured on the snowy slope of region 21,-13 (player at z 4109, 4 km up, guest, telescope),
+    each pass logged (mesh draws, camera source, culling, draw count, scissor, the pass's active
+    state, `gl.getError`), yaw swept in 10 degree steps at pitches 8, 12 and 18: for every camera
+    yaw from 100 to 250 degrees the pass held no mesh at all (0 draws; 23,000 to 60,000 GPU terrain
+    triangles), far-terrain skipped the frame, and the far land was gone at every pitch; elsewhere
+    a tree was always the first usable draw and the land showed. Ruled out by the same log: the
+    mesh pass was on in every frame (active, no slow-readback trial, `far-terrain-trial` set nothing
+    aside), its scissor was the whole view, no GL errors, no calibration re-runs (K stayed 114),
+    and with a camera every sector-culling result drew (6 calls, 150,000 to 200,000 triangles).
+  - **Fix:** a pass without a tree builds the same camera rows from the engine's camera values
+    (`AK_CameraExperimentValue`: yaw, pitch, pivot, zoom; plain getters read once per pass, as
+    `readCameraPoseSafe` already was; nothing that can grow the game's memory, so the 1.3.0 rule
+    holds): view direction from the yaw, f = 3 × zoom, focal length 28/15 × the sample rows, the
+    eye K m behind the pose and on the line from the pivot down the view. The two constants were
+    measured from the trees' rows (two window sizes and zooms) and are taken again from every tree
+    seen, so a later engine change follows. With a tree the rows still come from the tree.
+    `window.__asciiwrapsFarTerrain.stats.camera` says which ('tree' or 'model').
+  - **Result:** the same spot and sweep (plus pitch 15): far land in all 141 views with the
+    telescope up (77 tree, 64 model); before, none from yaw 100 to 250. Against a tree's rows the
+    model is within 0.19 samples and 1e-7 of distance from 0.4 to 60 km (18 views, three yaws, two
+    window sizes); 30 s of panning in the bare directions: 1,845 passes, all drawn, 0 GL errors.
+    `scripts/far-terrain-tests.js` (in `npm run check`) checks the model against those rows.
+  - **A second way to the same symptom, found while testing (fixed too):** the game's GPU terrain
+    misdraw check (once a session, 30 s into GPU terrain: one CPU frame against the same frame from
+    the mesh pass; over 2 % of cells different and GPU terrain is off on that computer for a week)
+    fell once while the telescope showed far land, which only the pass's frame has: "misdraw: 21%
+    of cells", GPU terrain off. With GPU terrain off the engine runs no mesh pass at all for a view
+    without a mesh in it: 0 passes in 3 s of turning at yaw 180 and 130, so no far land there with
+    either camera (80 and 160 passes in the views with trees). Any far-terrain version could trip
+    it, so the user's computer may have GPU terrain off now: ticking it again in Settings > Video
+    starts it afresh. New patch `far-terrain-parity` (gpu-renderer.js `checkTerrain`): no check
+    starts while the telescope is up (tried again 5 s later), and a check whose frame far-terrain
+    drew into (`stats.drawnAt`, set every frame the far land is drawn) is dropped and tried again;
+    frames without far land are checked as before. Measured: GPU terrain ticked on with the
+    telescope up in the bare view, 50 s of panning (4,289 passes, all with far land), no check and
+    no trip; telescope down, the check ran within 15 s: 18,480 cells, 0 different, GPU terrain on.
+    Off (offKey): the game's own check.
+  - **The two errors in the user's log:** no link to far-terrain found. "GPU state invalid after
+    WaitForGetOffsetInRange" is the renderer losing its GPU channel (the GPU process gone); in
+    every test here `gl.getError` after each far-terrain draw stayed 0 (over 2,000 passes, the
+    1.5.0 code included, up to 25,000 building instances and 212,000 triangles a frame), the GPU
+    process never restarted (crash count 0) and no context was lost; WebGL checks every draw's
+    ranges, so a bad instance range gives an error, not a crash. "Network service crashed" is
+    Chromium's network process; the far buildings fetch is Node's `fetch` in the main process
+    (not that process) and the mod data is served by the app's own protocol handler; the Chromium
+    log of these runs (with `--enable-logging`) has no network or GPU errors.
+  - **Not tested:** night, other telescope zooms than the window's own, a mountainside in other
+    regions, the user's own window size (the model was checked at two); the parity check's drop
+    path (telescope raised in the one second between the request and the read) was not hit in the
+    world; with GPU terrain off by the player's own choice a view with no mesh still gets no mesh
+    pass and so no far land (the engine's rule; nothing a page script can change).
 
 ## Checked and dropped
 

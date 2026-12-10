@@ -43,7 +43,20 @@
    when the telescope comes up is set aside (no verdict, the pass back on),
    as the game already does for a menu or a crossing, with one fresh frame
    for a still camera. Walking frames still start and decide trials as
-   before. Off (offKey farTerrain): the game's own trial. */
+   before. Off (offKey farTerrain): the game's own trial.
+
+   "far-terrain-parity" (same file, the GPU terrain misdraw check; 1.5.1):
+   once a session, 30 s into GPU terrain, the game draws one frame on the CPU
+   and the same frame with the mesh pass and counts the cells that differ;
+   over 2 % and GPU terrain is off on this computer for a week. The far land
+   is drawn by the pass only, so a check that fell while the telescope was up
+   counted it as misdrawn (measured Dec 10: "misdraw: 21% of cells", GPU
+   terrain off), and with GPU terrain off the engine runs no mesh pass at all
+   for a view without a mesh in it (a bare mountainside: 0 passes in 3 s of
+   turning), so no far land there either. Now no check starts while the
+   telescope is up (it is tried again 5 s later), and one whose frame
+   far-terrain drew into (stats.drawnAt) is dropped and tried again. Frames
+   without the far land are checked as before. Off: the game's own check. */
 const { OFF, lines } = require('../patch-helpers.js');
 
 const FT_FIND = lines(
@@ -100,8 +113,36 @@ const TRIAL_REPLACE = lines(
   TRIAL_FIND,
 );
 
+const PARITY_FIND = lines(
+  '  function checkTerrain() {',
+  "    if (typeof Module === 'undefined' || !Module._AK_GpuParityRequest || !Module._AK_GpuParityStat) return;",
+  '    const before = Module._AK_GpuParityStat(6);',
+);
+const PARITY_REPLACE = lines(
+  "  // asciiwraps far-terrain: the far land is not the game's drawing, so it is no misdraw: no check while the telescope",
+  '  // is up (again 5 s later), and a check whose frame far-terrain drew into is dropped and tried again.',
+  '  function asciiwrapsFarLand(since) {',
+  `    if (typeof window === 'undefined' || typeof document === 'undefined' || ${OFF('farTerrain')}) return false;`,
+  '    const ft = window.__asciiwrapsFarTerrain;',
+  '    if (ft && ft.stats && ft.stats.drawnAt >= since) return true;',
+  "    const m = document.getElementById('camera-telescope-mask');",
+  '    return !!m && m.hidden === false;',
+  '  }',
+  '  function checkTerrain() {',
+  "    if (typeof Module === 'undefined' || !Module._AK_GpuParityRequest || !Module._AK_GpuParityStat) return;",
+  '    if (asciiwrapsFarLand(Infinity)) { setTimeout(checkTerrain, 5000); return; }',
+  '    const asciiwrapsAsked = performance.now();',
+  '    const before = Module._AK_GpuParityStat(6);',
+);
+const PARITY_READ_FIND = '      if (terrainTripped || !terrainChoice || !active() || stat(6) === before || stat(8) < 1) return;';
+const PARITY_READ_REPLACE = lines(
+  PARITY_READ_FIND,
+  '      if (asciiwrapsFarLand(asciiwrapsAsked)) { setTimeout(checkTerrain, 5000); return; }',
+);
+
 module.exports = [
   { id: 'far-terrain-pass', file: 'browserlands/gpu-renderer.js', edits: [{ find: FT_FIND, replace: FT_REPLACE }] },
   { id: 'far-terrain-still', file: 'browserlands/gpu-renderer.js', edits: [{ find: STILL_FIND, replace: STILL_REPLACE }] },
   { id: 'far-terrain-trial', file: 'browserlands/gpu-renderer.js', edits: [{ find: DONE_FIND, replace: DONE_REPLACE }, { find: TRIAL_FIND, replace: TRIAL_REPLACE }] },
+  { id: 'far-terrain-parity', file: 'browserlands/gpu-renderer.js', edits: [{ find: PARITY_FIND, replace: PARITY_REPLACE }, { find: PARITY_READ_FIND, replace: PARITY_READ_REPLACE }] },
 ];

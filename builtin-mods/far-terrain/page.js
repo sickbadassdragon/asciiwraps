@@ -151,6 +151,15 @@
    GPU terrain to GetTerrainHeightAt to 0.6 m); calibrate() checks it again
    once per telescope session when the pass has GPU terrain records (the
    height checks run after the frame: see calibrate()).
+   No tree in the pass (1.5.1): until 1.5.0 such a pass had no camera and
+   drew no far land at all. On a bare mountainside that is most views: on
+   the snowy slopes of region 21,-13 (Dec 10) the pass held no mesh at all
+   for every yaw from 100 to 250 degrees at every pitch, so the far land
+   went whole in those directions (the user's "certain directions and
+   angles"). Such a pass now builds the same rows from the camera's own
+   values (modelRows: yaw, pitch, pivot, zoom; constants measured from the
+   trees and taken again from each tree seen); against the trees' rows it is
+   within 0.2 samples out to 60 km.
 
    The game's slow-readback trial (1.4.0, patches.json "far-terrain-trial"):
    a telescope frame reads back slower (4 to 9 ms here, walking ~2.5), so a
@@ -159,6 +168,16 @@
    a new direction, the land was gone) and could keep it off for the session.
    Telescope frames now start no trial and count toward none, and a trial
    already running when the telescope comes up is set aside with no verdict.
+
+   The game's GPU terrain misdraw check (1.5.1, patches.json
+   "far-terrain-parity"): it compares one CPU frame with the same frame from
+   the mesh pass; the far land is in the pass's frame only, so a check that
+   fell while the telescope was up turned GPU terrain off for a week
+   ("misdraw: 21% of cells", measured), and with GPU terrain off the engine
+   runs no mesh pass for a view without a mesh (no far land on a bare slope
+   whatever the camera). No check now starts with the telescope up, and one
+   whose frame was drawn into (stats.drawnAt, set each frame the far land
+   is drawn) is dropped and tried again.
 
    window.__asciiwrapsFarTerrain: { draw, stop, stats, error }.
    Off (offKey farTerrain): the patched pass does not call draw at all. */
@@ -187,9 +206,9 @@
   const stats = { draws: 0, chunks: 0, built: 0, uploaded: 0, tris: 0, drawnTris: 0, calls: 0, gpuBytes: 0, k: K_DEFAULT, calibrated: false,
     skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
     trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0,
-    buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0 };
+    camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
-    idle: false, k: K_DEFAULT, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
+    idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
@@ -987,13 +1006,31 @@
   }
 
   // ---------------------------------------------------------------- projection
-  // The camera's rows from one building's matrix rows (see the top). Returns
-  // { P0: [x, y, w], P1: [x, y, z, w], D: [x, y, w], E: [x, y] } with
+  // The camera's rows (see the top). Returns
+  // { P0: [x, y, w], P1: [x, y, z, w], D: [x, y, w], E: [x, y], src } with
   //   sample x = ofx + (P0 . (x, y, 1) - ofx) / dist, dist = D . (x, y, 1)
   //   sample y = ofy + (P1 . (x, y, z, 1) - ofy) / dist,  height = z,
   // in the current region's own frame; E is the camera's ground position.
-  const DRAW_WORDS = 29;
-  function projection(i32, u32, f32, f, k) {
+  //
+  // Two sources (1.5.1). A tree in the pass gives the rows exactly (treeRows).
+  // A pass with no tree in it (a bare mountainside, snow, rock, open water:
+  // measured Dec 10 on the snowy slopes of region 21,-13, the pass had no
+  // mesh at all for every yaw from 100 to 250 degrees, at every pitch) gave
+  // no camera until 1.5.0, so the whole far land went. Those passes now use
+  // the camera's own model (modelRows), from the engine's camera values
+  // (AK_CameraExperimentValue: pitch, pivot, yaw, zoom; plain getters, as
+  // readCameraPoseSafe), which matches the tree's rows: the view direction
+  // fw from the yaw, rt to its right; dist = g fw.(q - E); P0 = f rt;
+  // P1 = (f sin(pitch) fw, f cos(pitch) / 16); f = LENS * zoom, g = f /
+  // (FOCAL * h); the eye E is K m behind the pose, on the line from the pivot
+  // down the view, so its height is the pivot's + 16 tan(pitch) (K + the
+  // pivot's distance from the pose). LENS and FOCAL are measured (3 and
+  // 28/15 at two window sizes and zooms) and taken again from every tree.
+  // Pure functions of their arguments (scripts/far-terrain-tests.js reads
+  // the block between the camera marks).
+  // <camera>
+  const DRAW_WORDS = 29, LENS = 3, FOCAL = 28 / 15;
+  function treeRows(i32, u32, f32, f, k, pose) {
     const count = i32[f + 6], base = u32[f + 7] >> 2;
     const ofx = f32[f + 20];
     for (let d = 0, tries = 0; d < count && tries < 64; d++) {
@@ -1012,17 +1049,55 @@
       const P1z = f32[v + 6] / f32[v + 26];
       const len = Math.hypot(D[0], D[1]);
       if (!(len > 0)) continue;
-      const pose = window.readCameraPoseSafe ? window.readCameraPoseSafe() : null;
-      if (!pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.y)) return null;
       const ex = pose.x - k * D[0] / len, ey = pose.y - k * D[1] / len;
       const Dw = -(D[0] * ex + D[1] * ey), P0w = ofx - (P0[0] * ex + P0[1] * ey);
       // This building's position from its own rows, then the last offset.
       const mw0 = f32[v + 3] - P0w, mwd = f32[v + 15] - Dw, dd = P0[0] * D[1] - P0[1] * D[0];
       const tx = (mw0 * D[1] - P0[1] * mwd) / dd, ty = (P0[0] * mwd - mw0 * D[0]) / dd, tz = f32[v + 11];
       const P1w = f32[v + 7] - (P1[0] * tx + P1[1] * ty + P1z * tz);
-      return { P0: [P0[0], P0[1], P0w], P1: [P1[0], P1[1], P1z, P1w], D: [D[0], D[1], Dw], fwd: [D[0] / len, D[1] / len], E: [ex, ey] };
+      return { P0: [P0[0], P0[1], P0w], P1: [P1[0], P1[1], P1z, P1w], D: [D[0], D[1], Dw], fwd: [D[0] / len, D[1] / len], E: [ex, ey], src: 'tree' };
     }
     return null;
+  }
+  // cam: [mode, pitch (deg), pivot x, y (m), pivot z (game units), yaw (deg), zoom] (AK_CameraExperimentValue 0 to 6);
+  // h, ofx, ofy: the pass's sample rows and offsets; lens, focal: LENS and FOCAL as last measured.
+  function modelRows(h, ofx, ofy, k, pose, cam, lens = LENS, focal = FOCAL) {
+    if (!cam || cam.length < 7 || !cam.every(Number.isFinite) || !(cam[6] > 0) || !(h > 0) || Math.abs(cam[1]) >= 80) return null;
+    const yaw = cam[5] * Math.PI / 180, th = cam[1] * Math.PI / 180;
+    const fw = [-Math.sin(yaw), Math.cos(yaw)], rt = [fw[1], -fw[0]];
+    const fl = lens * cam[6], g = fl / (focal * h), sn = Math.sin(th), cs = Math.cos(th);
+    const ex = pose.x - k * fw[0], ey = pose.y - k * fw[1];
+    const ez = cam[4] + 16 * Math.tan(th) * (k + Math.hypot(cam[2] - pose.x, cam[3] - pose.y));
+    const D = [g * fw[0], g * fw[1]], P0 = [fl * rt[0], fl * rt[1]], P1 = [fl * sn * fw[0], fl * sn * fw[1]], P1z = fl * cs / 16;
+    return { P0: [P0[0], P0[1], ofx - (P0[0] * ex + P0[1] * ey)], P1: [P1[0], P1[1], P1z, ofy - (P1[0] * ex + P1[1] * ey) - P1z * ez],
+      D: [D[0], D[1], -(D[0] * ex + D[1] * ey)], fwd: fw, E: [ex, ey], src: 'model' };
+  }
+  // </camera>
+  // The pose and the camera values, read once per pass (getters; nothing that can grow the game's memory).
+  function viewNow() {
+    const pose = window.readCameraPoseSafe ? window.readCameraPoseSafe() : null;
+    if (!pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.y)) return null;
+    let cam = null;
+    try {
+      const V = typeof Module !== 'undefined' && Module._AK_CameraExperimentValue;
+      if (typeof V === 'function') cam = [0, 1, 2, 3, 4, 5, 6].map(i => +V(i));
+    } catch { cam = null; }
+    return { pose, cam };
+  }
+  function projection(i32, u32, f32, f, k, cv) {
+    if (!cv) return null;
+    const p = treeRows(i32, u32, f32, f, k, cv.pose);
+    const h = i32[f + 1], cam = cv.cam;
+    if (p) {
+      // Keep the camera model's two constants as this tree gives them (they hold while the engine's camera does).
+      const fl = Math.hypot(p.P0[0], p.P0[1]), g = Math.hypot(p.D[0], p.D[1]);
+      if (cam && cam[6] > 0 && fl > 0 && g > 0 && h > 0) {
+        const lens = fl / cam[6], focal = fl / (g * h);
+        if (lens > LENS / 2 && lens < LENS * 2 && focal > FOCAL / 2 && focal < FOCAL * 2) { state.lens = lens; state.focal = focal; }
+      }
+      return p;
+    }
+    return modelRows(h, f32[f + 20], f32[f + 21], k, cv.pose, cam, state.lens || LENS, state.focal || FOCAL);
   }
   // Bearing (radians, atan2 of the region frame) of the ground line seen in screen column X.
   function columnBearing(p, X, ofx) {
@@ -1039,7 +1114,7 @@
   // GetTerrainHeightAt is a call into the game, which may grow its memory: that
   // would cut off the heap the pass is still reading, so the pass only copies the
   // points and the projection for each K, and the heights are checked after the frame.
-  function calibrate(i32, u32, f32, f) {
+  function calibrate(i32, u32, f32, f, cv) {
     const tris = i32[f + 25];
     const H = typeof window.GetTerrainHeightAt === 'function' ? window.GetTerrainHeightAt : Module._AK_GetTerrainHeightAt;
     if (!(tris > 64) || typeof H !== 'function') return false;
@@ -1051,8 +1126,8 @@
     }
     if (pts.length < 60) return false;
     const proj = new Map();
-    for (let k = 33; k <= 247; k++) proj.set(k, projection(i32, u32, f32, f, k));
-    if (!proj.has(state.k)) proj.set(state.k, projection(i32, u32, f32, f, state.k));
+    for (let k = 33; k <= 247; k++) proj.set(k, projection(i32, u32, f32, f, k, cv));
+    if (!proj.has(state.k)) proj.set(state.k, projection(i32, u32, f32, f, state.k, cv));
     setTimeout(() => {
       if (state.stopped) return;
       const score = k => {
@@ -1607,9 +1682,12 @@ void main(){
     const L = state.layout;
     if (!i32[f + 5]) return;   // the telescope view is a perspective one
     const key = w + 'x' + h;
-    if (state.calibratedFor !== key && calibrate(i32, u32, f32, f)) state.calibratedFor = key;
-    const p = projection(i32, u32, f32, f, state.k);
-    if (!p) { stats.skipped++; return; }
+    const cv = viewNow();
+    if (state.calibratedFor !== key && calibrate(i32, u32, f32, f, cv)) state.calibratedFor = key;
+    const p = projection(i32, u32, f32, f, state.k, cv);
+    if (!p) { stats.skipped++; stats.camera = 'none'; return; }
+    stats.camera = p.src;
+    if (p.src === 'model') stats.modelFrames++;
     const ofx = f32[f + 20];
     const ac = columnBearing(p, w / 2, ofx);
     if (!state.lastView || now - state.lastView > VIEW_MS && Math.abs(wrapAngle(ac - state.lastBearing)) > 0.05 || now - state.lastView > 2000) view(true, ac);
@@ -1675,7 +1753,7 @@ void main(){
     range(L.sea.first, L.sea.count);
     gl.bindVertexArray(null);
     gl.activeTexture(prevUnit);
-    stats.draws++; stats.calls = calls; stats.drawnTris = drawn / 3;
+    stats.draws++; stats.drawnAt = now; stats.calls = calls; stats.drawnTris = drawn / 3;
     stats.treeCalls = 0; stats.drawnTrees = 0; stats.buildingCalls = 0; stats.drawnBuildings = 0;
     if (L.bl && L.bl.gpu && L.bl.upl) drawBuildings(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
     if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
