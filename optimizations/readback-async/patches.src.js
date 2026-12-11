@@ -36,6 +36,14 @@
    still, the trust was spent on the next pass instead: on letting go of the
    telescope the picture stayed the telescope's until the player moved.)
 
+   The first pass after a frame without one also uses the game's blocking
+   read: a pass that stands alone (the view jumps once and then rests, as
+   when the telescope is raised) would otherwise show the picture from
+   before the jump, and the small turn draws nothing in the telescope.
+   While the telescope or photo view is up (the game's akCameraInspect)
+   every pass uses the blocking read, for the same reason: there the patch
+   has no way to have the last picture drawn again.
+
    A frame can have several passes: a reflection, and with the indoor view
    set to Circle a second pass over the square around the character with
    the roof pieces hidden. Each pass of a frame, counted from the first,
@@ -52,7 +60,7 @@ const RA_EARLY_REPLACE = lines(
   '      // asciiwraps readback-async: the previous pass\'s result, fetched before this frame queues anything.',
   '      let awGot = null, awSlot = null;',
   `      if (!${OFF('asyncRead')}) {`,
-  '        const A = res.awAsync || (res.awAsync = { slots: {}, calls: 0, seen: -1, inFrame: 0, stale: false, old: false, exact: false, exactUsed: false, nudge: 0.002 });',
+  '        const A = res.awAsync || (res.awAsync = { slots: {}, calls: 0, seen: -1, inFrame: 0, stale: false, old: false, exact: false, exactUsed: false, idle: false, nudge: 0.002 });',
   '        // One earlier result for each pass of a frame: the engine makes more than one (a reflection; the',
   '        // square around the character when the indoor view is Circle), and each must get its own.',
   '        const awKey = A.inFrame++ * 2 + (refl ? 1 : 0);',
@@ -70,7 +78,8 @@ const RA_EARLY_REPLACE = lines(
   '                // A frame with passes: is what the engine now holds an earlier result?',
   '                B.stale = B.old; B.old = false;',
   '                if (B.exactUsed) { B.exact = false; B.exactUsed = false; }',
-  '              } else if (B.stale && typeof Module !== \'undefined\' && Module._AK_SetCameraYaw && Module._AK_GetCameraYaw) {',
+  '                B.idle = false;',
+  '              } else if (B.idle = true, B.stale && typeof Module !== \'undefined\' && Module._AK_SetCameraYaw && Module._AK_GetCameraYaw) {',
   '                // The next pass, whenever it comes, uses the game\'s own blocking read.',
   '                B.stale = false; B.exact = true; B.nudge = -B.nudge;',
   '                const yaw = Module._AK_GetCameraYaw(); let by = B.nudge;',
@@ -85,7 +94,8 @@ const RA_EARLY_REPLACE = lines(
   '          requestAnimationFrame(tick);',
   '        }',
   '        const p = awSlot && awSlot.pend;',
-  '        if (A.exact) A.exactUsed = true;',
+  '        // After a stop, and for the first pass after a frame without one: and while the telescope or photo view is up: the game\'s own blocking read.',
+  '        if (A.exact || A.idle || window.akCameraInspect) A.exactUsed = true;',
   '        else if (p && p.w === w && p.h === h && p.s0 === awR0 && p.s1 === awR1 && p.rw === awR2 - awR0 && p.rh === awR3 - awR1) {',
   '          const words = p.rw * p.rh * 4;',
   '          if (!awSlot.data || awSlot.data.length < words) awSlot.data = new Uint32Array(words);',
