@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.6.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.6.1):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -217,7 +217,8 @@ the game's own JavaScript loops, and are upper bounds.
   worker builds the land and trees only while the telescope is up; each frame draws only the bearing
   sectors in view. Since 1.5.0 also the players' buildings of the other regions, from the wiki's
   public map feed, which the app fetches (hourly at most) and bakes; since 1.6.0 at night the
-  always-lit lights (lava) as small lit glyphs that fade with distance. Details of each version below.
+  always-lit lights (lava) as small lit glyphs that fade with distance; since 1.6.1 towns stand in clearings
+  of the fake canopy. Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
@@ -515,6 +516,37 @@ the game's own JavaScript loops, and are upper bounds.
     midnight '*' glyphs. Hiding by depth is the pass's own rule; not checked view by view.
   - **Not tested:** the real night (the clock was set on the client only), other realms' feeds,
     lava regions from up close (only from 20,-11), GPU terrain off, the user's window size.
+- **No canopy over towns (11 Dec 2026, version 1.6.1):** a telescope preview of predicted torches
+  (Hearth Alder Snowfields, bearing 175, night) showed 3 to 5 torch glyphs of about 140 torches
+  toward the view. Of the 131 in the frame, 30 were under something 8 to 100 m above them, mostly the
+  fake forest canopy, which 1.2.0 to 1.6.0 also drew over town land; in forested regions it hid the
+  towns by day too (10,867 runs flagged hidden and left out). Real towns are clearings.
+  - **Fix (page.js worker; BUILDINGS.md, Clearings):** per region, a clearing weight per 16 m tile
+    point from the baked runs (1 within 8 m of a run, smoothstep to 0 at 24 m: `clearingOf`, a pure
+    function between `// <clearing>` marks, tested in `scripts/far-terrain-tests.js`); the region's
+    foliage density times (1 - weight) before the region is built, so canopy height, colour, detail
+    texture and the noise's canopy share all follow; at coarse levels no canopy height on a vertex
+    whose block has a town in it. No near trees on or next to a built 4 m cell. Every run is drawn
+    (the hidden flag is no longer used). The land waits up to 2 s for the first buildings read;
+    regions built before a newer buildings version are built again. No buildings cache: as 1.6.0.
+    No shader change and no wasm calls; `far-terrain-trial` and `far-terrain-parity` untouched.
+  - **Measured offline** (EU feed of Dec 11, the worker run in node on the shipped tiles, each run's
+    top against the land surface over it): from the snowfields 25,324 of 108,398 runs under the
+    canopy surface (17,061 by over 2 m) before, 4,542 (1,015) after; from 20,-11 22,554 (15,344)
+    before, 3,399 (516) after. Near trees around 20,-11: 27,422 -> 23,713. Without a buildings cache
+    the mesh and trees are identical to 1.6.0. A buildings read 3.5 s late rebuilt 172 regions to the
+    same result.
+  - **Measured in the world** (region 18,-10, guest, day, telescope pitch 8 toward the most
+    buildings, 1.6.0 and 1.6.1 alternated, 600 frames each, timer queries around the mod's draw): GPU
+    time median 0.116 / 0.116 ms against 0.112 / 0.112 ms (boxes 17,830 -> 18,890, near trees
+    10,319 -> 8,912). Same view by day from Hearth Alder Snowfields toward a forested town 4 km off
+    (20,-14; a test-only camera override in a scratch copy): the town shows as a clearing of roofs
+    and walls where 1.6.0 had canopy. With a test-only torch hook (not shipped), torch glyphs in the
+    bearing-175 view went from 3 to 11 (formula set) and 7 to 21 (dither set), mostly from the hook's
+    placement; behind-terrain torches unchanged (61 of 131).
+  - **Not tested:** the snowfields views with the game's own near terrain (the preview drew the
+    whole frame with far-terrain), other realms, a feed update arriving while playing (offline
+    only), the user's window size.
 
 ## Checked and dropped
 

@@ -1,9 +1,10 @@
-# Far-terrain buildings (1.5.0) and lights (1.6.0)
+# Far-terrain buildings (1.5.0), lights (1.6.0) and clearings (1.6.1)
 
 The players' bases of the other regions, drawn in the telescope with the far
 land. The terrain tiles are in TILES.md; this file covers the buildings: where
 they come from, how the app fetches and bakes them, the baked format, and how
-page.js draws them; and the always-lit lights baked with them (Lights).
+page.js draws them; the always-lit lights baked with them (Lights); and the
+clearings the far canopy leaves around them (Clearings).
 
 ## The feed
 
@@ -64,7 +65,9 @@ New data comes about once an hour; a realm is about 2.4 MB with brotli.
    wedge and its direction, stone) and the material of the highest non-roof
    piece. Bottom: the lowest ground at its corners less 1 m. Flag *hidden*:
    the top is under the far canopy around it (raw ground + 0.45 x canopy x
-   foliage at the 4 surrounding 16 m points, less 1 m).
+   foliage at the 4 surrounding 16 m points, less 1 m). Since 1.6.1 page.js
+   no longer uses this flag: the canopy is cleared around every run
+   (Clearings), so none is under it.
 5. Runs: cells joined along x, then y (same flags, tops within 0.5 m, not
    across a roof's rise).
 6. Lights (bake version 2): see Lights. Every land region's tile (with
@@ -104,9 +107,9 @@ Flags: 1 body stone, 2 top is a roof, 4 top stone, 8 roof slope (wedge),
 - The worker reads the file (re-checks every 10 min; every 30 s while none
   came), gives each region of the layout its slice of one instance buffer
   in the land's band and bearing-sector order, and fills a slice when it
-  builds that region (nearest and in view first). Hidden runs are left out
-  past the first ring (no far trees there to stand among), runs inside the
-  game's own square always.
+  builds that region (nearest and in view first). Runs inside the game's
+  own square are left out; until 1.6.0 hidden runs were too, past the first
+  ring.
 - **Far coarsening:** from 3.5 km (bands 2 and 3) a region's runs are put on
   8 m cells, past 15 km 16 m cells (a cell: the highest run's top and flags,
   the lowest bottom), and joined again with tops within 2 m. There a 4 m cell
@@ -182,6 +185,48 @@ between. By day there is no draw call at all. Checked with the client
 clock set: noon and 07:00 no lights drawn; 06:30 (day 0.69) faint tints;
 06:12 (day 0.44) '+' glyphs; midnight '*' glyphs.
 
+## Clearings (1.6.1)
+
+Until 1.6.0 the fake far canopy (TILES.md: canopy height x foliage density
+per 16 m point) ran over town land as over any forest. In forested regions
+it hid the towns (10,867 runs of the Dec 10 feed flagged hidden and left
+out), and the
+torch preview of Dec 11 found 30 of 131 torches in view under something 8
+to 100 m above them, mostly that canopy. Real towns are clearings.
+
+- **Mask:** per region, from its baked runs (all of them, hidden ones too),
+  a weight per 16 m tile point: 1 within 8 m of a run (`CLEAR_IN`), falling
+  by smoothstep to 0 at 24 m (`CLEAR_OUT`). page.js `clearingOf`, a pure
+  function between the `// <clearing>` marks, tested in
+  scripts/far-terrain-tests.js.
+- **Applied in the worker, before it builds a region:** the region's
+  foliage density x (1 - weight). The mesh's canopy height and colour, the
+  detail texture's colour and light, and the noise's canopy share all come
+  from that density, so all follow. At coarse levels (a vertex the mean of
+  a block of points), a vertex keeps no canopy height if any point of its
+  block has a weight (its colour keeps the block mean), so a small town far
+  out is not under the canopy of the woods around it. No shader change.
+- **Near trees:** none on or next to (within one 4 m cell of) a built cell,
+  and fewer by the cut density around.
+- **All runs drawn:** none is under the canopy now.
+- **Timing:** the land waits up to 2 s (`B_WAIT`) for the first buildings
+  read (a local file), so a region is built once with its clearings. A
+  newer buildings version (or one later than 2 s) builds the regions again
+  that had or have towns, and the near trees.
+- **No buildings cache:** the tile's own foliage, exactly as 1.6.0 (checked
+  offline: the same 209,109 surface points and 27,422 trees).
+
+Measured Dec 11 (EU feed of Dec 11 00:32; page.js's worker run in node on
+the shipped tiles; each run's top against the land surface over it):
+
+| from | runs under the canopy surface, 1.6.0 | 1.6.1 |
+|------|--------------------------------------|-------|
+| Hearth Alder Snowfields (23,-17) | 25,324 of 108,398 (23 %); over 2 m: 17,061 | 4,542 (4.2 %); over 2 m: 1,015 |
+| region 20,-11 | 22,554 of 107,008; over 2 m: 15,344 | 3,399; over 2 m: 516 |
+
+Those still under are mostly within 2 m: coarse ground triangles against
+the 16 m ground. Near trees around 20,-11: 27,422 -> 23,713.
+
 ## Cost (timer queries around the mod's draw)
 
 Region 20,-11, EU feed, telescope up, pitch 8, buildings on and off switched
@@ -203,6 +248,14 @@ Lights (1.6.0), night, lights on and off every 30 frames, 1,200 frames each:
 | Raven Bracken Heights (yaw 30), no lava in view | 0 | 0.075 / 0.075 | 0.075 / 0.075 | 0 |
 
 The means carry the odd 0.3 to 1.2 ms frame, seen with lights off too.
+
+Clearings (1.6.1), region 18,-10, day, telescope pitch 8 toward the most
+buildings (bearing 30), 1.6.0 and 1.6.1 alternated, 600 frames each:
+
+| version | boxes / near trees drawn | median | mean | 95 % |
+|---------|--------------------------|--------|------|------|
+| 1.6.0 | 17,830 / 10,319 | 0.116, 0.116 | 0.200, 0.240 | 0.80, 0.87 |
+| 1.6.1 | 18,890 / 8,912 | 0.112, 0.112 | 0.163, 0.197 | 0.48, 0.86 |
 
 All in ms, 1,200 frames each (600 in the first two rows of buildings). Above about
 15,000 boxes (some 300,000 vertices) one frame in ten took 0.3 to 1.5 ms on

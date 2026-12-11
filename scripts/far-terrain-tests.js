@@ -123,6 +123,36 @@ function run() {
     }
   });
 
+  // 1.6.1: the towns' clearings (the block between "// <clearing>" and "// </clearing>").
+  const src = fs.readFileSync(path.join(__dirname, '..', 'builtin-mods', 'far-terrain', 'page.js'), 'utf8');
+  const a = src.indexOf('// <clearing>'), b = src.indexOf('// </clearing>');
+  test('page.js has the clearing block', () => assert(a > 0 && b > a, 'clearing marks'));
+  const clearingOf = a > 0 && b > a ? new Function(src.slice(a, b) + '\nreturn clearingOf;')() : null;
+  // One run of FTB1 columns: 4 m cells from the region's south-west corner.
+  const runs = list => ({ i: list.map(r => r[0]), j: list.map(r => r[1]), len: list.map(r => r[2]), rows: list.map(r => r[3]) });
+  const N = 129, SP = 16, HALF = 1024, at = (w, x, y) => w[((y + HALF) / SP) * N + (x + HALF) / SP];
+
+  test('clearing: none without runs; full on and next to a building, none past the margin, falling in between', () => {
+    if (!clearingOf) throw new Error('no clearingOf');
+    assert(clearingOf(null, 0, 0, N, SP, HALF, 8, 24) === null && clearingOf(runs([]), 0, 0, N, SP, HALF, 8, 24) === null, 'no runs: null');
+    // A 12 x 8 m house whose south-west corner is region-local (0, 0): cells 256, 256, 3 along x, 2 along y.
+    const w = clearingOf(runs([[256, 256, 3, 2]]), 0, 1, N, SP, HALF, 8, 24);
+    assert(w && w.length === N * N, 'a mask per tile point');
+    assert(at(w, 0, 0) === 255 && at(w, 16, 0) === 255, 'on the house: 255');
+    assert(at(w, -32, 0) === 0 && at(w, 0, 32) === 0, '32 m and 24 m off: past the margin (24 m)');
+    assert(at(w, 0, 16) === 255, '8 m off: still full');
+    assert(at(w, 32, 0) > 0 && at(w, 32, 0) < 255, '20 m off: part way, ' + at(w, 32, 0));
+    assert(at(w, -16, 0) === 128 && at(w, 0, -16) === 128, '16 m off: half way (smoothstep), ' + at(w, -16, 0));
+    let n = 0; for (const v of w) if (v) n++;
+    assert(n > 4 && n < 30, 'only around the house: ' + n + ' points');
+  });
+
+  test('clearing: the highest of overlapping runs, the corners of the region kept in range', () => {
+    const w = clearingOf(runs([[0, 0, 4, 4], [508, 508, 4, 4], [0, 0, 1, 1]]), 0, 3, N, SP, HALF, 8, 24);
+    assert(at(w, -1024, -1024) === 255 && at(w, 1024, 1024) === 255, 'corners');
+    assert(at(w, 0, 0) === 0, 'the middle untouched');
+  });
+
   return results;
 }
 

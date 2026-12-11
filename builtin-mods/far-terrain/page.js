@@ -79,9 +79,8 @@
    own band and bearing-sector order, so the same sectors are drawn), and
    fills a region's slice when it builds that region (nearest and in view
    first), with each column's bottom lowered to that region's own level of
-   detail of the ground, so none floats over coarse land. Past the first
-   ring it leaves out columns that are under the far canopy there (they
-   could never show), and from 3.5 km puts each region's columns on 8 m
+   detail of the ground, so none floats over coarse land. From 3.5 km it
+   puts each region's columns on 8 m
    cells (16 m past 15 km) and joins them again: well under a pixel apart
    there, it looks the same and halves the boxes (the GPU time measured with
    and without, BUILDINGS.md). Drawn instanced (18 vertices: the two sides
@@ -89,6 +88,22 @@
    lights a building's faces, with the trees' fragment shader (haze, fog
    depth, sky fade, the map-square discard). No feed or no cache: no
    buildings, everything else as before.
+
+   Clearings (1.6.1): until 1.6.0 the fake canopy ran over town land too, so
+   in forested regions it hid the towns (columns under it were left out past
+   the first ring) and, at night, anything lit in them. Real towns are
+   clearings. The worker now cuts each region's foliage where its baked
+   runs stand (clearingOf: none within CLEAR_IN m of a run, back by
+   CLEAR_OUT m) before it builds the region, so the canopy height, colour,
+   detail texture and noise share all follow; at the coarse levels a vertex
+   keeps no canopy height if a town is anywhere in its block. No near trees
+   stand on or next to a built 4 m cell, and every run is drawn (none is
+   under a canopy now). No shader work: it is in the per-vertex values and
+   the detail texture. The land waits up to B_WAIT for the first buildings
+   read; regions built before a new buildings version are built again.
+   No buildings: the tile's own foliage, as before. Measured (Dec 11, EU
+   feed, the worker run on the shipped tiles): far runs under the canopy
+   surface 23 % -> 4 %; GPU time median 0.116 -> 0.112 ms.
 
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
@@ -240,7 +255,43 @@
     const LB = 16;
     // Per band: the cell (in 4 m cells) the runs are put on again before they are drawn (0: as baked), 3.5 km out.
     const B_COARSE = [0, 0, 2, 2, 4];
+    // Clearings (1.6.1): no canopy within CLEAR_IN m of a building column, coming back by CLEAR_OUT m; the land
+    // waits up to B_WAIT ms for the first buildings read, so it is not built twice.
+    const CLEAR_IN = 8, CLEAR_OUT = 24, B_WAIT = 2000;
     let bdata = null, bbase = '', brealm = '', bLoading = false, bTried = 0, bver = 0;
+    // <clearing>
+    // A region's clearing per 16 m tile point (n x n, point (i, j) at region-local (sp i - half, sp j - half)): 255
+    // within inM metres of one of its building runs (d: FTB1 columns i, j, len, rows in 4 m cells from the region's
+    // south-west corner; runs first to first + count), falling smoothly to 0 at outM; null if it has none. Pure
+    // (scripts/far-terrain-tests.js reads the block between the clearing marks).
+    function clearingOf(d, first, count, n, sp, half, inM, outM) {
+      if (!d || !(count > 0)) return null;
+      const w = new Uint8Array(n * n);
+      for (let k = first; k < first + count; k++) {
+        const x0 = 4 * d.i[k] - half, y0 = 4 * d.j[k] - half, x1 = x0 + 4 * d.len[k], y1 = y0 + 4 * d.rows[k];
+        const i0 = Math.max(0, Math.ceil((x0 - outM + half) / sp)), i1 = Math.min(n - 1, Math.floor((x1 + outM + half) / sp));
+        const j0 = Math.max(0, Math.ceil((y0 - outM + half) / sp)), j1 = Math.min(n - 1, Math.floor((y1 + outM + half) / sp));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const px = sp * i - half, py = sp * j - half;
+          const dist = Math.hypot(Math.max(x0 - px, 0, px - x1), Math.max(y0 - py, 0, py - y1));
+          if (dist >= outM) continue;
+          const t = Math.max(0, Math.min(1, (dist - inM) / (outM - inM))), v = Math.round(255 * (1 - t * t * (3 - 2 * t)));
+          if (v > w[j * n + i]) w[j * n + i] = v;
+        }
+      }
+      return w;
+    }
+    // </clearing>
+    // A region's foliage with its clearings cut out (fol) and the clearing itself (clr), or null (no buildings there,
+    // no foliage, or no buildings read: the tile's own foliage, as before 1.6.1).
+    function cleared(c, t) {
+      if (!bdata || !t || !t.fol) return null;
+      const g = bdata.regions.get(c.q + ',' + c.r), clr = g && clearingOf(bdata, g[0], g[1], N, SP, HALF, CLEAR_IN, CLEAR_OUT);
+      if (!clr) return null;
+      const fol = new Uint8Array(N * N);
+      for (let q = 0; q < N * N; q++) fol[q] = Math.round(t.fol[q] * (255 - clr[q]) / 255);
+      return { fol, clr };
+    }
     const tiles = new Map();   // id -> tile or null (missing), least recently used first
     const parseId = id => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(id); return m ? { q: (m[1] === 'm' ? -1 : 1) * +m[2], r: (m[3] === 'm' ? -1 : 1) * +m[4] } : null; };
     const centreOf = (id, q, r) => { const e = index && index.regions[id]; return e && Number.isFinite(e.cx) ? [e.cx, e.cy] : [1472 * (q + r / 2), -1472 * Math.sqrt(3) / 2 * r]; };
@@ -330,30 +381,35 @@
       // only), its canopy height and colour (density-weighted means of the biomes'). Written to vd,
       // vh, vr, vg, vb.
       const veg = !!(t && t.fol && canopyOn && biomes.length);
-      let vd = 0, vh = 0, vr = 0, vg = 0, vb = 0;
+      // Foliage with the towns cleared (1.6.1: c.fol, c.clr from cleared(); else the tile's own).
+      const fol = c.fol || (t && t.fol), clr = c.clr || null;
+      let vd = 0, vh = 0, vr = 0, vg = 0, vb = 0, vc = 1;
       const vegAt = (i, j) => {
-        vd = 0; vh = 0; vr = 0; vg = 0; vb = 0;
+        vd = 0; vh = 0; vr = 0; vg = 0; vb = 0; vc = 1;
         if (!veg) return;
         if (k === 1) {
           const q = j * N + i, B = biomes[t.bio[q]];
           if (!B) return;
-          vd = t.fol[q] / 255; vh = B.h; vr = B.rgb[0]; vg = B.rgb[1]; vb = B.rgb[2];
+          vd = fol[q] / 255; vh = B.h; vr = B.rgb[0]; vg = B.rgb[1]; vb = B.rgb[2];
           return;
         }
         const st = Math.max(1, k >> 2), hk = k >> 1;
-        let n = 0, sd = 0;
+        let n = 0, sd = 0, cm = 0;
         for (let dj = -hk; dj < hk; dj += st) for (let di = -hk; di < hk; di += st) {
           const ii = i + di, jj = j + dj;
           if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
           const q = jj * N + ii;
           if (rawAt(ii, jj) < sea) continue;
           n++;
-          const d = t.fol[q] / 255, B = biomes[t.bio[q]];
+          if (clr && clr[q] > cm) cm = clr[q];
+          const d = fol[q] / 255, B = biomes[t.bio[q]];
           if (!d || !B) continue;
           sd += d; vh += B.h * d; vr += B.rgb[0] * d; vg += B.rgb[1] * d; vb += B.rgb[2] * d;
         }
         if (!(sd > 0)) { vh = 0; vr = vg = vb = 0; return; }
-        vd = sd / n; vh /= sd; vr /= sd; vg /= sd; vb /= sd;
+        // A coarse point's canopy height: none if a town is anywhere in its block (its colour keeps the block's mean),
+        // so a town far out is not under the canopy of the woods around it.
+        vd = sd / n; vh /= sd; vr /= sd; vg /= sd; vb /= sd; vc = 1 - cm / 255;
       };
       // How much of the canopy stands at a point (region-local tile point i, j): none where real
       // trees stand (near the game's own map), all beyond.
@@ -367,7 +423,7 @@
         if (raw < sea) return sea;
         if (!veg) return raw;
         vegAt(ci, cj);
-        return raw + vh * vd * canopyShare(i, j) * (0.45 + 0.55 * bump(i, j));
+        return raw + vh * vd * vc * canopyShare(i, j) * (0.45 + 0.55 * bump(i, j));
       };
       const skirt = 16 * Math.max(16, cellM * 0.5);
       const put = (v, x, y, z, rgb, n, flag) => {
@@ -447,7 +503,7 @@
     // per texel as near forest.
     function detail(c, t, sea, L) {
       const s = CLASS_STEP[c.cls], n = (N - 1) / s + 1, S = SP * s, nn = n * n, span = t.hMax - t.hMin;
-      const veg = !!(t.fol && canopyOn && biomes.length);
+      const veg = !!(t.fol && canopyOn && biomes.length), fol = c.fol || t.fol;
       // Per texel: ground height, colour (rgb + light), canopy density, height and colour.
       const G = new Float32Array(nn), col = new Float32Array(nn * 4), cd = new Float32Array(nn), ch = new Float32Array(nn), cc = new Float32Array(nn * 3);
       for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
@@ -462,7 +518,7 @@
           if (raw < sea) { gs += w * sea; r += w * WATER_RGB[0]; g += w * WATER_RGB[1]; bl += w * WATER_RGB[2]; continue; }
           gs += w * raw; r += w * t.rgb[q * 3]; g += w * t.rgb[q * 3 + 1]; bl += w * t.rgb[q * 3 + 2];
           if (!veg) continue;
-          const d = t.fol[q] / 255, B = biomes[t.bio[q]];
+          const d = fol[q] / 255, B = biomes[t.bio[q]];
           if (!d || !B) continue;
           ds += w * d; hs += w * d * B.h; cr += w * d * B.rgb[0]; cg += w * d * B.rgb[1]; cb += w * d * B.rgb[2];
         }
@@ -580,6 +636,20 @@
         const t = await tile(c.id);
         if (plan !== p) return null;
         if (!t || !t.fol) continue;
+        // 1.6.1: none in a town's clearing, and none on or next to a building's 4 m cell.
+        const cl = cleared(c, t), fol = cl ? cl.fol : t.fol;
+        let occ = null;
+        if (cl) {
+          const g = bdata.regions.get(c.q + ',' + c.r);
+          occ = new Uint8Array(512 * 512);
+          for (let k = g[0]; k < g[0] + g[1]; k++) for (let j = bdata.j[k]; j < bdata.j[k] + bdata.rows[k] && j < 512; j++) for (let i = bdata.i[k]; i < bdata.i[k] + bdata.len[k] && i < 512; i++) occ[j * 512 + i] = 1;
+        }
+        const onBuilt = (x, y) => {
+          if (!occ) return false;
+          const ci = Math.floor((x + HALF) / 4), cj = Math.floor((y + HALF) / 4);
+          for (let j = Math.max(0, cj - 1); j <= Math.min(511, cj + 1); j++) for (let i = Math.max(0, ci - 1); i <= Math.min(511, ci + 1); i++) if (occ[j * 512 + i]) return true;
+          return false;
+        };
         const hAt = (x, y) => {   // bilinear ground height at local (x, y)
           const fx = Math.max(0, Math.min(N - 1.001, (x + HALF) / SP)), fy = Math.max(0, Math.min(N - 1.001, (y + HALF) / SP));
           const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, s = (t.hMax - t.hMin) / 65535;
@@ -587,14 +657,14 @@
           return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
         };
         for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-          const q = j * N + i, d = t.fol[q];
+          const q = j * N + i, d = fol[q];
           if (!d) continue;
           const lx = SP * i - HALF, ly = SP * j - HALF;
           if (!inHex(lx, ly, HEX + 8)) continue;
           const keep = d / 255 * (1 - smooth(TREE_IN, TREE_OUT, boxDist(c.ox + lx, c.oy + ly)));
           if (!(keep > 0) || hash(i + 4096 * c.q, j + 4096 * c.r, 1) >= keep) continue;
           const x = lx + (hash(i + 4096 * c.q, j + 4096 * c.r, 2) - 0.5) * 14, y = ly + (hash(i + 4096 * c.q, j + 4096 * c.r, 3) - 0.5) * 14;
-          if (!inHex(x, y, HEX) || (Math.abs(c.ox + x) < SQ + 4 && Math.abs(c.oy + y) < SQ + 4)) continue;
+          if (!inHex(x, y, HEX) || (Math.abs(c.ox + x) < SQ + 4 && Math.abs(c.oy + y) < SQ + 4) || onBuilt(x, y)) continue;
           const z = hAt(x, y);
           if (z < p.sea + 8) continue;
           const B = biomes[t.bio[q]];
@@ -695,9 +765,9 @@
         LB_.count = c.loff + c.lruns.length - LB_.first;
         if (LB_.sectors[c.sector] < 0) LB_.sectors[c.sector] = c.loff;
         const g = d.regions.get(c.q + ',' + c.r), keep = [], s = B_COARSE[c.band] || 0;
-        const src = g && s ? bcoarse(d, g[0], g[0] + g[1], s, c.treeZone) : d;
+        // Runs the bake marked hidden (under the canopy) are drawn since 1.6.1: their ground is a clearing now.
+        const src = g && s ? bcoarse(d, g[0], g[0] + g[1], s, true) : d;
         if (g) for (let k = s ? 0 : g[0]; k < (s ? src.n : g[0] + g[1]); k++) {
-          if (!c.treeZone && (src.flags[k] & B_HIDDEN)) { left++; continue; }
           const x0 = c.ox - HALF + 4 * src.i[k], y0 = c.oy - HALF + 4 * src.j[k], x1 = x0 + 4 * src.len[k], y1 = y0 + 4 * src.rows[k];
           if (x0 > -SQ && x1 < SQ && y0 > -SQ && y1 < SQ) { left++; continue; }
           keep.push(k);
@@ -816,6 +886,16 @@
     async function bplan(p) {
       const bl = blayout(p);
       self.postMessage({ type: 'blayout', serial: p.serial, ...bl });
+      // Regions built before these buildings came, with towns in them then or now: built again (their clearings, and
+      // their runs with them), and the near trees if one of those is near the map.
+      let again = false;
+      for (const c of p.chunks) {
+        if (!c.built || c.clearedFor === bl.ver) continue;
+        if (!bdata.regions.has(c.q + ',' + c.r) && !c.hadTown) { c.clearedFor = bl.ver; continue; }
+        c.built = false; c.state = 0; p.left++; again = true;
+        if (c.treeZone && p.trees0.state) { p.trees0.state = 0; p.left++; }
+      }
+      if (again && up) setTimeout(pump, 0);
       const done = p.chunks.filter(c => c.built).sort((a, b) => a.dc - b.dc);
       for (const c of done) {
         if (plan !== p || p.bver !== bl.ver) return;
@@ -882,7 +962,7 @@
       nv += 4; ni += 6;
       // The trees: one job, after the regions in view next door (it reads their tiles).
       const trees0 = { trees: true, state: treesOn && chunks.some(c => c.treeZone) ? 0 : 1, dc: 1800 };
-      return { serial, zone, ox, oy, sea, chunks, bands, sea0, trees0, nv, ni, classes, left: chunks.length + 1 + (trees0.state ? 0 : 1), ms: performance.now() - t0 };
+      return { t0, serial, zone, ox, oy, sea, chunks, bands, sea0, trees0, nv, ni, classes, left: chunks.length + 1 + (trees0.state ? 0 : 1), ms: performance.now() - t0 };
     }
     // Next to build: the sea plane once the regions in view are done; regions in view nearest first
     // (the trees once those nearer than 1.8 km are done), then the rest.
@@ -900,6 +980,8 @@
     }
     async function pump() {
       if (busy) return;
+      // The first buildings read (a local file) before any land, so towns are cleared at once (B_WAIT at most).
+      if (bLoading && !bdata && plan && performance.now() - plan.t0 < B_WAIT) { setTimeout(pump, 25); return; }
       busy = true;
       try {
         const t0 = performance.now();
@@ -920,8 +1002,12 @@
           if (!c.sea) {
             const t = await tile(c.id);
             if (plan !== p) break;
+            // Its towns' clearings (1.6.1), for the mesh and the detail texture only.
+            const cl = cleared(c, t);
+            c.fol = cl ? cl.fol : null; c.clr = cl ? cl.clr : null; c.clearedFor = bdata ? bver : 0; c.hadTown = !!cl;
             m = mesh(c, t, p.sea, false);
             if (t && c.layer >= 0) tex = detail(c, t, p.sea, p.light);
+            c.fol = c.clr = null;
             // Its buildings (1.5.0), if the layout has them.
             if (bdata && p.bver && c.bruns && c.bsent !== p.bver) { if (c.bruns.length) bi = binst(c, t, p); if (c.lruns.length) li = linst(c, t, p); c.bsent = p.bver; }
             c.built = true;
@@ -1534,8 +1620,10 @@ void main(){
   // The trees' instance buffer and VAO (the attribute offsets are set per draw: WebGL 2 has no
   // base instance).
   function allocateTrees(gl, g, L) {
-    const m = L.treesPending;
+    const m = L.treesPending, old = L.trees;
     L.treesPending = null;
+    // Built again (1.6.1: buildings came after them): the old buffer goes.
+    if (old && old.buf && old.gl && !old.gl.isContextLost()) { try { old.gl.deleteBuffer(old.buf); old.gl.deleteVertexArray(old.vao); } catch {} stats.gpuBytes -= old.bytes; }
     if (!m.count) { L.trees = { count: 0, sectors: m.sectors }; return; }
     const vao = gl.createVertexArray(), buf = gl.createBuffer();
     gl.bindVertexArray(vao);
@@ -1727,7 +1815,7 @@ void main(){
     if (pbo) gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    if (L.upl === L.chunks + 1 && !stats.allLoadedMs) stats.allLoadedMs = Math.round(performance.now() - L.asked);
+    if (L.upl >= L.chunks + 1 && !stats.allLoadedMs) stats.allLoadedMs = Math.round(performance.now() - L.asked);
     return true;
   }
   // The program, ready to draw with (made now if idle time has not done it yet), or null after a failure.
