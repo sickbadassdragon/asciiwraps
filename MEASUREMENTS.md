@@ -113,7 +113,9 @@ game's 00:35 and at its midday.
 
 - The sample buffer is exact: the game's read-back gives the same samples every time, and the
   patch differs in 8 to 14 of them (0.01 to 0.02%). The patch stops with the camera at 199.998 or
-  200.002 degrees instead of 200, from its 0.002 degree turn.
+  200.002 degrees instead of 200, from its 0.002 degree turn. (Measured before 2026-12-11, when
+  the pass after a stop still took the earlier result; it now uses the game's own read, which was
+  not compared again.)
 - The screenshots also change with the game's clock and the character's idle animation, which is
   why two captures of the game's own read-back differ more than a capture of each method taken
   right after one another. A pixel counts as different when a colour channel differs by more than 8

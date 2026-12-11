@@ -102,7 +102,9 @@ Patch ids (the names the console notes as applied) are in quotes.
   wait, and gives the engine the result of the pass before, fetched at the start of the next pass.
   The first pass and a pass at a new frame size use the game's own blocking read. When the view
   stops, the patch turns the camera by 0.002 degrees once (alternating direction), so the engine
-  draws once more and receives the result made for the final view. Measured on the game's test
+  draws once more, and the next pass uses the game's own blocking read: the picture left standing
+  is the game's own. (Until 2026-12-11 that pass took the earlier result; after letting go of the
+  telescope the picture then stayed the telescope's until the player moved.) Measured on the game's test
   server: about 1.5 to 1.9 ms less per frame with the camera turning. Not tried against mouse look
   or held turn keys; with it on, `lake-mesh-memo` rarely has a result to reuse.
 
