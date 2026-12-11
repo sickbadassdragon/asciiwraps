@@ -308,6 +308,28 @@ pre-made tables, terrain tiles and the like, never run as code (`"data": "tiles"
   (game page, only while far-terrain's game code runs) and only for that mod. Mods get no network
   access from this: the app chooses the host, the schedule (at most hourly) and what is sent.
 
+### Photos (far-terrain's camera)
+
+One app channel, `asciiwraps:save-photo`, for far-terrain's camera (since far-terrain 1.9.0; see
+`builtin-mods/far-terrain/CAMERA.md`). It is not part of the mod API: no other mod can use it.
+
+- On the game page only, the app's preload gives the page's main world (where a format 2 `page`
+  script runs) `window.__asciiwrapsPhoto.save(bytes)`: a `Uint8Array` of PNG bytes, nothing else
+  (no path, name, folder or format). It answers `{ ok: true, name, width, height, bytes }` or
+  `{ error }`.
+- The app (`src/photo-save.js`) refuses it unless the sender is the game window's own page (its
+  main frame, on the game's address) and far-terrain's game code runs (on, approved, Verified);
+  the bytes must be a whole PNG: the signature, an `IHDR` first with a right CRC, 1 to 16384
+  pixels each way and at most 120 million in all, 8 bits a channel, RGB or RGBA, not interlaced,
+  and an `IEND` last; at most 256 MB. One photo at a time and at most one a second.
+- It writes `Pictures\Asciilands\Asciilands_<yyyy-mm-dd>_<hh-mm-ss>.png` (local time; `_2`, `_3`
+  ... if that name is taken; never overwritten), making the folder if needed, and answers with the
+  file name only, never a path. Nothing about the player goes into the name.
+- Run from source (never in a packaged app), `ASCIIWRAPS_PHOTO_DIR` names another folder, for
+  test runs.
+- Since the page's main world is shared with the game's own scripts, the game's code could call it
+  too: it would get the same checks, the same folder and names, PNGs only.
+
 ## Limits
 
 An isolated world has its own JavaScript globals but shares the page's DOM with the game. A mod

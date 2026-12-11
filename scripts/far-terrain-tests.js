@@ -302,6 +302,121 @@ function run() {
     assert(Math.atan2(4000, +E[1]) * 180 / Math.PI < 0.15, 'edge near the horizon');
     assert(/if\(fade>0\.985\$\{land \? '&&!u_sea' : ''\}\)discard;/.test(src), 'the sea is not cut at the fade');
   });
+
+  // 1.9.0: the camera (CAMERA.md).
+  const patchList = require('../builtin-mods/far-terrain/patches.src.js');
+  test('camera mask: four corner marks one cell in, everything else clear, symmetric; no shade (the view is the whole window)', () => {
+    const corner = eval(patchList.CORNER);
+    for (const [cols, rows] of [[127, 59], [80, 30], [40, 12], [256, 120]]) {
+      const marks = [];
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        const [kind, ch] = corner(x, y, cols, rows);
+        assert(kind === 'scope-clear' || kind === 'scope-rim', 'only clear and rim: ' + kind);
+        assert((kind === 'scope-clear') === (ch === ' '), 'clear cells are blank');
+        const [k2, c2] = corner(cols - 1 - x, rows - 1 - y, cols, rows), [k3, c3] = corner(cols - 1 - x, y, cols, rows);
+        assert(kind === k2 && kind === k3 && ch === c2 && ch === c3, `symmetric at ${x},${y} of ${cols}x${rows}`);
+        if (kind === 'scope-rim') marks.push([x, y, ch]);
+      }
+      const ax = Math.max(3, Math.round(cols * 0.05)), ay = Math.max(2, Math.round(rows * 0.07));
+      assert(marks.length === 4 * (1 + (ax - 1) + (ay - 1)), `${cols}x${rows}: ${marks.length} marks`);
+      assert(marks.filter(m => m[2] === '+').map(m => m[0] + ',' + m[1]).sort().join(' ') === [`1,1`, `${cols - 2},1`, `1,${rows - 2}`, `${cols - 2},${rows - 2}`].sort().join(' '), 'corners one cell in');
+      for (const [x, y] of marks) assert(Math.min(x, cols - 1 - x) <= ax && Math.min(y, rows - 1 - y) <= ay, 'marks only near the corners');
+      assert(corner(cols >> 1, rows >> 1, cols, rows)[0] === 'scope-clear' && corner(0, 0, cols, rows)[0] === 'scope-clear', 'centre and edge clear');
+    }
+  });
+  test('camera patch: telescope and camera keep apart; the camera off with the mod; trial and parity skip a photo\'s frames', () => {
+    const p = patchList.find(x => x.id === 'far-terrain-camera');
+    assert(p && p.file === 'browserlands/camera-lab.js' && p.edits.length === 9, 'the patch');
+    const all = p.edits.map(e => e.replace).join('\n');
+    assert(/camera\(on\)\{if\(\(globalThis\.__asciilandsPerfOff&&\(globalThis\.__asciilandsPerfOff\.all\|\|globalThis\.__asciilandsPerfOff\.farTerrain\)\)\)return;/.test(all), 'camera() off with the mod');
+    assert(/else if\(!on&&mode===1&&!asciiwrapsRect\)reset\(\);\},/.test(all), 'the telescope\'s release leaves the camera up');
+    assert(/else if\(!on&&mode===1&&asciiwrapsRect\)reset\(\);\},/.test(all), 'the camera\'s release leaves the telescope up');
+    assert(/if\(mode===1&&!asciiwrapsRect&&e\.code===/.test(all), 'the telescope key\'s own release check skips the camera');
+    assert(/if\(mode&&asciiwrapsHold&&performance\.now\(\)-asciiwrapsHold<20000\)\{asciiwrapsPending=true;return;\}/.test(all), 'a reset waits for a photo, 20 s at most');
+    assert(/if\(mode!==1\)asciiwrapsRect=false;/.test(all), 'a camera that could not come up leaves no rectangle for the telescope');
+    for (const id of ['far-terrain-trial', 'far-terrain-parity']) {
+      const q = patchList.find(x => x.id === id);
+      assert(/window\.__asciiwrapsCameraBusy === true\) return true;/.test(q.edits[0].replace), id + ' leaves a photo\'s frames out');
+    }
+  });
+  function cameraPure() {
+    const a = src.indexOf('// <cameraPure>'), b = src.indexOf('// </cameraPure>');
+    assert(a > 0 && b > a, 'page.js has the cameraPure block');
+    return new Function(src.slice(a, b) + '\nreturn { cameraScale, cameraStep, torchGlyphCells, keyName, CAM_SCALES, CAM_DEFAULT };')();
+  }
+  test('camera scale: the chosen one, capped by texture, renderbuffer, viewport and pixel limits; steps within 1 to 4', () => {
+    const C = cameraPure(), big = { maxTexture: 16384, maxRenderbuffer: 16384, maxViewport: [32767, 32767] };
+    assert(C.CAM_DEFAULT === 2, 'default 2x');
+    const s = (want, w, h, l) => C.cameraScale(want, w, h, l);
+    // This machine's window (1769 x 1057): 4x is 7076 x 4228, 30 Mpx.
+    assert(JSON.stringify(s(4, 1769, 1057, big)) === JSON.stringify({ scale: 4, max: 4, capped: false }), '4x fits');
+    assert(s(2, 1769, 1057, big).scale === 2 && !s(2, 1769, 1057, big).capped, 'the chosen 2x');
+    // An 8192 limit: 1769 x 4 = 7076 fits, 2560 x 4 = 10240 does not.
+    assert(s(4, 2560, 1440, { maxTexture: 8192, maxRenderbuffer: 16384, maxViewport: [16384, 16384] }).scale === 3, 'texture limit (2560 x 3 = 7680 fits)');
+    assert(s(4, 2560, 1440, { maxTexture: 16384, maxRenderbuffer: 4096, maxViewport: [16384, 16384] }).scale === 1, 'renderbuffer limit');
+    const vp = s(3, 3000, 1000, { maxTexture: 16384, maxRenderbuffer: 16384, maxViewport: [8000, 16384] });
+    assert(vp.scale === 2 && vp.capped && vp.max === 2, 'viewport width limit');
+    // 4K: 3840 x 2160 x 4 = 133 Mpx is over the 64 Mpx budget; 2x (33 Mpx) is the most.
+    const k4 = s(4, 3840, 2160, big);
+    assert(k4.scale === 2 && k4.capped && k4.max === 2, '4K capped at 2x by pixels: ' + JSON.stringify(k4));
+    assert(s(4, 1769, 1057, {}).scale === 2, 'unknown limits count as 4096 (1769 x 2 = 3538)');
+    assert(s(7, 800, 600, big).scale === 2 && s(0, 800, 600, big).scale === 2 && s(NaN, 800, 600, big).scale === 2, 'odd wishes: the default');
+    assert(s(1, 20000, 100, big).scale === 1, 'never under 1');
+    assert(C.cameraStep(2, 1) === 3 && C.cameraStep(4, 1) === 4 && C.cameraStep(1, -1) === 1 && C.cameraStep(3, -1) === 2, 'steps');
+    assert(C.keyName('Space') === 'Space' && C.keyName('Minus') === '-' && C.keyName('Equal') === '=' && C.keyName('BracketLeft') === '[' && C.keyName('BracketRight') === ']' && C.keyName('KeyP') === 'P' && C.keyName('') === 'unbound', 'key names');
+  });
+  test('camera: torch glyph cells keep the strongest of each G x G block, ragged edges included', () => {
+    const C = cameraPure(), cw = 7, ch = 5, cells = new Uint8Array(cw * ch);
+    cells[0] = 10; cells[1] = 200; cells[cw + 1] = 50;   // block (0, 0): 200
+    cells[2 * cw + 6] = 90;                               // block (3, 1) at G 2: the ragged last column
+    cells[4 * cw + 4] = 30;                               // block (2, 2): the ragged last row
+    const g = C.torchGlyphCells(cells, cw, ch, 2);
+    assert(g.w === 4 && g.h === 3, 'ceil sizes: ' + g.w + 'x' + g.h);
+    assert(g.cells[0] === 200 && g.cells[1 * 4 + 3] === 90 && g.cells[2 * 4 + 2] === 30, 'strongest per block: ' + Array.from(g.cells));
+    assert(g.cells.reduce((a, v) => a + (v ? 1 : 0), 0) === 3, 'nothing else');
+    const one = C.torchGlyphCells(cells, cw, ch, 1);
+    assert(one.w === cw && one.h === ch && Buffer.from(one.cells).equals(Buffer.from(cells)), 'G 1: the cells as they are');
+  });
+  test('sky patch: stars, shooting stars and torches in glyph cells of G (1: as before), scaled glyphs read smoothly', () => {
+    const sky = patchList.find(p => p.id === 'far-terrain-sky');
+    const edits = JSON.parse(/asciiwrapsSkyGlsl=(\[.*\]);/.exec(sky.edits[0].replace)[1]), glsl = edits[0][1];
+    assert(/float awInkG\(float code,vec2 r,float G\)\{if\(G<1\.5\|\|!snowReady\)return awInk\(code,r\);/.test(glsl), 'awInkG: G 1 is awInk');
+    assert(/\/192\.0\)\.r/.test(glsl) && /smoothstep\(\.3,\.7,mix\(mix\(a,b,f\.x\),mix\(c,d,f\.x\),f\.y\)\)/.test(glsl), 'bilinear 12 x 12 font, soft threshold');
+    assert(/float G=max\(awT\.z,1\.0\);vec2 lS=ls,cS=cell,rS=r;vec3 dsS=ds;float eS=e,amS=am;\n if\(G>1\.5\)\{/.test(glsl), 'stars: fine values unless G > 1');
+    assert(/\*lS\)!=cS\)continue;/.test(glsl) && /awMet\.xy\*lS,b=awMet\.zw\*lS,c=cS\+\.5/.test(glsl), 'stars and the shooting star placed in glyph cells');
+    assert(/float G=max\(awTor\.z,1\.0\);vec2 lS=ls\/G,n=ceil\(lS-\.001\);/.test(glsl) && /texture2D\(awTorch,\(cell\+\.5\)\/n\)/.test(glsl), 'torches in glyph cells');
+    assert(/awT: \[secs % 600, SKY_N, cam\.glyph > 1 \? cam\.glyph : 1, veil\]/.test(src) && /return \[1, \(Date\.now\(\) \/ 1000\) % 600, G, 0\];/.test(src), 'page.js sends G (1 in play)');
+  });
+  test('photo channel: whole 8-bit RGB(A) PNGs only, within limits; a stamped name with nothing personal; never overwritten', () => {
+    const P = require('../src/photo-save.js'), zlib = require('zlib'), os = require('os');
+    const chunk = (type, data) => { const t = Buffer.concat([Buffer.from(type, 'latin1'), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4); len.writeUInt32BE(data.length); crc.writeUInt32BE(P.crc32(t)); return Buffer.concat([len, t, crc]); };
+    const png = (w, h, colour = 6, depth = 8) => {
+      const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = depth; ihdr[9] = colour;
+      const bpp = colour === 6 ? 4 : 3, raw = Buffer.alloc((w * bpp + 1) * h);
+      return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const ok = P.checkPng(new Uint8Array(png(3, 2)));
+    assert(ok.ok && ok.width === 3 && ok.height === 2, 'a small RGBA PNG: ' + JSON.stringify(ok));
+    assert(P.checkPng(png(5, 4, 2)).ok, 'RGB, as a Buffer');
+    const no = (data, why) => { const r = P.checkPng(data); assert(!r.ok, why + ' refused'); return r.reason; };
+    no('not bytes', 'a string'); no([1, 2, 3], 'an array'); no(new ArrayBuffer(64), 'an ArrayBuffer');
+    no(Buffer.from('GIF89a........................................................'), 'a GIF');
+    const bad = png(3, 2); bad[20] ^= 1; no(bad, 'a header with a wrong CRC');
+    no(png(3, 2).subarray(0, png(3, 2).length - 12), 'no IEND (cut short)');
+    no(png(16385, 1), 'over 16384 wide'); no(png(12000, 12000), 'over 120 Mpx'); no(png(0, 4), 'zero wide');
+    no(png(3, 2, 3), 'a palette PNG'); no(png(3, 2, 6, 16), '16-bit');
+    const big = { length: P.MAX_BYTES + 1 }; assert(P.MAX_BYTES === 256 * 1024 * 1024 && big.length > P.MAX_BYTES, 'size cap 256 MB');
+    const d = new Date(2026, 11, 11, 9, 5, 7);
+    assert(P.photoName(d) === 'Asciilands_2026-12-11_09-05-07.png' && P.photoName(d, 3) === 'Asciilands_2026-12-11_09-05-07_3.png', 'names: ' + P.photoName(d));
+    assert(/^Asciilands_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(_\d+)?\.png$/.test(P.photoName(new Date())), 'only a stamp');
+    const fakeApp = packaged => ({ isPackaged: packaged, getPath: k => (k === 'pictures' ? path.join('C:', 'Pics') : '') });
+    assert(P.photoDir(fakeApp(true), { ASCIIWRAPS_PHOTO_DIR: 'C:/elsewhere' }) === path.join('C:', 'Pics', 'Asciilands'), 'packaged: Pictures\\Asciilands, the switch ignored');
+    assert(P.photoDir(fakeApp(false), { ASCIIWRAPS_PHOTO_DIR: path.join(os.tmpdir(), 'x') }) === path.resolve(path.join(os.tmpdir(), 'x')), 'from source: the test folder');
+    assert(P.photoDir(fakeApp(false), {}) === path.join('C:', 'Pics', 'Asciilands'), 'from source without the switch: Pictures');
+    // Never overwritten: writePhoto writes with flag wx and takes the next name (_2, _3, ...) when one is taken.
+    const ws = P.writePhoto.toString();
+    assert(/flag: 'wx'/.test(ws) && /EEXIST/.test(ws) && /photoName\(now, n\)/.test(ws), 'wx and the next name');
+  });
   return results;
 }
 

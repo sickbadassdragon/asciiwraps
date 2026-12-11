@@ -24,7 +24,14 @@
       (mod-broker.js), which checks the mod, its signature and the address
       again; a mod that is off, unapproved or unsigned gets an error.
       The global is a function that gives the bridge once, to the prelude,
-      and null after that. */
+      and null after that.
+
+   4. Photos from far-terrain's camera (builtin-mods/far-terrain/CAMERA.md):
+      on the game page only, window.__asciiwrapsPhoto.save(bytes) in the
+      page's main world (the mod's page script runs there) hands PNG bytes to
+      the app's one photo channel (photo-save.js), which checks the sender,
+      that far-terrain runs and that the bytes are a whole PNG, and writes it
+      into Pictures\Asciilands under a name of its own. Nothing else. */
 const { ipcRenderer, webUtils, contextBridge } = require('electron');
 
 // ---------------------------------------------------------------- shortcuts
@@ -90,6 +97,16 @@ window.addEventListener('drop', event => {
   }
   if (paths.length) ipcRenderer.send('asciiwraps-install', paths);
 }, true);
+
+// ---------------------------------------------------------------- photos
+// far-terrain's camera saves its photos through the app (photo-save.js checks everything again).
+if (/^https:\/\/(www\.)?asciilands\.io\/play(?:[/?#]|$)/.test(location.href)) {
+  try {
+    contextBridge.exposeInMainWorld('__asciiwrapsPhoto', Object.freeze({
+      save: bytes => (bytes instanceof Uint8Array ? ipcRenderer.invoke('asciiwraps:save-photo', bytes) : Promise.resolve({ error: 'not bytes' })),
+    }));
+  } catch (err) { console.error('photo bridge failed:', err && err.message); }
+}
 
 // ---------------------------------------------------------------- script mod bridge
 const modArg = (process.argv || []).find(a => a.startsWith('--asciiwraps-scriptmods='));

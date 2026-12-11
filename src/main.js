@@ -1190,6 +1190,12 @@ if (!app.requestSingleInstanceLock()) {
       farBuildings.start();
       app.on('will-quit', () => farBuildings.stop());
     }
+    // far-terrain's camera: its photos (PNG only) into Pictures\Asciilands, from the game page only, while far-terrain's
+    // game code runs (photo-save.js; the page's side is preload.js's window.__asciiwrapsPhoto).
+    require('./photo-save.js').register({
+      app, isGamePage: mods.isGamePage, runs: () => scriptmods.gameCodeRuns('far-terrain'),
+      getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+    });
     Menu.setApplicationMenu(buildMenu());
     registerLauncherIpc();
     // The launcher first; Play opens the game. Closing the launcher without

@@ -238,7 +238,7 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.8.1):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.9.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -250,7 +250,9 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   always-lit lights (lava) as small lit glyphs that fade with distance; since 1.6.1 towns stand in clearings
   of the fake canopy; since 1.7.0 the torches likely lit (predicted, dither mode); since 1.8.0 a dark
   night sky (stars, Milky Way, shooting stars, aurora; `SKY.md`); since 1.8.1 no dark walls round the
-  island from a mountain at night, and far torches glow as warm star-like glyphs, not lit blocks.
+  island from a mountain at night, and far torches glow as warm star-like glyphs, not lit blocks;
+  since 1.9.0 a camera (F7): the telescope with a rectangular view, and photos at 1x to 4x the
+  screen's glyph density and pixels, saved by the app to `Pictures\Asciilands` (`CAMERA.md`).
   Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
@@ -696,6 +698,39 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   - **Not tested:** a real high spot in the world (only the camera override; the highest ground
     within 800 m of spawn is 125 m and was not walked to), a real night (client clock only), other
     realms or window sizes, overcast nights.
+- **Camera and high-density photos (11 Dec 2026, version 1.9.0):** the user wants a second tool
+  that works like the telescope but separately, on its own key, with a rectangular view, and a
+  button that raises the game's resolution by a chosen amount for one very pixel-dense photo.
+  - **Keys:** hold F7 (the camera), Space (photo), `[` / `]` (scale 1x to 4x, default 2x, kept).
+    All four are rows on the game's Controls page and rebind there. F7, `[` and `]` had no game or
+    app binding; Minus and Equal (first choice) turned out to be the game's spell level keys, which
+    the Controls take first, so the hint now names any camera key a world control also uses.
+  - **Built as:** a camera-lab patch (`far-terrain-camera`): the camera is the telescope's own mode
+    with a rectangle (four corner marks, rim colour without background) in place of the oval, so
+    all far-terrain telescope paths apply; a camera key hook in camera-lab's key handler; a hold
+    so the camera is not put down mid-photo. In `page.js`: the photo raises the render resolution
+    ratio (always from Full) and graphics detail together by the scale, waits for far-terrain's
+    loader and for a settled frame (new canvas size, 3 frames, far land and torches drawn at the
+    new size), reads the composited world viewport in the compositor's `finish` (same task), and
+    restores. `__asciiwrapsCameraBusy` keeps far-terrain-trial and parity out of capture frames.
+    The sky shader draws stars, shooting stars and far torches in G x G super cells with the glyph
+    smoothly upscaled (`awInkG`), so a photo has the screen's sky, not more and tinier stars. A
+    worker encodes the PNG; a new app channel `asciiwraps:save-photo` (`src/photo-save.js`,
+    preload `window.__asciiwrapsPhoto`) takes PNG bytes only, checks them and the sender, and
+    writes a timestamped file in `Pictures\Asciilands` (`ASCIIWRAPS_PHOTO_DIR` from source only).
+  - **Measured** (Dec 11, guest, fresh profile p17, 1769 x 1057 at dpr 1.75, GPU limits 16384):
+    1x 1760 x 1050 (0.4 MB), 2x 3530 x 2110 (1.4 MB), 3x 5300 x 3170 (3.2 MB), 4x 7070 x 4220
+    (5.2 MB). Time at the raised size: 24 ms, 248 to 283, 445, 791 to 968 ms; longest frame 17,
+    100 to 117, 217, 367 to 409 ms; encode in the worker 37 to 611 ms. Canvas size, detail, cells
+    and the busy flag restored every time; the first 4x photo grew the wasm heap once (407 to 488
+    MB). HUD, region label, mask and hint are page elements and never in a photo. Night photos
+    (client clock at midnight) at 1x, 2x and 4x show the same stars and torches at the same
+    apparent size. The telescope (F8) is unchanged (screenshot), Space does nothing in it.
+    Samples and screenshots in `asciiwraps-research/camera-tool/`.
+  - **Not tested:** the Controls page rows by eye (the bindings read back right), a rebind, a GPU
+    whose limits cap the scale (offline only), Half resolution or other settings as the start, a
+    photo while far land is loading (the wait is offline only), other window sizes or realms, a
+    real night, the packaged app's real Pictures folder (tests wrote to the scratch folder).
 
 ## Checked and dropped
 

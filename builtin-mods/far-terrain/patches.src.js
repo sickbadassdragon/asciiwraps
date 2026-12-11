@@ -56,7 +56,26 @@
    turning), so no far land there either. Now no check starts while the
    telescope is up (it is tried again 5 s later), and one whose frame
    far-terrain drew into (stats.drawnAt) is dropped and tried again. Frames
-   without the far land are checked as before. Off: the game's own check. */
+   without the far land are checked as before. Off: the game's own check.
+
+   1.9.0, the camera (CAMERA.md): both checks above also treat a photo being
+   taken (window.__asciiwrapsCameraBusy, set by page.js only from raising the
+   density to putting it back) as the telescope: those frames start no trial,
+   count in none, and no misdraw check starts or reads during them. The camera
+   itself is the telescope's mode with a rectangular view, so the mask
+   element is shown in it and everything keyed on it (the far land, trial,
+   parity, sky, torches) treats it as the telescope.
+
+   "far-terrain-camera" (browserlands/camera-lab.js; 1.9.0): the camera, a
+   second tool beside the telescope. camera(on) does what scout(on) does (the
+   telescope's mode 1: the engine's scout camera, pointer capture, the HUD
+   hidden) with a flag that draws the mask as four corner marks over a clear
+   window instead of the oval; the telescope's key release leaves it alone
+   and the camera's leaves the telescope alone. In the camera, page.js gets
+   first look at a key (its photo and scale keys, bound on the Controls
+   page); hold(true) while a photo is taken makes a reset (key up, Esc, blur)
+   wait until hold(false), or 20 s at most. Off: camera() does nothing and
+   the telescope is the game's own. */
 const { OFF, lines } = require('../patch-helpers.js');
 
 const FT_FIND = lines(
@@ -90,9 +109,11 @@ const DONE_FIND = lines(
   '    if (meshWarm < WARM_FRAMES) meshWarm++;',
 );
 const DONE_REPLACE = lines(
-  "  // asciiwraps far-terrain: telescope frames start no slow-readback trial and count in none (the far land needs the pass).",
+  "  // asciiwraps far-terrain: telescope (and camera) frames start no slow-readback trial and count in none (the far land",
+  '  // needs the pass); nor do the frames of a photo being taken (1.9.0).',
   '  function asciiwrapsTelescope() {',
   `    if (typeof document === 'undefined' || ${OFF('farTerrain')}) return false;`,
+  "    if (typeof window !== 'undefined' && window.__asciiwrapsCameraBusy === true) return true;",
   "    const m = document.getElementById('camera-telescope-mask');",
   '    return !!m && m.hidden === false;',
   '  }',
@@ -120,9 +141,11 @@ const PARITY_FIND = lines(
 );
 const PARITY_REPLACE = lines(
   "  // asciiwraps far-terrain: the far land is not the game's drawing, so it is no misdraw: no check while the telescope",
-  '  // is up (again 5 s later), and a check whose frame far-terrain drew into is dropped and tried again.',
+  '  // (or camera, or a photo being taken) is up (again 5 s later), and a check whose frame far-terrain drew into is dropped',
+  '  // and tried again.',
   '  function asciiwrapsFarLand(since) {',
   `    if (typeof window === 'undefined' || typeof document === 'undefined' || ${OFF('farTerrain')}) return false;`,
+  '    if (window.__asciiwrapsCameraBusy === true) return true;',
   '    const ft = window.__asciiwrapsFarTerrain;',
   '    if (ft && ft.stats && ft.stats.drawnAt >= since) return true;',
   "    const m = document.getElementById('camera-telescope-mask');",
@@ -160,6 +183,12 @@ const SKY_GLSL = [
   // The night colour by elevation (radians): the horizon colour, the airglow by 2.5 degrees, toward the zenith colour above.
   'vec3 awBase(float e){float d=max(degrees(e),0.0);return mix(mix(awHor,awGlow,smoothstep(0.0,2.5,d)),awTop,1.0-exp(-max(d-2.0,0.0)/7.0));}',
   'float awInk(float code,vec2 r){return snowReady?texture2D(snowFont,(vec2(mod(code,16.0),floor(code/16.0))+r)/16.0).r:step(length(r-.5),.2);}',
+  // A glyph drawn over G x G cells (1.9.0, a dense photo; CAMERA.md): the 12 x 12 font (192 x 192, nearest) read with
+  // bilinear taps and a soft threshold, so a scaled '*' has smooth edges, not 3-pixel steps. G 1: awInk itself.
+  'float awInkG(float code,vec2 r,float G){if(G<1.5||!snowReady)return awInk(code,r);',
+  ' vec2 t=clamp(r*12.0-.5,vec2(0.0),vec2(11.0)),i=floor(t),f=t-i,j=min(i+1.0,vec2(11.0)),o=vec2(mod(code,16.0),floor(code/16.0))*12.0;',
+  ' float a=texture2D(snowFont,(o+i+.5)/192.0).r,b=texture2D(snowFont,(o+vec2(j.x,i.y)+.5)/192.0).r,c=texture2D(snowFont,(o+vec2(i.x,j.y)+.5)/192.0).r,d=texture2D(snowFont,(o+j+.5)/192.0).r;',
+  ' return smoothstep(.3,.7,mix(mix(a,b,f.x),mix(c,d,f.x),f.y));}',
   'vec3 awStarRGB(float a){return a<.15?vec3(.66,.77,1.0):a<.5?vec3(.93,.96,1.0):a<.75?vec3(1.0,.93,.8):a<.93?vec3(1.0,.79,.56):vec3(1.0,.63,.46);}',
   // Aurora curtains toward the north: green from a wavy lower edge, purple-red above, rays drifting slowly.
   'vec3 awAurora(vec3 dw,float e){float az=atan(dw.x,dw.y),w=1.0-smoothstep(.75,1.35,abs(az));if(w<=0.0)return vec3(0.0);',
@@ -168,42 +197,49 @@ const SKY_GLSL = [
   ' float rays=.2+.8*r1*r1*r1*(.35+.65*r2*r2),top=4.0+7.0*awAur.y;',
   ' float g=smoothstep(-.5,.3,h)*exp(-max(h,0.0)/(.45*top)),red=smoothstep(.3*top,.9*top,h)*exp(-max(h-top,0.0)/top)*(.25+.75*awAur.z);',
   ' return (vec3(.10,.95,.42)*g+vec3(.62,.14,.50)*red)*rays*w*(.8+.2*sin(t*.31+az*3.0))*.42;}',
-  // The night sky of a pixel p of a sky cell (ls: the light map's cells; shade: the engine's glyph there).
+  // The night sky of a pixel p of a sky cell (ls: the light map's cells; shade: the engine's glyph there). 1.9.0: the
+  // stars and the shooting star are placed in glyph cells of G x G light-map cells (awT.z; 1 but while a dense photo is
+  // taken at G times the density: CAMERA.md), so a photo keeps the sky's star count and glyph size as seen in play; the
+  // colour, Milky Way and aurora stay per light-map cell (finer in a dense photo). G 1: the same values as before.
   'vec3 awNight(vec2 p,vec2 ls,float shade){',
   ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;vec3 dw=awRay((cell+.5)/ls),ds=awRot*dw;float e=asin(clamp(dw.z,-1.0,1.0));',
   ' float am=min(1.0/(sin(max(e,0.0))+.035),28.0)-1.0,ext=exp(-.055*am),veil=awT.w;',
+  ' float G=max(awT.z,1.0);vec2 lS=ls,cS=cell,rS=r;vec3 dsS=ds;float eS=e,amS=am;',
+  ' if(G>1.5){lS=ls/G;cS=floor(p*lS);rS=fract(p*lS);rS.y=1.0-rS.y;vec3 dwS=awRay((cS+.5)/lS);dsS=awRot*dwS;eS=asin(clamp(dwS.z,-1.0,1.0));amS=min(1.0/(sin(max(eS,0.0))+.035),28.0)-1.0;}',
   ' vec3 col=awBase(e);',
   ' if(awA.z>.001)col+=textureCube(awMilky,ds).rgb*.3*awA.z*ext*veil;',
   ' if(awA.w>.001)col+=awAurora(dw,e)*awA.w*veil;',
   ' col*=mix(1.0,clamp(shade/.68,.55,1.7)/1.05,.45);',
   ' float ink=0.0;vec3 inkC=vec3(0.0);',
-  ' if(awA.y>.001&&e>.004){',
-  '  float N=awT.y,best=9.0,tint=0.0,seed=0.0;vec3 a3=abs(ds),M,S,T;',
-  '  if(a3.x>=a3.y&&a3.x>=a3.z){M=vec3(sign(ds.x),0.0,0.0);S=vec3(0.0,0.0,-M.x);T=vec3(0.0,-1.0,0.0);}',
-  '  else if(a3.y>=a3.z){M=vec3(0.0,sign(ds.y),0.0);S=vec3(1.0,0.0,0.0);T=vec3(0.0,0.0,M.y);}',
-  '  else{M=vec3(0.0,0.0,sign(ds.z));S=vec3(M.z,0.0,0.0);T=vec3(0.0,-1.0,0.0);}',
-  '  vec2 g=floor((vec2(dot(ds,S),dot(ds,T))/dot(ds,M)+1.0)*.5*N);',
+  ' if(awA.y>.001&&eS>.004){',
+  '  float N=awT.y,best=9.0,tint=0.0,seed=0.0;vec3 a3=abs(dsS),M,S,T;',
+  '  if(a3.x>=a3.y&&a3.x>=a3.z){M=vec3(sign(dsS.x),0.0,0.0);S=vec3(0.0,0.0,-M.x);T=vec3(0.0,-1.0,0.0);}',
+  '  else if(a3.y>=a3.z){M=vec3(0.0,sign(dsS.y),0.0);S=vec3(1.0,0.0,0.0);T=vec3(0.0,0.0,M.y);}',
+  '  else{M=vec3(0.0,0.0,sign(dsS.z));S=vec3(M.z,0.0,0.0);T=vec3(0.0,-1.0,0.0);}',
+  '  vec2 g=floor((vec2(dot(dsS,S),dot(dsS,T))/dot(dsS,M)+1.0)*.5*N);',
   '  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){',
   '   vec2 c=g+vec2(float(i),float(j));if(c.x<0.0||c.y<0.0||c.x>=N||c.y>=N)continue;',
   '   vec2 q=(c+.5)/N*2.0-1.0;vec4 s=textureCube(awStars,M+q.x*S+q.y*T);float mg=8.0-9.0*s.b;if(s.b<.002||mg>=best)continue;',
-  '   q=(c+.1+.8*s.rg)/N*2.0-1.0;if(floor(awProj(normalize(M+q.x*S+q.y*T)*awRot)*ls)!=cell)continue;',
+  '   q=(c+.1+.8*s.rg)/N*2.0-1.0;if(floor(awProj(normalize(M+q.x*S+q.y*T)*awRot)*lS)!=cS)continue;',
   '   best=mg;tint=s.a;seed=s.r*7.0+s.g*13.0;}',
-  '  best+=.06*am;vec3 rgb=awStarRGB(tint)*awA.y*veil;',
-  '  float tw=1.0+(.1+.2*min(am/8.0,1.0))*sin(awT.x*(4.0+7.0*fract(seed))+seed*6.283);',
-  '  if(best<7.0){ink=awInk(best<1.8?42.0:best<3.6?43.0:best<5.0?249.0:250.0,r);inkC=rgb*clamp(.95*pow(10.0,-.1*(best-1.0)),.22,1.0)*tw;}}',
+  '  best+=.06*amS;vec3 rgb=awStarRGB(tint)*awA.y*veil;',
+  '  float tw=1.0+(.1+.2*min(amS/8.0,1.0))*sin(awT.x*(4.0+7.0*fract(seed))+seed*6.283);',
+  '  if(best<7.0){ink=awInkG(best<1.8?42.0:best<3.6?43.0:best<5.0?249.0:250.0,rS,G);inkC=rgb*clamp(.95*pow(10.0,-.1*(best-1.0)),.22,1.0)*tw;}}',
   // The shooting star: a streak of glyphs along its path on screen ('-', '/', '|' or backslash by its slope), '*' or '+' at the head.
-  ' if(awMet2.x>.001&&e>.004){vec2 a=awMet.xy*ls,b=awMet.zw*ls,c=cell+.5,ab=b-a;float s=clamp(dot(c-a,ab)/max(dot(ab,ab),1e-4),0.0,1.0);',
-  '  if(length(a+ab*s-c)<.5){float head=step(length(b-c),.5),m=awInk(head>.5?awMet2.z:awMet2.y,r),k=awMet2.x*(.35+.65*s)*veil;',
+  ' if(awMet2.x>.001&&eS>.004){vec2 a=awMet.xy*lS,b=awMet.zw*lS,c=cS+.5,ab=b-a;float s=clamp(dot(c-a,ab)/max(dot(ab,ab),1e-4),0.0,1.0);',
+  '  if(length(a+ab*s-c)<.5){float head=step(length(b-c),.5),m=awInkG(head>.5?awMet2.z:awMet2.y,rS,G),k=awMet2.x*(.35+.65*s)*veil;',
   '   if(m*k>ink*dot(inkC,vec3(.333))){ink=m;inkC=vec3(.88,.93,1.0)*k;}}}',
   ' return mix(col,inkC,ink);}',
   // The far torches (1.8.1; page.js torchMask): a cell's strength s from the mask; its glyph by s as a star's by magnitude
   // ('*' from 0.5 and '+' from 0.22 as the game's forced glyphs were, then bullet from 0.12, then dot), warm, brighter with
-  // s, a slow flicker (two sines a cell); 0 where no torch.
+  // s, a slow flicker (two sines a cell); 0 where no torch. 1.9.0: in glyph cells of G x G light-map cells (awTor.z, as
+  // the stars'), the mask then holds one value per glyph cell (page.js torchSky: the strongest of its G x G cells).
   'vec4 awTorchInk(vec2 p,vec2 ls){',
-  ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;float s=texture2D(awTorch,(cell+.5)/ls).r;if(s<.02)return vec4(0.0);',
+  ' float G=max(awTor.z,1.0);vec2 lS=ls/G,n=ceil(lS-.001);',
+  ' vec2 cell=floor(p*lS),r=fract(p*lS);r.y=1.0-r.y;float s=texture2D(awTorch,(cell+.5)/n).r;if(s<.02)return vec4(0.0);',
   ' float h=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.547),t=awTor.y;',
   ' float fl=1.0+.07*sin(t*(1.3+1.4*h)+h*6.283)+.04*sin(t*(3.1+2.0*h)+h*17.0);',
-  ' float ink=awInk(s>=.5?42.0:s>=.22?43.0:s>=.12?249.0:250.0,r);',
+  ' float ink=awInkG(s>=.5?42.0:s>=.22?43.0:s>=.12?249.0:250.0,r,G);',
   ' return vec4(vec3(1.0,.80,.42)*clamp(.42+.75*s,.42,1.0)*fl,ink);}',
 ].join('\n');
 const SKY_UNIFORMS = ['awA', 'awCam', 'awView', 'awT', 'awMet', 'awMet2', 'awAur', 'awHor', 'awGlow', 'awTop', 'awRot', 'awStars', 'awMilky', 'awFar', 'awTor', 'awTorch'];
@@ -262,6 +298,73 @@ const SKY_DRAW_REPLACE = lines(
   SKY_DRAW_FIND,
 );
 
+// "far-terrain-camera" (browserlands/camera-lab.js; 1.9.0, CAMERA.md): the camera, the telescope's mode with a
+// rectangular view. The mask's text cell (x, y) of cols x rows in the camera: [class, character]. Four corner marks one
+// cell in from the window's edges ('+' at the corner, arms of '-' and '|' about 5 % of the width and 7 % of the height),
+// everything else clear: the view is the whole window, the same rectangle the photo saves. Exported for the tests.
+const CORNER = String.raw`(x,y,cols,rows)=>{
+    const dx=x<cols/2?x:cols-1-x,dy=y<rows/2?y:rows-1-y,ax=Math.max(3,Math.round(cols*.05)),ay=Math.max(2,Math.round(rows*.07));
+    if(dx===1&&dy===1)return['scope-rim','+'];
+    if(dy===1&&dx>1&&dx<=ax)return['scope-rim','-'];
+    if(dx===1&&dy>1&&dy<=ay)return['scope-rim','|'];
+    return['scope-clear',' '];
+  }`;
+const CAM_STATE_FIND = "  let mode=0, tilt=30, tiltChosen=false, panel, mask, cleanPhoto=true, cleanPlay=false, held=new Set(), dragging=false, last=0, zone='';";
+const CAM_STATE_REPLACE = lines(
+  CAM_STATE_FIND,
+  '  // asciiwraps far-terrain (1.9.0): the camera is the telescope (mode 1) with a rectangular view (corner marks, not the',
+  "  // oval). Drawn: the shape the mask has now. Hold: when a photo began (0: none); a reset waits for it (20 s at most).",
+  '  let asciiwrapsRect=false,asciiwrapsDrawn=false,asciiwrapsHold=0,asciiwrapsPending=false;',
+  `  const asciiwrapsCorner=${CORNER};`,
+);
+const CAM_FRAME_FIND = lines(
+  '  function frame(){',
+  '    if(!mask)return;',
+);
+const CAM_FRAME_REPLACE = lines(
+  CAM_FRAME_FIND,
+  '    asciiwrapsDrawn=asciiwrapsRect;',
+);
+const CAM_CELL_FIND = '        const radius=Math.hypot((x+.5-cols/2)/(cols*.49),(y+.5-rows/2)/(rows*.49));';
+const CAM_CELL_REPLACE = lines(
+  '        if(asciiwrapsRect){const c=asciiwrapsCorner(x,y,cols,rows);if(c[0]!==previous){flush();previous=c[0];}run+=c[1];continue;}',
+  CAM_CELL_FIND,
+);
+const CAM_SHOW_FIND = '    if(mask)mask.hidden=mode!==1;';
+const CAM_SHOW_REPLACE = lines(
+  CAM_SHOW_FIND,
+  "    // asciiwraps far-terrain: the camera's hint (page.js) shows with its view.",
+  `    if(window.__asciiwrapsCamera&&!${OFF('farTerrain')})try{window.__asciiwrapsCamera.shown(mode===1&&asciiwrapsRect);}catch{}`,
+);
+const CAM_MODE_FIND = '    mode=next;window.akCameraInspect=!!mode;';
+const CAM_MODE_REPLACE = lines(
+  "    // asciiwraps far-terrain: the rectangle only while the camera is up; the mask redrawn when the shape changes.",
+  '    if(!next)asciiwrapsRect=false;',
+  '    if(next===1&&asciiwrapsDrawn!==asciiwrapsRect)frame();',
+  CAM_MODE_FIND,
+);
+const CAM_RESET_FIND = '  function reset() {if(mode)setMode(0);}';
+const CAM_RESET_REPLACE = '  function reset() {if(mode&&asciiwrapsHold&&performance.now()-asciiwrapsHold<20000){asciiwrapsPending=true;return;}if(mode)setMode(0);}';
+const CAM_UP_FIND = "    if(mode===1&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}";
+const CAM_UP_REPLACE = "    if(mode===1&&!asciiwrapsRect&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}";
+const CAM_KEY_FIND = lines(
+  '    if(mode){held.add(e.code);stopEvent(e);}',
+  '  },true);',
+);
+const CAM_KEY_REPLACE = lines(
+  "    // asciiwraps far-terrain: in the camera, its own keys (photo, scale; page.js reads their Controls bindings).",
+  `    if(mode===1&&asciiwrapsRect&&window.__asciiwrapsCamera&&!${OFF('farTerrain')}){let k=false;try{k=window.__asciiwrapsCamera.key(e);}catch{}if(k){stopEvent(e);return;}}`,
+  CAM_KEY_FIND,
+);
+const CAM_API_FIND = '    scout(on){if(on&&ready()&&!mode){setMode(1);captureScoutPointer();}else if(!on&&mode===1)reset();},';
+const CAM_API_REPLACE = lines(
+  '    scout(on){if(on&&ready()&&!mode){setMode(1);captureScoutPointer();}else if(!on&&mode===1&&!asciiwrapsRect)reset();},',
+  '    // asciiwraps far-terrain (1.9.0): the camera, as scout() with the rectangle; hold(true) while a photo is taken.',
+  `    camera(on){if(${OFF('farTerrain')})return;if(on&&ready()&&!mode){asciiwrapsRect=true;setMode(1);if(mode!==1)asciiwrapsRect=false;else captureScoutPointer();}else if(!on&&mode===1&&asciiwrapsRect)reset();},`,
+  '    cameraUp:()=>mode===1&&asciiwrapsRect,',
+  '    hold(on){asciiwrapsHold=on?performance.now()||1:0;if(!on&&asciiwrapsPending){asciiwrapsPending=false;reset();}},',
+);
+
 module.exports = [
   { id: 'far-terrain-pass', file: 'browserlands/gpu-renderer.js', edits: [{ find: FT_FIND, replace: FT_REPLACE }] },
   { id: 'far-terrain-still', file: 'browserlands/gpu-renderer.js', edits: [{ find: STILL_FIND, replace: STILL_REPLACE }] },
@@ -269,4 +372,10 @@ module.exports = [
   { id: 'far-terrain-parity', file: 'browserlands/gpu-renderer.js', edits: [{ find: PARITY_FIND, replace: PARITY_REPLACE }, { find: PARITY_READ_FIND, replace: PARITY_READ_REPLACE }] },
   { id: 'far-terrain-sky', file: 'browserlands/scene-effects.js', edits: [{ find: SKY_FIND, replace: SKY_REPLACE }, { find: SKY_PROG_FIND, replace: SKY_PROG_REPLACE },
     { find: SKY_LOC_FIND, replace: SKY_LOC_REPLACE }, { find: SKY_DRAW_FIND, replace: SKY_DRAW_REPLACE }] },
+  { id: 'far-terrain-camera', file: 'browserlands/camera-lab.js', edits: [{ find: CAM_STATE_FIND, replace: CAM_STATE_REPLACE },
+    { find: CAM_FRAME_FIND, replace: CAM_FRAME_REPLACE }, { find: CAM_CELL_FIND, replace: CAM_CELL_REPLACE }, { find: CAM_SHOW_FIND, replace: CAM_SHOW_REPLACE },
+    { find: CAM_MODE_FIND, replace: CAM_MODE_REPLACE }, { find: CAM_RESET_FIND, replace: CAM_RESET_REPLACE }, { find: CAM_UP_FIND, replace: CAM_UP_REPLACE },
+    { find: CAM_KEY_FIND, replace: CAM_KEY_REPLACE }, { find: CAM_API_FIND, replace: CAM_API_REPLACE }] },
 ];
+// For scripts/far-terrain-tests.js (not part of patches.json): the camera's mask cell.
+Object.defineProperty(module.exports, 'CORNER', { value: CORNER, enumerable: false });
