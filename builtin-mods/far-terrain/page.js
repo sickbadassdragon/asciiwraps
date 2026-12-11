@@ -213,7 +213,20 @@
    whose frame was drawn into (stats.drawnAt, set each frame the far land
    is drawn) is dropped and tried again.
 
-   window.__asciiwrapsFarTerrain: { draw, stop, stats, error }.
+   The night sky (1.8.0; SKY.md; patches.json "far-terrain-sky" on
+   browserlands/scene-effects.js): the engine draws the sky as glyph rows and
+   marks those cells in the light map; the compositor colours them by the
+   hour. From dusk, sky() (below, called by the compositor each frame; null
+   by day) hands it a dark sky: a teal airglow low down, a Milky Way (a cube
+   texture baked once while idle), stars (a cube texture of one star at most
+   per grid cell, drawn as one glyph a cell by magnitude), a shooting star now
+   and then (a schedule fixed by the clock) and, on some days, an aurora to
+   the north, all through the telescope's own camera model so they stay fixed
+   to the sky. The far land's sky fade (skyColour) ends at the night sky's
+   horizon colour as graded, so no band shows. Land, buildings and their haze
+   are the game's as before.
+
+   window.__asciiwrapsFarTerrain: { draw, stop, stats, sky, skyTest, error }.
    Off (offKey farTerrain): the patched pass does not call draw at all. */
 (() => {
   'use strict';
@@ -1956,7 +1969,19 @@ void main(){
       const env = window.Browserlands && window.Browserlands.effects && window.Browserlands.effects.environment();
       const s = env && env.skyHorizon, day = env && Number.isFinite(env.day) ? env.day : 1;
       // The engine hazes far land towards skyHorizon * mix(0.9, 1, day) (scene-effects.js): the same colour.
-      if (s && s.length === 3) { const m = (0.9 + 0.1 * day) * 255; return [s[0] * m, s[1] * m, s[2] * m]; }
+      if (s && s.length === 3) {
+        const m = 0.9 + 0.1 * day;
+        let c = [s[0] * m, s[1] * m, s[2] * m];
+        // At night (1.8.0, SKY.md) the far land fades into the night sky's horizon colour as it will show: the colour
+        // that the compositor's grade of a surface (desaturate, then the night gain) turns into it (ungraded()).
+        const n = state.skyOff ? 0 : skyNight(day);
+        if (n > 0 && Array.isArray(env.gain) && env.gain.length === 3) {
+          const cloud = +env.cloud || 0, k = 1 - 0.2 * cloud - 0.1 * (+env.storm || 0);
+          const t = ungraded(skyColours(c, cloud).hor, env.gain.map(g => g * k), Math.min(1, (+env.desaturate || 0) + 0.25 * cloud));
+          c = c.map((v, i) => v + (t[i] - v) * n);
+        }
+        return [c[0] * 255, c[1] * 255, c[2] * 255];
+      }
     } catch {}
     return [184, 212, 237];
   }
@@ -1965,7 +1990,7 @@ void main(){
     if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
     if (!state.primed) primeBuildings();
     const up = telescopeUp();
-    if (!up) { if (state.telescopeWas) { state.telescopeWas = false; view(false, state.lastBearing); } return; }
+    if (!up) { if (state.telescopeWas) { state.telescopeWas = false; state.pass = null; view(false, state.lastBearing); } return; }
     const now = performance.now();
     if (!state.telescopeWas) { state.telescopeWas = true; state.upSince = now; state.lastView = 0; }
     if (window.akZoneTransferActive) return;
@@ -1974,6 +1999,8 @@ void main(){
     stats.zone = zone;
     const heap = Module.HEAPU8.buffer, i32 = new Int32Array(heap), u32 = new Uint32Array(heap), f32 = new Float32Array(heap);
     const f = framePtr >> 2, w = i32[f], h = i32[f + 1];
+    // The pass's sample grid and centre, for the night sky's camera (sky()).
+    state.pass = { w, h, ofx: f32[f + 20], ofy: f32[f + 21] };
     ask(zone, [f32[f + 13], f32[f + 14], f32[f + 15]]);
     const L = state.layout;
     if (!i32[f + 5]) return;   // the telescope view is a perspective one
@@ -2182,9 +2209,278 @@ void main(){
     const gl = state.gl, g = state.glData;
     if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); gl.deleteProgram(g.lit); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
+    // The night sky's textures (on the compositor's context): sky() returns null from now on.
+    if (sk.gl && !sk.gl.isContextLost()) { try { if (sk.stars) sk.gl.deleteTexture(sk.stars); if (sk.milky) sk.gl.deleteTexture(sk.milky); } catch {} }
+    sk.gl = null; sk.stars = null; sk.milky = null;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();
   }
 
-  const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, error: '' };
+  // ---------------------------------------------------------------- night sky (1.8.0; SKY.md)
+  // The game's sky is the engine's: glyph rows of dithered sky above the land, marked in the light map (alpha under 120:
+  // sky, 120 to 127 sun or moon), which the compositor (browserlands/scene-effects.js) colours by the hour. patches.json
+  // "far-terrain-sky" adds a night sky to that colouring, for sky cells only: the land, buildings and characters keep the
+  // game's own look. This is the page's half: the night level, the camera, the sky's turn with the hour, the shooting
+  // stars, the aurora of the day and two cube textures (stars, Milky Way) on the compositor's own context. By day sky()
+  // returns null at once (the shader's sky branch is skipped).
+  // <sky>
+  // Pure (scripts/far-terrain-tests.js reads the block between the sky marks).
+  // Star grid cells per cube face (one star at most per cell) and Milky Way texels per face.
+  const SKY_N = 160, MILKY_N = 128;
+  // Cube faces as WebGL samples them: face f holds direction M + s S + t T, s and t from -1 to 1 along a texel row and down
+  // the rows (the shader picks faces the same way).
+  const CUBE = [[[1, 0, 0], [0, 0, -1], [0, -1, 0]], [[-1, 0, 0], [0, 0, 1], [0, -1, 0]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+    [[0, -1, 0], [1, 0, 0], [0, 0, -1]], [[0, 0, 1], [1, 0, 0], [0, -1, 0]], [[0, 0, -1], [-1, 0, 0], [0, -1, 0]]];
+  function cubeDir(f, s, t) {
+    const [M, S, T] = CUBE[f], x = M[0] + s * S[0] + t * T[0], y = M[1] + s * S[1] + t * T[1], z = M[2] + s * S[2] + t * T[2], l = Math.hypot(x, y, z);
+    return [x / l, y / l, z / l];
+  }
+  // A stable pseudo-random number in [0, 1) for integers a, b, c (the worker's hash).
+  function skyHash(a, b, c) {
+    let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
+    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  const skyStep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // The sky frame is the equatorial one (z the celestial pole, x toward right ascension 0). The galactic centre and north pole
+  // where they are in the real sky (RA 266.4, Dec -28.9; RA 192.9, Dec 27.1), so the Milky Way's core is low in the south
+  // at midnight, as seen from northern Europe in summer.
+  const eq = (ra, dec) => { const a = ra * Math.PI / 180, d = dec * Math.PI / 180; return [Math.cos(d) * Math.cos(a), Math.cos(d) * Math.sin(a), Math.sin(d)]; };
+  const GAL_C = eq(266.405, -28.936), GAL_N = eq(192.859, 27.128);
+  const GAL_Y = (() => { const [a, b] = [GAL_N, GAL_C], y = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = Math.hypot(...y); return y.map(v => v / l); })();
+  // Night strength from the game's day level (environment().day: 1 by day, 0 at night): 0 down to day 0.35 (about
+  // sunset), 1 from day 0 (the sun some 8 degrees down).
+  function skyNight(day) { return Number.isFinite(day) ? skyStep(0.35, 0, day) : 0; }
+  // One cell of the star grid (face f, column i, row j): [jitter s, jitter t, brightness, colour] bytes, all 0 for none.
+  // Brightness b codes a magnitude 8 - 9 b / 255 (-1 to 8); magnitudes as in the real sky, N(< m) ~ 10^(0.42 m), so
+  // most stars are faint and few bright; more stars near the galactic plane. Colour 0 to 255: blue-white to red.
+  function starTexel(f, i, j, n) {
+    const d = cubeDir(f, (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1), k = (f * n + i) * n + j;
+    const gb = Math.asin(Math.max(-1, Math.min(1, d[0] * GAL_N[0] + d[1] * GAL_N[1] + d[2] * GAL_N[2])));
+    if (skyHash(k, 11, 3) >= 0.6 + 0.38 * Math.exp(-gb * gb / 0.12)) return [0, 0, 0, 0];
+    const mag = Math.max(-1, 8 + Math.log10(Math.max(skyHash(k, 12, 5), 1e-9)) / 0.42);
+    return [Math.floor(256 * skyHash(k, 13, 7)), Math.floor(256 * skyHash(k, 14, 9)), Math.max(1, Math.min(255, Math.round((8 - mag) / 9 * 255))),
+      Math.floor(256 * skyHash(k, 15, 2))];
+  }
+  // Smooth 3D value noise and a few octaves of it, in [0, 1].
+  function noise3(x, y, z, seed) {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
+    const h = (a, b, c) => skyHash(a + seed * 7919, b, c);
+    const l = (a, b, t) => a + (b - a) * t;
+    return l(l(l(h(xi, yi, zi), h(xi + 1, yi, zi), u), l(h(xi, yi + 1, zi), h(xi + 1, yi + 1, zi), u), v),
+      l(l(h(xi, yi, zi + 1), h(xi + 1, yi, zi + 1), u), l(h(xi, yi + 1, zi + 1), h(xi + 1, yi + 1, zi + 1), u), v), w);
+  }
+  function fbm(d, scale, octaves, seed) {
+    let s = 0, a = 0.5, t = 0, k = scale;
+    for (let o = 0; o < octaves; o++) { s += a * noise3(d[0] * k, d[1] * k, d[2] * k, seed + o); t += a; a *= 0.5; k *= 2.03; }
+    return s / t;
+  }
+  // The Milky Way at a sky direction: [r, g, b] in 0..1 (1 the brightest of the core). A band along the galactic plane,
+  // wider and brighter toward the centre, with a warm bulge, clumpy star clouds, the dark rift along the middle from
+  // Cygnus to the centre and dust filaments elsewhere.
+  function milkyTexel(d) {
+    const gb = Math.asin(Math.max(-1, Math.min(1, d[0] * GAL_N[0] + d[1] * GAL_N[1] + d[2] * GAL_N[2])));
+    const gl = Math.atan2(d[0] * GAL_Y[0] + d[1] * GAL_Y[1] + d[2] * GAL_Y[2], d[0] * GAL_C[0] + d[1] * GAL_C[1] + d[2] * GAL_C[2]);
+    const al = Math.abs(gl), width = 0.1 + 0.1 * Math.pow(1 - al / Math.PI, 2);
+    const disc = Math.exp(-(gb / width) * (gb / width)), bulge = Math.exp(-(gl * gl + 2.5 * gb * gb) / 0.03);
+    if (disc < 0.004 && bulge < 0.004) return [0, 0, 0];
+    const clouds = fbm(d, 4, 5, 1), fine = fbm(d, 26, 3, 9), dust = fbm(d, 7, 5, 17), wave = fbm(d, 3, 3, 23) - 0.5;
+    const along = 0.3 + 0.7 * Math.pow(Math.cos(gl / 2), 2);
+    const lumpy = skyStep(0.25, 0.85, clouds);
+    let I = disc * along * (0.25 + 1.2 * lumpy) * (0.7 + 0.6 * fine) + 0.9 * bulge * (0.75 + 0.5 * clouds);
+    // The Great Rift: a dark, ragged lane just north of the plane from galactic longitude about 70 down to -10 degrees.
+    const riftB = 0.02 + 0.05 * wave, riftW = 0.025 + 0.03 * fine;
+    const rift = Math.exp(-((gb - riftB) / riftW) * ((gb - riftB) / riftW)) * skyStep(1.4, 0.5, Math.abs(gl - 0.55)) * skyStep(0.25, 0.55, dust);
+    const lanes = skyStep(0.52, 0.75, dust) * Math.exp(-(gb / (1.4 * width)) * (gb / (1.4 * width)));
+    I *= 0.62 * (1 - 0.85 * rift) * (1 - 0.6 * lanes);
+    const warm = Math.min(1, 1.5 * bulge + 0.3 * rift + 0.25 * lanes);
+    const c = [0.78 + 0.22 * warm, 0.84 - 0.04 * warm, 1 - 0.42 * warm];
+    return c.map(v => Math.max(0, Math.min(1, v * I)));
+  }
+  // The rotation from the world (x east, y north, z up) to the sky frame, for a latitude and the game's hour: the sky turns
+  // 15 degrees an hour about the pole, the galactic centre due south at midnight. Column-major, as WebGL takes a mat3.
+  function skyRotation(latDeg, hour) {
+    const p = latDeg * Math.PI / 180, lst = (266.405 + 15 * hour) * Math.PI / 180, sp = Math.sin(p), cp = Math.cos(p), sl = Math.sin(lst), cl = Math.cos(lst);
+    // world = A Rz(-lst) q: rows of W (E, N, U) in the sky frame.
+    const W = [[-sl, cl, 0], [-sp * cl, -sp * sl, cp], [cp * cl, cp * sl, sp]];
+    // R = W^T (world -> sky); column-major R is row-major W.
+    return [W[0][0], W[0][1], W[0][2], W[1][0], W[1][1], W[1][2], W[2][0], W[2][1], W[2][2]];
+  }
+  // The camera for the sky: the telescope's model (modelRows, at infinity). A view point (u, v in 0..1 of the light map,
+  // v up) looks along (fw + X rt, (Y - sin pitch) / cos pitch) with X = (u - cu) kx, Y = (v - cv) ky.
+  // cam: AK_CameraExperimentValue 0 to 6; focal: FOCAL as measured; aspect: the pass's samples across over down.
+  function skyView(cam, focal, aspect, cu = 0.5, cv = 0.5) {
+    if (!cam || !(focal > 0) || !(aspect > 0) || !Number.isFinite(cam[1]) || !Number.isFinite(cam[5])) return null;
+    const yaw = cam[5] * Math.PI / 180, th = Math.max(-85, Math.min(85, cam[1])) * Math.PI / 180;
+    return { fw: [-Math.sin(yaw), Math.cos(yaw)], sp: Math.sin(th), cp: Math.cos(th), cu, cv, kx: aspect / focal, ky: 1 / focal };
+  }
+  function skyRay(v, u, w) {
+    const X = (u - v.cu) * v.kx, Y = (w - v.cv) * v.ky, rt = [v.fw[1], -v.fw[0]];
+    const d = [v.fw[0] + X * rt[0], v.fw[1] + X * rt[1], (Y - v.sp) / v.cp], l = Math.hypot(...d);
+    return d.map(c => c / l);
+  }
+  function skyProject(v, d) {
+    const rt = [v.fw[1], -v.fw[0]], F = d[0] * v.fw[0] + d[1] * v.fw[1];
+    if (!(F > 1e-3)) return null;
+    return [v.cu + (d[0] * rt[0] + d[1] * rt[1]) / F / v.kx, v.cv + (v.sp + v.cp * d[2] / F) / v.ky];
+  }
+  // Shooting stars: time in slots of METEOR_SLOT s; a slot has one with chance METEOR_P, wholly inside it, 0.3 to 1 s long,
+  // starting 2 to 18 degrees up at any bearing and falling at up to 70 degrees from straight down, over 5 to 18 degrees of
+  // sky. All from the slot number: every frame (and every computer) sees the same one.
+  const METEOR_SLOT = 2.2, METEOR_P = 0.9;
+  function meteorOf(k) {
+    if (!Number.isFinite(k) || skyHash(k, 91, 1) >= METEOR_P) return null;
+    const dur = 0.3 + 0.7 * skyHash(k, 91, 2), t0 = k * METEOR_SLOT + skyHash(k, 91, 3) * (METEOR_SLOT - dur);
+    const br = skyHash(k, 91, 8);
+    return { k, t0, dur, az: 2 * Math.PI * skyHash(k, 91, 4), el: (2 + 16 * skyHash(k, 91, 5)) * Math.PI / 180,
+      psi: (skyHash(k, 91, 6) * 2 - 1) * 70 * Math.PI / 180, len: (5 + 13 * skyHash(k, 91, 7)) * Math.PI / 180, bright: 0.45 + 0.55 * br * br };
+  }
+  function meteorAt(t) {
+    const m = meteorOf(Math.floor(t / METEOR_SLOT));
+    return m && t >= m.t0 && t < m.t0 + m.dur ? m : null;
+  }
+  // Where a shooting star is at time t: head and tail (world directions) and brightness, or null.
+  function meteorPath(m, t) {
+    if (!m || t < m.t0 || t >= m.t0 + m.dur) return null;
+    const p = (t - m.t0) / m.dur, ce = Math.cos(m.el);
+    const s = [ce * Math.sin(m.az), ce * Math.cos(m.az), Math.sin(m.el)];
+    // Tangents at s: toward the zenith (u) and to its side (w); it moves down, turned by psi.
+    let u = [-s[2] * s[0], -s[2] * s[1], 1 - s[2] * s[2]]; const ul = Math.hypot(...u); u = u.map(c => c / ul);
+    const w = [s[1] * u[2] - s[2] * u[1], s[2] * u[0] - s[0] * u[2], s[0] * u[1] - s[1] * u[0]];
+    const mv = [0, 1, 2].map(i => -Math.cos(m.psi) * u[i] + Math.sin(m.psi) * w[i]);
+    const at = a => [0, 1, 2].map(i => s[i] * Math.cos(a) + mv[i] * Math.sin(a));
+    const a = m.len * p;
+    return { head: at(a), tail: at(Math.max(0, a - 0.35 * m.len)), b: m.bright * Math.pow(Math.sin(Math.PI * p), 0.6) };
+  }
+  // The aurora of a day (UTC day number) at a place (world y in m, north positive): most days quiet; a stable activity
+  // per day (a geomagnetic spell lasts a day or two; a game night is only 10 minutes), seen the more often and the higher
+  // the farther north in the world (south edge 0, north edge 1: lat). Returns strength 0..1, height and red share.
+  const WORLD_S = -29320, WORLD_N = 58640;
+  function auroraOf(dayKey, worldY) {
+    const lat = Math.max(0, Math.min(1, ((Number.isFinite(worldY) ? worldY : 0) - WORLD_S) / (WORLD_N - WORLD_S)));
+    const act = Math.pow(skyHash(dayKey | 0, 77, 5), 1.5), need = 0.85 - 0.6 * lat;
+    return { strength: skyStep(need, need + 0.25, act), height: 0.5 + 0.5 * act, red: skyStep(0.45, 0.9, act), lat, act };
+  }
+  // The latitude the sky is seen from: 45 degrees at the world's south edge to 60 at its north edge.
+  const skyLatitude = lat => 45 + 15 * lat;
+  // The night colours (0..1): zenith, airglow (low, teal-green) and the horizon, which meets the game's own haze colour
+  // there (h: the game's skyHorizon x 0.9 at night, the colour its haze goes to) a third of the way.
+  const SKY_TOP = [0.008, 0.011, 0.028], SKY_GLOW = [0.020, 0.043, 0.040];
+  function skyColours(h, cloud) {
+    const grey = c => { const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, k = 0.75 * (cloud || 0); return [0, 1, 2].map(i => c[i] + (l * [0.86, 0.88, 0.92][i] - c[i]) * k); };
+    const glow = grey(SKY_GLOW), top = grey(SKY_TOP);
+    const hor = [0, 1, 2].map(i => glow[i] * 1.1 * 0.7 + (h ? h[i] : glow[i]) * 0.3);
+    return { top, glow, hor };
+  }
+  // The colour far land must have so that, after the compositor's grade of a surface (desaturate by ds, then times gain g),
+  // it shows as c: (c / g - ds l) / (1 - ds), l its luma.
+  function ungraded(c, g, ds) {
+    const y = [0, 1, 2].map(i => c[i] / Math.max(g[i], 0.05)), l = y[0] * 0.299 + y[1] * 0.587 + y[2] * 0.114, k = Math.min(ds, 0.95);
+    return y.map(v => Math.max(0, Math.min(1, (v - k * l) / (1 - k))));
+  }
+  // </sky>
+  const sk = { gl: null, stars: null, milky: null, building: false, starData: null, milkyData: null, milkyFace: 0, ms: 0, frames: 0 };
+  stats.sky = { night: 0, ready: false, aurora: 0, meteor: 0, buildMs: 0, frames: 0 };
+  // The textures, built in idle time the first time the sky is wanted (stars ~20 ms, the Milky Way one face per callback).
+  function buildSky() {
+    if (sk.building) return;
+    sk.building = true;
+    const t0 = performance.now();
+    const step = () => {
+      if (state.stopped) { sk.building = false; return; }
+      const a = performance.now();
+      if (!sk.starData) {
+        const n = SKY_N, faces = [];
+        for (let f = 0; f < 6; f++) { const b = new Uint8Array(n * n * 4); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) b.set(starTexel(f, i, j, n), (j * n + i) * 4); faces.push(b); }
+        sk.starData = faces;
+      } else {
+        const n = MILKY_N, f = sk.milkyFace, b = new Uint8Array(n * n * 4);
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+          const c = milkyTexel(cubeDir(f, (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1)), o = (j * n + i) * 4;
+          b[o] = Math.round(255 * c[0]); b[o + 1] = Math.round(255 * c[1]); b[o + 2] = Math.round(255 * c[2]); b[o + 3] = 255;
+        }
+        (sk.milkyData = sk.milkyData || []).push(b); sk.milkyFace++;
+      }
+      sk.ms += performance.now() - a;
+      if (sk.milkyFace < 6) { if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 500 }); else setTimeout(step, 30); return; }
+      sk.building = false; stats.sky.buildMs = Math.round(sk.ms); stats.sky.builtIn = Math.round(performance.now() - t0);
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 500 }); else setTimeout(step, 30);
+  }
+  function cubeTexture(gl, faces, n, linear) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
+    // The compositor's context: its unpack state is put back as it was.
+    const keep = [gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_ALIGNMENT].map(k => [k, gl.getParameter(k)]);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    for (let f = 0; f < 6; f++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, faces[f]);
+    for (const [k, v] of keep) gl.pixelStorei(k, typeof v === 'boolean' ? +v : v);
+    const filter = linear ? gl.LINEAR : gl.NEAREST;
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  // The texture units the compositor's sky samplers read (it uses 0 to 7 itself; the patch sets the samplers to these).
+  const SKY_UNIT = 12;
+  const zoneY = zone => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(zone || ''); return m ? -1472 * Math.sqrt(3) / 2 * (m[3] === 'm' ? -1 : 1) * +m[4] : 0; };
+  // Called by the patched compositor each frame (browserlands/scene-effects.js finish(), before its draw): null by day,
+  // else the uniforms of the night sky. env: the effects' current state; lw, lh: the light map's cells.
+  function sky(gl, env, now, lw, lh) {
+    const n = state.stopped || state.skyOff ? 0 : skyNight(env && env.day);
+    stats.sky.night = Math.round(n * 100) / 100;
+    if (!(n > 0.001) || !gl || !(lw > 0) || !(lh > 0)) return null;
+    let cv = null;
+    try { cv = viewNow(); } catch { cv = null; }
+    const pass = state.pass, aspect = pass && pass.h > 0 ? pass.w / pass.h : lw / lh;
+    const v = cv && skyView(cv.cam, state.focal || FOCAL, aspect, pass ? pass.ofx / pass.w : 0.5, pass ? pass.ofy / pass.h : 0.5);
+    if (!v) return null;
+    if (sk.gl !== gl) { sk.gl = gl; sk.stars = null; sk.milky = null; }
+    if (!sk.starData || (sk.milkyFace < 6)) buildSky();
+    if (!sk.stars && sk.starData && sk.milkyFace >= 6 && !gl.isContextLost()) {
+      const prev = gl.getParameter(gl.ACTIVE_TEXTURE);
+      gl.activeTexture(gl.TEXTURE0 + SKY_UNIT); sk.stars = cubeTexture(gl, sk.starData, SKY_N, false);
+      gl.activeTexture(gl.TEXTURE0 + SKY_UNIT + 1); sk.milky = cubeTexture(gl, sk.milkyData, MILKY_N, true);
+      gl.activeTexture(prev);
+    }
+    const ready = !!sk.stars;
+    if (ready) {
+      gl.activeTexture(gl.TEXTURE0 + SKY_UNIT); gl.bindTexture(gl.TEXTURE_CUBE_MAP, sk.stars);
+      gl.activeTexture(gl.TEXTURE0 + SKY_UNIT + 1); gl.bindTexture(gl.TEXTURE_CUBE_MAP, sk.milky);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    const wall = Date.now() / 1000, day = Math.floor(wall / 86400), secs = wall - day * 86400;
+    const pose = cv.pose, wy = zoneY(window.ak_wsState && window.ak_wsState.currentZoneId) + (pose && Number.isFinite(pose.y) ? pose.y : 0);
+    const ov = state.skyTest || {};
+    const au = auroraOf(day, wy), aur = ov.aurora !== undefined ? ov.aurora : au.strength;
+    const cloud = Math.max(0, Math.min(1, +env.cloud || 0)), veil = 1 - skyStep(0.15, 0.7, cloud);
+    const h = env.skyHorizon && env.skyHorizon.length === 3 ? env.skyHorizon.map(c => c * (0.9 + 0.1 * env.day)) : null;
+    const col = skyColours(h, cloud);
+    // The shooting star of this moment, projected (its trail's glyph follows its slope on screen).
+    let met = [0, 0, 0, 0], met2 = [0, 0, 0, 0];
+    const m = ov.meteor ? ov.meteor(wall) : meteorPath(meteorAt(wall), wall);
+    stats.sky.meteor = 0;
+    if (m && m.b > 0.02) {
+      const a = skyProject(v, m.tail), b = skyProject(v, m.head);
+      if (a && b) {
+        const dx = (b[0] - a[0]) * lw, dy = (b[1] - a[1]) * lh, ang = Math.atan2(dy, dx) * 180 / Math.PI, s = ((ang % 180) + 180) % 180;
+        met = [a[0], a[1], b[0], b[1]];
+        met2 = [m.b, s < 22.5 || s >= 157.5 ? 45 : s < 67.5 ? 47 : s < 112.5 ? 124 : 92, m.b > 0.6 ? 42 : 43, 0];
+        if (b[0] > 0 && b[0] < 1 && b[1] > 0 && b[1] < 1 && m.head[2] > 0.008) stats.sky.meteor = 1;
+      }
+    }
+    stats.sky.ready = ready; stats.sky.aurora = Math.round(aur * n * n * 100) / 100; stats.sky.frames++;
+    return {
+      awA: [n, ready ? n : 0, ready ? n * n : 0, aur * n * n],
+      awCam: [v.fw[0], v.fw[1], v.sp, v.cp], awView: [v.cu, v.cv, v.kx, v.ky],
+      awT: [secs % 600, SKY_N, 0, veil], awMet: met, awMet2: met2,
+      awAur: [aur, au.height, Math.max(au.red, ov.red || 0), secs],
+      awHor: col.hor, awGlow: col.glow, awTop: col.top,
+      awRot: skyRotation(skyLatitude(au.lat), Number.isFinite(env.hour) ? env.hour : 0),
+    };
+  }
+
+  const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, sky, error: '',
+    // For checking (SKY.md): { off: true } no night sky, { aurora: 0..1, red: 0..1 } that aurora tonight.
+    skyTest(o) { state.skyTest = o || null; state.skyOff = !!(o && o.off); } };
 })();

@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.7.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.8.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -218,7 +218,8 @@ the game's own JavaScript loops, and are upper bounds.
   sectors in view. Since 1.5.0 also the players' buildings of the other regions, from the wiki's
   public map feed, which the app fetches (hourly at most) and bakes; since 1.6.0 at night the
   always-lit lights (lava) as small lit glyphs that fade with distance; since 1.6.1 towns stand in clearings
-  of the fake canopy; since 1.7.0 the torches likely lit (predicted, dither mode). Details of each version below.
+  of the fake canopy; since 1.7.0 the torches likely lit (predicted, dither mode); since 1.8.0 a dark
+  night sky (stars, Milky Way, shooting stars, aurora; `SKY.md`). Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
@@ -590,6 +591,36 @@ the game's own JavaScript loops, and are upper bounds.
   - **Not tested:** the real night (client clock only), other realms, a long gap with the app off
     in the world (offline tests only), the first-run look (no record), the snowfields with the
     game's own near terrain, the user's window size.
+- **Night sky (11 Dec 2026, version 1.8.0):** the user asked for a much darker sky at night (as in
+  real life, the 3D world as it is), with stars, shooting stars, an aurora and the colours of a sky
+  with no light pollution (a reference photo). Details in `builtin-mods/far-terrain/SKY.md`.
+  - **How the game draws its sky:** the engine draws sky as glyph rows and marks the cells in the
+    light map alpha (under 120 sky, 120 to 127 sun or moon, 128 to 191 its own far backdrop, 192 to
+    254 surface haze); the compositor (`browserlands/scene-effects.js`) colours sky cells from
+    `skyTop`/`skyHorizon` times the glyph's shade. The far land fades to `skyColour()` (page.js).
+  - **Built as:** new patch `far-terrain-sky` on scene-effects.js: the compositor's fragment shader
+    with four lines replaced at runtime (each found once, and compiled on its own first, else the
+    game's own shader), the sky's uniforms looked up, its two cube samplers on units 12 and 13, and
+    before the compositor's draw a call to page.js `sky()` (null by day: then the sky branch is the
+    game's own). Night sky = airglow gradient + Milky Way (baked cube texture) + stars (cube texture,
+    one per grid cell, one glyph a text cell: `*`, `+`, bullet, dot by magnitude, or a tint) + a
+    shooting star (wall-clock schedule, `-`/`/`/`|`/`\` streak) + aurora (per real UTC day, more often
+    to the north of the world), evaluated per text cell with the telescope's camera model, fixed to
+    the sky. The engine's backdrop fades into it; moon halo cells into the dark; surface haze, land
+    and buildings unchanged. `skyColour()` at night returns the colour the grade turns into the
+    night horizon colour (no band at the far land's edge). No change in the mesh pass;
+    `far-terrain-trial`, `far-terrain-parity`, clearings, lights and torches untouched.
+  - **Measured** (Dec 11, guest, fresh profile p14, region 20,-11, client clock at midnight, timer
+    queries around the compositor's draw, sky on and off every 30 frames, medians of about 600
+    frames each): telescope south 0.397 against 0.386 ms, north with an aurora 0.405 against 0.387,
+    normal view 0.389 against 0.378, day 0.378 both. Day screenshots before and after match (sky
+    average within 1 of 255). No stars over mountains or buildings in the frames taken. Shooting
+    stars in the telescope: one about every 50 s (simulated 73 an hour; in the world 4 in 2.5 min).
+    Screenshots in `asciiwraps-research/night-sky/`.
+  - **Not tested:** a real night (client clock only), a natural aurora night (forced by a test
+    switch; today's strength 0.07 at 20,-11), overcast or storm at night, moonlit nights (the moon
+    does not dim the stars), interiors, other realms or window sizes, the last unpack-state cleanup
+    in `cubeTexture` (added after the session; offline only).
 
 ## Checked and dropped
 

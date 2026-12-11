@@ -182,6 +182,93 @@ function run() {
     assert(near(torchPlace(B, 20, 20, 1300, 255), [20, 20, 1300]), 'already over the top: kept');
     assert(near(torchPlace(B, 60, 60, 1100, 255), [60, 60, 1100]), 'no column: kept');
   });
+
+  // 1.8.0: the night sky (the block between "// <sky>" and "// </sky>"; SKY.md).
+  const sa = src.indexOf('// <sky>'), sb = src.indexOf('// </sky>');
+  test('page.js has the sky block', () => assert(sa > 0 && sb > sa, 'sky marks'));
+  const K = sa > 0 && sb > sa ? new Function(src.slice(sa, sb) + '\nreturn { SKY_N, starTexel, milkyTexel, cubeDir, skyRotation, skyView, skyRay, skyProject, skyNight,' +
+    ' METEOR_SLOT, meteorOf, meteorAt, meteorPath, auroraOf, skyLatitude, skyColours, ungraded, GAL_C };')() : null;
+  test('star field: the same stars every time, a real-like spread of magnitudes and colours, more along the Milky Way', () => {
+    if (!K) throw new Error('no sky block');
+    const n = K.SKY_N, mags = [], tints = [0, 0, 0, 0, 0];
+    let inBand = 0, bandCells = 0, offBand = 0, offCells = 0;
+    for (let f = 0; f < 6; f++) for (let i = 0; i < n; i += 2) for (let j = 0; j < n; j += 2) {
+      const t = K.starTexel(f, i, j, n), u = K.starTexel(f, i, j, n);
+      assert(t.every((v, k) => v === u[k]) && t.every(v => Number.isInteger(v) && v >= 0 && v <= 255), 'stable bytes');
+      const d = K.cubeDir(f, (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1);
+      // Galactic latitude from the galactic centre's pole: near the band (|b| < 10 degrees) or far from it (> 40).
+      const gal = K.milkyTexel(d), band = gal.reduce((a, b) => a + b, 0);
+      if (band > 0.5) { bandCells++; if (t[2]) inBand++; } else if (band < 0.02) { offCells++; if (t[2]) offBand++; }
+      if (!t[2]) continue;
+      mags.push(8 - 9 * t[2] / 255);
+      tints[t[3] < 38 ? 0 : t[3] < 128 ? 1 : t[3] < 192 ? 2 : t[3] < 238 ? 3 : 4]++;
+    }
+    const below = m => mags.filter(v => v < m).length;
+    // Each magnitude about 2.6 times as many stars as the one brighter (10^0.42); few bright, many faint.
+    const r = below(6) / below(5);
+    assert(r > 2.1 && r < 3.2, 'magnitude ratio ' + r.toFixed(2));
+    assert(below(1.8) > 0 && below(1.8) < below(3.6) && below(3.6) < below(5) && below(5) < below(7), 'glyph classes in order');
+    assert(tints.every(v => v > 0.04 * mags.length), 'every colour present: ' + tints);
+    assert(bandCells > 50 && offCells > 50 && inBand / bandCells > offBand / offCells, 'denser along the band');
+  });
+  test('sky camera: a ray and its projection are the same point; straight ahead at the horizon is the pass centre at pitch 0', () => {
+    for (const cam of [[1, 8, 0, 0, 0, 0, 0.63], [1, 14, 0, 0, 0, 120, 0.63], [1, 18, 0, 0, 0, -75, 0.63]]) {
+      const v = K.skyView(cam, 28 / 15, 356 / 214);
+      for (const [u, w] of [[0.5, 0.5], [0.1, 0.9], [0.8, 0.6], [0.95, 0.99]]) {
+        const d = K.skyRay(v, u, w), q = K.skyProject(v, d);
+        assert(Math.abs(Math.hypot(...d) - 1) < 1e-9 && q && Math.abs(q[0] - u) < 1e-9 && Math.abs(q[1] - w) < 1e-9, 'round trip ' + cam + ' ' + [u, w]);
+      }
+    }
+    const v0 = K.skyView([1, 0, 0, 0, 0, 0, 0.63], 28 / 15, 1), d = K.skyRay(v0, 0.5, 0.5);
+    assert(Math.abs(d[0]) < 1e-9 && Math.abs(d[1] - 1) < 1e-9 && Math.abs(d[2]) < 1e-9, 'yaw 0 looks north: ' + d);
+    // Up on screen is up in the sky; right on screen is to the east when facing north.
+    assert(K.skyRay(v0, 0.5, 0.8)[2] > 0 && K.skyRay(v0, 0.8, 0.5)[0] > 0, 'up and right');
+  });
+  test('sky rotation: orthonormal; the galactic centre due south and low at midnight, set at noon (latitude 50)', () => {
+    const R = K.skyRotation(50, 0), col = c => [R[3 * c], R[3 * c + 1], R[3 * c + 2]];
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
+      const dot = col(a).reduce((s, x, i) => s + x * col(b)[i], 0);
+      assert(Math.abs(dot - (a === b ? 1 : 0)) < 1e-9, 'orthonormal');
+    }
+    // R maps world to sky (column-major: sky = R * world): the world direction of the galactic centre is R^T * GAL_C.
+    const world = h => { const M = K.skyRotation(50, h); return [0, 1, 2].map(i => M[3 * i] * K.GAL_C[0] + M[3 * i + 1] * K.GAL_C[1] + M[3 * i + 2] * K.GAL_C[2]); };
+    const w0 = world(0), e0 = Math.asin(w0[2]) * 180 / Math.PI;
+    assert(w0[1] < -0.9 && Math.abs(w0[0]) < 1e-6 && Math.abs(e0 - (90 - 50 - 28.936)) < 1e-6, 'midnight: ' + w0 + ' el ' + e0);
+    assert(world(12)[2] < 0, 'noon: below the horizon');
+  });
+  test('shooting stars: the same schedule every time, wholly inside their slot, 0.3 to 1 s, now and then', () => {
+    let count = 0;
+    for (let k = 0; k < 2000; k++) {
+      const m = K.meteorOf(k), m2 = K.meteorOf(k);
+      assert(JSON.stringify(m) === JSON.stringify(m2), 'stable');
+      if (!m) continue;
+      count++;
+      assert(m.dur >= 0.3 && m.dur <= 1 && m.t0 >= k * K.METEOR_SLOT - 1e-9 && m.t0 + m.dur <= (k + 1) * K.METEOR_SLOT + 1e-9, 'in its slot');
+      const mid = K.meteorPath(m, m.t0 + m.dur / 2);
+      assert(mid && mid.b > 0 && mid.head[2] < Math.sin(m.el) + 1e-9, 'falls');
+      assert(K.meteorAt(m.t0 + m.dur / 2) !== null, 'found by time');
+      assert(K.meteorAt(m.t0 + m.dur + 1e-6) === null, 'over after its duration');
+    }
+    assert(count > 1000 && count < 2000, 'most slots have one: ' + count);
+    assert(K.meteorAt(-5) === null || K.meteorAt(-5).k < 0, 'before 0');
+  });
+  test('aurora: stable per day, more often and stronger to the north; night level 0 by day, 1 at night', () => {
+    let south = 0, north = 0;
+    for (let d = 20000; d < 20400; d++) {
+      const s = K.auroraOf(d, -29320), n = K.auroraOf(d, 58640);
+      assert(JSON.stringify(s) === JSON.stringify(K.auroraOf(d, -29320)), 'stable');
+      assert(n.strength >= s.strength && s.strength >= 0 && n.strength <= 1, 'north at least as strong');
+      if (s.strength > 0.05) south++; if (n.strength > 0.05) north++;
+    }
+    assert(north > south && north > 100 && south < 60, 'nights with aurora, north ' + north + ' south ' + south);
+    assert(K.skyLatitude(0) === 45 && K.skyLatitude(1) === 60, 'latitudes');
+    assert(K.skyNight(1) === 0 && K.skyNight(0.35) === 0 && K.skyNight(0) === 1 && K.skyNight(NaN) === 0, 'night level');
+  });
+  test('far land at night fades to the colour that the grade turns into the sky horizon colour', () => {
+    const g = [0.425, 0.493, 0.68], ds = 0.3, target = K.skyColours([0.08, 0.10, 0.20], 0).hor, c = K.ungraded(target, g, ds);
+    const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, back = c.map((v, i) => (v + (l - v) * ds) * g[i]);
+    assert(back.every((v, i) => Math.abs(v - target[i]) < 1e-6), 'graded back: ' + back + ' vs ' + target);
+  });
   return results;
 }
 

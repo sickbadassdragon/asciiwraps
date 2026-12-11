@@ -140,9 +140,117 @@ const PARITY_READ_REPLACE = lines(
   '      if (asciiwrapsFarLand(asciiwrapsAsked)) { setTimeout(checkTerrain, 5000); return; }',
 );
 
+// "far-terrain-sky" (browserlands/scene-effects.js; 1.8.0, SKY.md): the night sky. The engine draws the sky as glyph rows
+// (dithered, with its own clouds) and marks those cells in the light map (alpha under 120; 120 to 127 the sun or moon);
+// the compositor colours them by the hour (skyTop, skyHorizon times the glyph's shade). At night the sky cells now take
+// a dark sky instead, fading in from sunset (page.js sky(): its night level, 0 by day): darker toward the zenith, a
+// teal-green airglow low down, meeting the game's own haze colour at the horizon; the Milky Way, the stars (one glyph a
+// cell: '*', '+', bullet, dot, or a faint tint), a shooting star now and then and, some days, an aurora to the north. All
+// fixed to the sky through the telescope's own camera model (page.js skyView), evaluated once per text cell (so it
+// keeps the game's cell grid), the engine's dither kept as texture. The unloaded backdrop (alpha 128 to 191) fades into
+// that sky instead of into the old horizon colour, and the moon's halo cells into the dark. Land, buildings, characters
+// and their haze are untouched (the surface branch is not changed). By day (and with the mod off or page.js missing)
+// the uniforms say 0 and the shader's sky branch is the game's own. The sky shader is first compiled on its own: if it
+// does not compile, the game's own shader is used.
+const SKY_GLSL = [
+  'uniform vec4 awA,awCam,awView,awT,awMet,awMet2,awAur;uniform vec3 awHor,awGlow,awTop;uniform mat3 awRot;uniform samplerCube awStars,awMilky;',
+  // The world direction (x east, y north, z up) of a point of the light map (page.js skyRay) and back (skyProject).
+  'vec3 awRay(vec2 p){vec2 rt=vec2(awCam.y,-awCam.x);return normalize(vec3(awCam.xy+(p.x-awView.x)*awView.z*rt,((p.y-awView.y)*awView.w-awCam.z)/awCam.w));}',
+  'vec2 awProj(vec3 d){vec2 rt=vec2(awCam.y,-awCam.x);float F=dot(d.xy,awCam.xy);if(F<1e-3)return vec2(-9.0);return vec2(awView.x+dot(d.xy,rt)/F/awView.z,awView.y+(awCam.z+awCam.w*d.z/F)/awView.w);}',
+  // The night colour by elevation (radians): the horizon colour, the airglow by 2.5 degrees, toward the zenith colour above.
+  'vec3 awBase(float e){float d=max(degrees(e),0.0);return mix(mix(awHor,awGlow,smoothstep(0.0,2.5,d)),awTop,1.0-exp(-max(d-2.0,0.0)/7.0));}',
+  'float awInk(float code,vec2 r){return snowReady?texture2D(snowFont,(vec2(mod(code,16.0),floor(code/16.0))+r)/16.0).r:step(length(r-.5),.2);}',
+  'vec3 awStarRGB(float a){return a<.15?vec3(.66,.77,1.0):a<.5?vec3(.93,.96,1.0):a<.75?vec3(1.0,.93,.8):a<.93?vec3(1.0,.79,.56):vec3(1.0,.63,.46);}',
+  // Aurora curtains toward the north: green from a wavy lower edge, purple-red above, rays drifting slowly.
+  'vec3 awAurora(vec3 dw,float e){float az=atan(dw.x,dw.y),w=1.0-smoothstep(.75,1.35,abs(az));if(w<=0.0)return vec3(0.0);',
+  ' float t=awAur.w,d=degrees(e),base=1.2+awAur.y*(1.4+.9*sin(az*2.3+t*.021)+.6*sin(az*5.3-t*.034+1.7)),h=d-base;if(h<-1.0)return vec3(0.0);',
+  ' float r1=.5+.5*sin(az*31.0+t*.07+3.0*sin(az*4.0-t*.03)),r2=.5+.5*sin(az*71.0-t*.13+1.3+2.0*sin(az*9.0+t*.05));',
+  ' float rays=.2+.8*r1*r1*r1*(.35+.65*r2*r2),top=4.0+7.0*awAur.y;',
+  ' float g=smoothstep(-.5,.3,h)*exp(-max(h,0.0)/(.45*top)),red=smoothstep(.3*top,.9*top,h)*exp(-max(h-top,0.0)/top)*(.25+.75*awAur.z);',
+  ' return (vec3(.10,.95,.42)*g+vec3(.62,.14,.50)*red)*rays*w*(.8+.2*sin(t*.31+az*3.0))*.42;}',
+  // The night sky of a pixel p of a sky cell (ls: the light map's cells; shade: the engine's glyph there).
+  'vec3 awNight(vec2 p,vec2 ls,float shade){',
+  ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;vec3 dw=awRay((cell+.5)/ls),ds=awRot*dw;float e=asin(clamp(dw.z,-1.0,1.0));',
+  ' float am=min(1.0/(sin(max(e,0.0))+.035),28.0)-1.0,ext=exp(-.055*am),veil=awT.w;',
+  ' vec3 col=awBase(e);',
+  ' if(awA.z>.001)col+=textureCube(awMilky,ds).rgb*.3*awA.z*ext*veil;',
+  ' if(awA.w>.001)col+=awAurora(dw,e)*awA.w*veil;',
+  ' col*=mix(1.0,clamp(shade/.68,.55,1.7)/1.05,.45);',
+  ' float ink=0.0;vec3 inkC=vec3(0.0);',
+  ' if(awA.y>.001&&e>.004){',
+  '  float N=awT.y,best=9.0,tint=0.0,seed=0.0;vec3 a3=abs(ds),M,S,T;',
+  '  if(a3.x>=a3.y&&a3.x>=a3.z){M=vec3(sign(ds.x),0.0,0.0);S=vec3(0.0,0.0,-M.x);T=vec3(0.0,-1.0,0.0);}',
+  '  else if(a3.y>=a3.z){M=vec3(0.0,sign(ds.y),0.0);S=vec3(1.0,0.0,0.0);T=vec3(0.0,0.0,M.y);}',
+  '  else{M=vec3(0.0,0.0,sign(ds.z));S=vec3(M.z,0.0,0.0);T=vec3(0.0,-1.0,0.0);}',
+  '  vec2 g=floor((vec2(dot(ds,S),dot(ds,T))/dot(ds,M)+1.0)*.5*N);',
+  '  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){',
+  '   vec2 c=g+vec2(float(i),float(j));if(c.x<0.0||c.y<0.0||c.x>=N||c.y>=N)continue;',
+  '   vec2 q=(c+.5)/N*2.0-1.0;vec4 s=textureCube(awStars,M+q.x*S+q.y*T);float mg=8.0-9.0*s.b;if(s.b<.002||mg>=best)continue;',
+  '   q=(c+.1+.8*s.rg)/N*2.0-1.0;if(floor(awProj(normalize(M+q.x*S+q.y*T)*awRot)*ls)!=cell)continue;',
+  '   best=mg;tint=s.a;seed=s.r*7.0+s.g*13.0;}',
+  '  best+=.06*am;vec3 rgb=awStarRGB(tint)*awA.y*veil;',
+  '  float tw=1.0+(.1+.2*min(am/8.0,1.0))*sin(awT.x*(4.0+7.0*fract(seed))+seed*6.283);',
+  '  if(best<7.0){ink=awInk(best<1.8?42.0:best<3.6?43.0:best<5.0?249.0:250.0,r);inkC=rgb*clamp(.95*pow(10.0,-.1*(best-1.0)),.22,1.0)*tw;}}',
+  // The shooting star: a streak of glyphs along its path on screen ('-', '/', '|' or backslash by its slope), '*' or '+' at the head.
+  ' if(awMet2.x>.001&&e>.004){vec2 a=awMet.xy*ls,b=awMet.zw*ls,c=cell+.5,ab=b-a;float s=clamp(dot(c-a,ab)/max(dot(ab,ab),1e-4),0.0,1.0);',
+  '  if(length(a+ab*s-c)<.5){float head=step(length(b-c),.5),m=awInk(head>.5?awMet2.z:awMet2.y,r),k=awMet2.x*(.35+.65*s)*veil;',
+  '   if(m*k>ink*dot(inkC,vec3(.333))){ink=m;inkC=vec3(.88,.93,1.0)*k;}}}',
+  ' return mix(col,inkC,ink);}',
+].join('\n');
+const SKY_UNIFORMS = ['awA', 'awCam', 'awView', 'awT', 'awMet', 'awMet2', 'awAur', 'awHor', 'awGlow', 'awTop', 'awRot', 'awStars', 'awMilky'];
+// The game's shader lines the sky changes (each must be in it once, or the game's shader is kept as it is).
+const SKY_EDITS = [
+  ['    void main(){', SKY_GLSL + '\n    void main(){'],
+  ['        color=mix(color,sky*clamp(shade/.68,.55,1.7),open);',
+    '        color=mix(color,awA.x>.001?mix(sky*clamp(shade/.68,.55,1.7),awNight(lightUV,lightSize,shade),awA.x):sky*clamp(shade/.68,.55,1.7),open);'],
+  ['        color=mix(color,mix(skyHorizon*1.15,skyBody*1.12,core)*clamp(shade/.8,.8,1.25),open);',
+    '        color=mix(color,mix(mix(skyHorizon*1.15,awHor*1.6,awA.x),skyBody*1.12,core)*clamp(shade/.8,.8,1.25),open);'],
+  // The backdrop at night: nearly all the way into the sky behind it, a little darker (a far range's silhouette).
+  ['        color=mix(color,skyHorizon*mix(.9,1.0,day),far*far*(3.0-2.0*far)*amount*open);',
+    '        float awW=far*far*(3.0-2.0*far)*amount;vec3 awTo=skyHorizon*mix(.9,1.0,day);' +
+    'if(!surface&&awA.x>.001){awTo=mix(awTo,awBase(asin(clamp(awRay((floor(lightUV*lightSize)+.5)/lightSize).z,-1.0,1.0)))*.6,awA.x);awW=mix(awW,max(awW,.9),awA.x);}' +
+    'color=mix(color,awTo,awW*open);'],
+];
+const SKY_FIND = '  function texture(){const t=gl.createTexture();';
+const SKY_REPLACE = lines(
+  "  // asciiwraps far-terrain: the night sky (patches.src.js far-terrain-sky; page.js sky()). The game's fragment shader with",
+  "  // the sky's lines, if every one is there once and it compiles; else the game's own.",
+  `  const asciiwrapsSkyGlsl=${JSON.stringify(SKY_EDITS)};`,
+  '  let asciiwrapsSkyU=null;',
+  '  function asciiwrapsFragment(g){',
+  `    if(${OFF('farTerrain')})return fragment;`,
+  "    let src=fragment;for(const [a,b] of asciiwrapsSkyGlsl){if(src.split(a).length!==2){console.info('[debug] far-terrain sky: the game shader changed, sky left as it is');return fragment;}src=src.replace(a,()=>b);}",
+  '    const s=g.createShader(g.FRAGMENT_SHADER);g.shaderSource(s,src);g.compileShader(s);const ok=g.getShaderParameter(s,g.COMPILE_STATUS);',
+  "    if(!ok)console.warn('[debug] far-terrain sky shader: '+g.getShaderInfoLog(s));g.deleteShader(s);return ok?src:fragment;",
+  '  }',
+  SKY_FIND,
+);
+const SKY_PROG_FIND = '[gl.FRAGMENT_SHADER,fragment]]){';
+const SKY_PROG_REPLACE = '[gl.FRAGMENT_SHADER,asciiwrapsFragment(gl)]]){';
+const SKY_LOC_FIND = "'snowFont','snowReady'].map(k=>[k,gl.getUniformLocation(program,k)]));";
+const SKY_LOC_REPLACE = lines(
+  SKY_LOC_FIND,
+  '      // asciiwraps far-terrain: the sky\'s uniforms (none: the game\'s shader); its cube samplers on units 12 and 13, never one of the game\'s 2D units.',
+  `      asciiwrapsSkyU=gl.getUniformLocation(program,'awA')?Object.fromEntries(${JSON.stringify(SKY_UNIFORMS)}.map(k=>[k,gl.getUniformLocation(program,k)])):null;`,
+  '      if(asciiwrapsSkyU){const p=gl.getParameter(gl.CURRENT_PROGRAM);gl.useProgram(program);gl.uniform1i(asciiwrapsSkyU.awStars,12);gl.uniform1i(asciiwrapsSkyU.awMilky,13);gl.uniform4f(asciiwrapsSkyU.awA,0,0,0,0);gl.useProgram(p);}',
+);
+const SKY_DRAW_FIND = '    gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.enableVertexAttribArray(0);gl.drawArrays(gl.TRIANGLE_FAN,0,4);';
+const SKY_DRAW_REPLACE = lines(
+  '    // asciiwraps far-terrain: the night sky\'s uniforms (page.js sky(): null by day, then the sky branch is the game\'s own).',
+  '    if(asciiwrapsSkyU){',
+  '      let k=null;const ft=window.__asciiwrapsFarTerrain;',
+  `      if(!${OFF('farTerrain')}&&ft&&ft.sky&&current.active&&!current.interior)try{k=ft.sky(gl,current,now,gpuLight?gpuLight.width:Math.max(1,lightWidth),gpuLight?gpuLight.height:Math.max(1,lightHeight));}catch(e){k=null;ft.error=String(e&&e.message||e);}`,
+  '      const u=asciiwrapsSkyU;gl.uniform4fv(u.awA,k?k.awA:[0,0,0,0]);',
+  "      if(k){for(const n of ['awCam','awView','awT','awMet','awMet2','awAur'])gl.uniform4fv(u[n],k[n]);for(const n of ['awHor','awGlow','awTop'])gl.uniform3fv(u[n],k[n]);gl.uniformMatrix3fv(u.awRot,false,k.awRot);if(k.awA[1]>0)loadSnowFont();}",
+  '    }',
+  SKY_DRAW_FIND,
+);
+
 module.exports = [
   { id: 'far-terrain-pass', file: 'browserlands/gpu-renderer.js', edits: [{ find: FT_FIND, replace: FT_REPLACE }] },
   { id: 'far-terrain-still', file: 'browserlands/gpu-renderer.js', edits: [{ find: STILL_FIND, replace: STILL_REPLACE }] },
   { id: 'far-terrain-trial', file: 'browserlands/gpu-renderer.js', edits: [{ find: DONE_FIND, replace: DONE_REPLACE }, { find: TRIAL_FIND, replace: TRIAL_REPLACE }] },
   { id: 'far-terrain-parity', file: 'browserlands/gpu-renderer.js', edits: [{ find: PARITY_FIND, replace: PARITY_REPLACE }, { find: PARITY_READ_FIND, replace: PARITY_READ_REPLACE }] },
+  { id: 'far-terrain-sky', file: 'browserlands/scene-effects.js', edits: [{ find: SKY_FIND, replace: SKY_REPLACE }, { find: SKY_PROG_FIND, replace: SKY_PROG_REPLACE },
+    { find: SKY_LOC_FIND, replace: SKY_LOC_REPLACE }, { find: SKY_DRAW_FIND, replace: SKY_DRAW_REPLACE }] },
 ];
