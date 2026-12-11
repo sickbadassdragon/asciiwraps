@@ -20,7 +20,7 @@ You need Windows (64-bit) and [Node.js](https://nodejs.org/) 22 or newer.
 2. Double-click `build.bat`.
 
 The first run downloads the build tools, which takes a few minutes. The result is
-`dist\Asciilands-Desktop-2.2.0-win-x64.zip`, with its checksum in `dist\SHA256SUMS.txt`. Unzip it
+`dist\Asciilands-Desktop-2.2.1-win-x64.zip`, with its checksum in `dist\SHA256SUMS.txt`. Unzip it
 anywhere and start `Asciilands Desktop.exe`.
 
 `build.bat --copy-to-documents` also puts a copy of the zip in your Documents folder.

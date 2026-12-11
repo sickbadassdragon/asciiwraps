@@ -1,7 +1,7 @@
 {
   "name": "asciilands-desktop",
   "productName": "Asciilands Desktop",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Desktop window for the Asciilands web game, with performance optimizations.",
   "main": "src/main.js",
   "private": true,
