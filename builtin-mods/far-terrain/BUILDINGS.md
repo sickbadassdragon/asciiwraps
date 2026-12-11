@@ -317,10 +317,10 @@ against it on the EU feed: the same 588 torches, kinds and brightnesses):**
   569,941 bytes; the record went on from the earlier feeds (1,966 torches,
   4 new since 00:32).
 
-**Drawing (page.js):** through the light path (one `POINTS` sample a light,
-forced '*' / '+' / tint, night level, air and sky fade, the stable dither),
-the strength times brightness / 255, and for a face torch times the facing
-falloff, in the vertex shader per point:
+**Drawing (page.js):** through the light path's vertex shader (one `POINTS`
+sample a light, night level, air and sky fade, the stable dither), the
+strength times brightness / 255, and for a face torch times the facing
+falloff, per point:
 
     d = dot(normalize(eye.xy - light.xy), (-sin yaw, cos yaw))
     visible = sqrt(clamp((d + 0.17365) x 0.85204, 0, 1))      // gone past 100 degrees
@@ -394,6 +394,33 @@ off in the same frame), the Hearth Alder Snowfields peak, bearing 175, night,
 EU feed of Dec 11 00:32 with the two-feed record (the v2 preview's inputs):
 pitch 8 19 ('*' 7, '+' 9, tint 3), the v2 preview 21 (6, 12, 3); pitch 10 25
 (10, 11, 4), the preview 27 (9, 15, 3). Region 20,-11, bearing 30: 1.
+
+**As warm stars (1.8.1):** until 1.8.0 a torch was a forced '*' / '+' glyph
+in the game's samples like lava, and the game's light pass blooms a forced
+glyph's cell and the eight around it after dark (gpu-light.js `bloomCell`,
+which the compositor shows at the raw, day-bright colour): each torch was a
+lit 3 x 3 block, a bonfire. Now only lava goes into the game's samples (a lava
+field glowing as a block reads right). Torches go, with the same vertex shader
+and the same depth test (`GREATER`, not writing depth), into a mask: an RGBA8
+target of the pass's size with the pass's own depth renderbuffer attached
+(`torchMask`, `TORCH_FS`: red = strength). It is read into a pixel buffer with
+a fence and taken when the fence has passed (`torchPoll`; a direct read cost
+0.6 to 1 ms more a pass, a second round trip beside the engine's), kept per
+light-map cell (`torchCells`, tested) and uploaded to the compositor
+(`torchSky`, unit 11, only when it changed), which draws the cell's glyph over
+the finished cell (patch `far-terrain-sky`, `awTorchInk`): '*' from strength
+0.5, '+' from 0.22 (the old forced-glyph steps), bullet from 0.12, dot below,
+in (1, 0.80, 0.42) times 0.42 + 0.75 s, a slow flicker of two sines a cell
+(+-11 % at most). A moving camera's torches trail the land by about a frame.
+
+Measured (Dec 11, guest, client clock at midnight, Hearth Alder Snowfields
+peak bearing 175 by the camera override, old and new torch path every 30
+frames by a test-only switch, about 595 passes each): 22 torch cells; the
+mod's draw GPU median 0.139 -> 0.163 ms; the compositor's draw 0.94 -> 0.93
+ms; the pass's CPU time (far-terrain's draw plus the engine's readback)
+median 4.2 -> 4.2 ms, mean 4.50 -> 4.73 (the wait moves from the engine's
+readback into the mask's read); frame interval the same (33.4 ms, a busy
+machine).
 
 ## Not covered
 

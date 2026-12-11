@@ -153,7 +153,7 @@ const PARITY_READ_REPLACE = lines(
 // the uniforms say 0 and the shader's sky branch is the game's own. The sky shader is first compiled on its own: if it
 // does not compile, the game's own shader is used.
 const SKY_GLSL = [
-  'uniform vec4 awA,awCam,awView,awT,awMet,awMet2,awAur;uniform vec3 awHor,awGlow,awTop;uniform mat3 awRot;uniform samplerCube awStars,awMilky;',
+  'uniform vec4 awA,awCam,awView,awT,awMet,awMet2,awAur;uniform vec3 awHor,awGlow,awTop;uniform mat3 awRot;uniform samplerCube awStars,awMilky;uniform float awFar;uniform vec4 awTor;uniform sampler2D awTorch;',
   // The world direction (x east, y north, z up) of a point of the light map (page.js skyRay) and back (skyProject).
   'vec3 awRay(vec2 p){vec2 rt=vec2(awCam.y,-awCam.x);return normalize(vec3(awCam.xy+(p.x-awView.x)*awView.z*rt,((p.y-awView.y)*awView.w-awCam.z)/awCam.w));}',
   'vec2 awProj(vec3 d){vec2 rt=vec2(awCam.y,-awCam.x);float F=dot(d.xy,awCam.xy);if(F<1e-3)return vec2(-9.0);return vec2(awView.x+dot(d.xy,rt)/F/awView.z,awView.y+(awCam.z+awCam.w*d.z/F)/awView.w);}',
@@ -196,8 +196,17 @@ const SKY_GLSL = [
   '  if(length(a+ab*s-c)<.5){float head=step(length(b-c),.5),m=awInk(head>.5?awMet2.z:awMet2.y,r),k=awMet2.x*(.35+.65*s)*veil;',
   '   if(m*k>ink*dot(inkC,vec3(.333))){ink=m;inkC=vec3(.88,.93,1.0)*k;}}}',
   ' return mix(col,inkC,ink);}',
+  // The far torches (1.8.1; page.js torchMask): a cell's strength s from the mask; its glyph by s as a star's by magnitude
+  // ('*' from 0.5 and '+' from 0.22 as the game's forced glyphs were, then bullet from 0.12, then dot), warm, brighter with
+  // s, a slow flicker (two sines a cell); 0 where no torch.
+  'vec4 awTorchInk(vec2 p,vec2 ls){',
+  ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;float s=texture2D(awTorch,(cell+.5)/ls).r;if(s<.02)return vec4(0.0);',
+  ' float h=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.547),t=awTor.y;',
+  ' float fl=1.0+.07*sin(t*(1.3+1.4*h)+h*6.283)+.04*sin(t*(3.1+2.0*h)+h*17.0);',
+  ' float ink=awInk(s>=.5?42.0:s>=.22?43.0:s>=.12?249.0:250.0,r);',
+  ' return vec4(vec3(1.0,.80,.42)*clamp(.42+.75*s,.42,1.0)*fl,ink);}',
 ].join('\n');
-const SKY_UNIFORMS = ['awA', 'awCam', 'awView', 'awT', 'awMet', 'awMet2', 'awAur', 'awHor', 'awGlow', 'awTop', 'awRot', 'awStars', 'awMilky'];
+const SKY_UNIFORMS = ['awA', 'awCam', 'awView', 'awT', 'awMet', 'awMet2', 'awAur', 'awHor', 'awGlow', 'awTop', 'awRot', 'awStars', 'awMilky', 'awFar', 'awTor', 'awTorch'];
 // The game's shader lines the sky changes (each must be in it once, or the game's shader is kept as it is).
 const SKY_EDITS = [
   ['    void main(){', SKY_GLSL + '\n    void main(){'],
@@ -205,11 +214,17 @@ const SKY_EDITS = [
     '        color=mix(color,awA.x>.001?mix(sky*clamp(shade/.68,.55,1.7),awNight(lightUV,lightSize,shade),awA.x):sky*clamp(shade/.68,.55,1.7),open);'],
   ['        color=mix(color,mix(skyHorizon*1.15,skyBody*1.12,core)*clamp(shade/.8,.8,1.25),open);',
     '        color=mix(color,mix(mix(skyHorizon*1.15,awHor*1.6,awA.x),skyBody*1.12,core)*clamp(shade/.8,.8,1.25),open);'],
-  // The backdrop at night: nearly all the way into the sky behind it, a little darker (a far range's silhouette).
+  // The backdrop at night: nearly all the way into the sky behind it, a little darker (a far range's silhouette); with
+  // the far land drawn (awFar, 1.8.1) wholly the night sky, stars and all (the engine's dither of its silhouette left out).
   ['        color=mix(color,skyHorizon*mix(.9,1.0,day),far*far*(3.0-2.0*far)*amount*open);',
     '        float awW=far*far*(3.0-2.0*far)*amount;vec3 awTo=skyHorizon*mix(.9,1.0,day);' +
-    'if(!surface&&awA.x>.001){awTo=mix(awTo,awBase(asin(clamp(awRay((floor(lightUV*lightSize)+.5)/lightSize).z,-1.0,1.0)))*.6,awA.x);awW=mix(awW,max(awW,.9),awA.x);}' +
+    'if(!surface&&awA.x>.001){awTo=mix(awTo,awFar>.5?awNight(lightUV,lightSize,.714):awBase(asin(clamp(awRay((floor(lightUV*lightSize)+.5)/lightSize).z,-1.0,1.0)))*.6,awA.x);' +
+    'awW=mix(awW,max(awW,awFar>.5?1.0:.9),awA.x);}' +
     'color=mix(color,awTo,awW*open);'],
+  // The far torches (1.8.1): their glyphs over the finished cell, before the game's plant bloom; the cell stays as it was.
+  ['      // Glyph-plant blooms (light map blue) keep their own colour after dark.',
+    '      if(awTor.x>.5&&inside>.5){vec4 awK=awTorchInk(lightUV,lightSize);color=mix(color,awK.rgb,awK.a*open);}\n' +
+    '      // Glyph-plant blooms (light map blue) keep their own colour after dark.'],
 ];
 const SKY_FIND = '  function texture(){const t=gl.createTexture();';
 const SKY_REPLACE = lines(
@@ -232,7 +247,7 @@ const SKY_LOC_REPLACE = lines(
   SKY_LOC_FIND,
   '      // asciiwraps far-terrain: the sky\'s uniforms (none: the game\'s shader); its cube samplers on units 12 and 13, never one of the game\'s 2D units.',
   `      asciiwrapsSkyU=gl.getUniformLocation(program,'awA')?Object.fromEntries(${JSON.stringify(SKY_UNIFORMS)}.map(k=>[k,gl.getUniformLocation(program,k)])):null;`,
-  '      if(asciiwrapsSkyU){const p=gl.getParameter(gl.CURRENT_PROGRAM);gl.useProgram(program);gl.uniform1i(asciiwrapsSkyU.awStars,12);gl.uniform1i(asciiwrapsSkyU.awMilky,13);gl.uniform4f(asciiwrapsSkyU.awA,0,0,0,0);gl.useProgram(p);}',
+  '      if(asciiwrapsSkyU){const p=gl.getParameter(gl.CURRENT_PROGRAM);gl.useProgram(program);gl.uniform1i(asciiwrapsSkyU.awStars,12);gl.uniform1i(asciiwrapsSkyU.awMilky,13);gl.uniform1i(asciiwrapsSkyU.awTorch,11);gl.uniform4f(asciiwrapsSkyU.awA,0,0,0,0);gl.uniform4f(asciiwrapsSkyU.awTor,0,0,0,0);gl.useProgram(p);}',
 );
 const SKY_DRAW_FIND = '    gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.enableVertexAttribArray(0);gl.drawArrays(gl.TRIANGLE_FAN,0,4);';
 const SKY_DRAW_REPLACE = lines(
@@ -240,8 +255,9 @@ const SKY_DRAW_REPLACE = lines(
   '    if(asciiwrapsSkyU){',
   '      let k=null;const ft=window.__asciiwrapsFarTerrain;',
   `      if(!${OFF('farTerrain')}&&ft&&ft.sky&&current.active&&!current.interior)try{k=ft.sky(gl,current,now,gpuLight?gpuLight.width:Math.max(1,lightWidth),gpuLight?gpuLight.height:Math.max(1,lightHeight));}catch(e){k=null;ft.error=String(e&&e.message||e);}`,
-  '      const u=asciiwrapsSkyU;gl.uniform4fv(u.awA,k?k.awA:[0,0,0,0]);',
-  "      if(k){for(const n of ['awCam','awView','awT','awMet','awMet2','awAur'])gl.uniform4fv(u[n],k[n]);for(const n of ['awHor','awGlow','awTop'])gl.uniform3fv(u[n],k[n]);gl.uniformMatrix3fv(u.awRot,false,k.awRot);if(k.awA[1]>0)loadSnowFont();}",
+  '      const u=asciiwrapsSkyU;gl.uniform4fv(u.awA,k?k.awA:[0,0,0,0]);gl.uniform4fv(u.awTor,k&&k.awTor?k.awTor:[0,0,0,0]);',
+  "      if(k&&k.awCam){for(const n of ['awCam','awView','awT','awMet','awMet2','awAur'])gl.uniform4fv(u[n],k[n]);for(const n of ['awHor','awGlow','awTop'])gl.uniform3fv(u[n],k[n]);gl.uniformMatrix3fv(u.awRot,false,k.awRot);gl.uniform1f(u.awFar,k.awFar||0);}",
+  '      if(k&&(k.awA[1]>0||k.awTor&&k.awTor[0]>0))loadSnowFont();',
   '    }',
   SKY_DRAW_FIND,
 );

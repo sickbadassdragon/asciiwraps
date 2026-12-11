@@ -226,7 +226,36 @@
    horizon colour as graded, so no band shows. Land, buildings and their haze
    are the game's as before.
 
-   window.__asciiwrapsFarTerrain: { draw, stop, stats, sky, skyTest, error }.
+   No walls around the island (1.8.1): from a mountain at night the open sea
+   ended in a dark band with flat-topped shapes all round, like walls or a
+   range ringing the island. Two causes, both measured (1.5.1 to 1.7.0
+   render alike, 1.8.0 not; by day all alike): (1) the far land is cut where
+   it is wholly sky colour (60 km), so between the sea's end and the horizon
+   (0.6 degrees from 630 m) the game's own backdrop showed, its stand-in for
+   unloaded land (light map alpha 128 to 191); (2) 1.8.0 turned that
+   backdrop at night into a silhouette at 0.6 of the night sky, so it stood
+   dark against the sky and the sea's lighter edge. Now the sea plane reaches
+   2,000 km (its edge under a tenth of a degree below the horizon) and is
+   not cut at the fade, and with the far land drawn (sky() awFar) the
+   backdrop is the night sky itself, stars and all. With the telescope down
+   (no far land) the backdrop is the 1.8.0 silhouette; by day nothing
+   changes.
+
+   Torches as warm stars (1.8.1): a torch was written into the game's
+   samples as a forced glyph, and the game's light pass blooms such a cell
+   and the eight around it at night (gpu-light.js bloomCell), keeping that
+   block at day brightness: a bonfire. Torches now go, with the same depth
+   test against the pass's own depth buffer, into a mask of their own
+   (torchMask: an RGBA8 target sharing the pass's depth, read into a pixel
+   buffer and taken when its fence has passed, so nothing waits), per cell
+   (torchCells); the compositor draws each cell's glyph like a star's,
+   '*', '+', bullet or dot by strength, warm, with a slow flicker, over the
+   dark cell. Lava stays as it was (a glowing field reads right as a lit
+   block). The night factor, distance fade, facing falloff, dither and
+   placement are the same vertex shader as before.
+
+   window.__asciiwrapsFarTerrain: { draw, stop, stats, sky, skyTest, error }
+   (stats.sky.far: the backdrop is sky; stats.torchCells: far torch cells).
    Off (offKey farTerrain): the patched pass does not call draw at all. */
 (() => {
   'use strict';
@@ -260,11 +289,13 @@
     camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0,
     lights: 0, torchLights: 0, lightsUploaded: 0, lightCalls: 0, drawnLights: 0, night: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
-    idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
+    idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0, tm: null, torch: null, torchBuf: null, torchSerial: 0 };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
     const HEX = 736, HEX_R = 849.87, N = 129, SP = 16, HALF = 1024, SQ = 1024, R_MAX = 60000, SECTORS = 32, VB = 24;
+    // The sea plane's half size (m): from 4 km up its edge is 0.1 degrees under the horizon, under a sample.
+    const SEA_E = 2000000;
     // Nearest distance (m) below which a region gets that grid step (in 16 m points).
     const LODS = [[1500, 1], [3500, 2], [7500, 4], [15000, 8], [Infinity, 16]];
     const WATER_RGB = [64, 116, 150];
@@ -640,11 +671,13 @@
       });
       return out;
     }
-    // The sea: one plane at the water level, 150 km each way, drawn last (land, also land at the
-    // water level, wins). Discarded inside the game's own map like everything else.
+    // The sea: one plane at the water level, SEA_E each way, drawn last (land, also land at the
+    // water level, wins). Discarded inside the game's own map like everything else. It reaches
+    // (nearly) to the horizon and, unlike land, is not cut at FADE_TO (1.8.1: from a mountain the
+    // gap between its old 60 km end and the horizon showed the game's backdrop, a dark band).
     function seaPlane(p) {
       const out = new ArrayBuffer(4 * VB), f = new Float32Array(out), u8 = new Uint8Array(out), u16 = new Uint16Array(out);
-      const E = 150000;
+      const E = SEA_E;
       [[-E, -E], [E, -E], [E, E], [-E, E]].forEach(([dx, dy], v) => {
         const o = v * VB;
         f[o / 4] = p.ox + dx; f[o / 4 + 1] = p.oy + dy; f[o / 4 + 2] = p.sea;
@@ -1471,7 +1504,9 @@ void main(){
  // and the last stretch to u_fade.y goes all the way to the sky, so no edge ever shows.
  float fade=1.0-exp(-max(L-te,0.0)/u_fade.x);
  fade=max(fade,smoothstep(0.75*u_fade.y,u_fade.y,L));
- if(fade>0.985)discard;
+ // Land and trees go where they are wholly sky colour; the sea goes on to the horizon in that
+ // colour (1.8.1), so open water, not the game's backdrop, meets the sky.
+ if(fade>0.985${land ? '&&!u_sea' : ''})discard;
  ivec2 p=ivec2(gl_FragCoord.xy);
 ${land ? ` vec3 rgb=v_rgb,n=v_n;float dif;uint lit;
  if(u_sea){dif=v_dif;lit=uint(v_lit);}
@@ -1636,7 +1671,7 @@ void main(){
 precision highp float;precision highp int;
 in vec3 a_l0;in uvec4 a_l1;
 uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
-uniform vec2 u_eye;uniform vec2 u_fade;uniform float u_night;
+uniform vec2 u_eye;uniform vec2 u_fade;uniform float u_night;uniform float u_tor;
 out float v_h;out vec2 v_xy;out vec3 v_rgb;out float v_s;out float v_fog;
 const vec3 LC[2]=vec3[2](${LIGHT_RGB.map(c => `vec3(${c.map(v => v.toFixed(1)).join(',')})`).join(',')});
 void main(){
@@ -1653,6 +1688,8 @@ void main(){
  v_h=zb;v_xy=xy;v_rgb=LC[min(int(a_l1.x&15u),1)];v_s=s;gl_PointSize=1.0;
  // Alpha as a stable dither: a share of the lights (by each one's own hash) goes as the strength falls.
  float keep=0.2+0.8*smoothstep(${LIGHT_MIN.toFixed(3)},0.8,s);
+ // 1.8.1: lava (u_tor 0) into the game's samples, torches (u_tor 1) into the torch mask (TORCH_FS).
+ if(((a_l1.x&15u)==0u)!=(u_tor>0.5))s=0.0;
  if(s<${LIGHT_MIN.toFixed(3)}||float(a_l1.y)>=keep*256.0||!(dist>0.0)){gl_Position=vec4(2.0,2.0,2.0,1.0);v_fog=0.0;return;}
  float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,zb,1.0));
  float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
@@ -1672,29 +1709,47 @@ void main(){
  o=uvec4(c.r|(c.g<<5u)|(c.b<<10u)|(255u<<16u)|((0x09u|bits)<<24u),floatBitsToUint(v_h),255u,floatBitsToUint(v_fog));
  gl_FragDepth=depthAt(v_h,p.y);}`;
 
+  // Torches as distant stars (1.8.1): a torch is not written into the game's samples (a forced glyph there blooms its cell
+  // and the eight around it at night, gpu-light.js bloomCell, and keeps that whole block at day brightness: a bonfire on
+  // a hill). The same points go, with the same depth test against the pass's depth (not writing it), into a mask of the
+  // pass's sample grid (torchMask: red = strength); the patched compositor (patches.json "far-terrain-sky") draws each
+  // marked cell's glyph in torch colour over the dark cell, by strength '*', '+', bullet, dot, with a slow flicker.
+  const TORCH_FS = depth => `#version 300 es
+precision highp float;precision highp int;
+in float v_h;in vec2 v_xy;in vec3 v_rgb;in float v_s;in float v_fog;
+out vec4 o;${depth}
+void main(){
+ if(abs(v_xy.x)<1024.0&&abs(v_xy.y)<1024.0)discard;
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ o=vec4(clamp(v_s,1.0/255.0,1.0),0.0,0.0,1.0);
+ gl_FragDepth=depthAt(v_h,p.y);}`;
+
   // Starts the compiles and links (terrain, trees, buildings and lights); finishGl checks them (it waits if they are not done).
   function setupGl(gl, depth) {
-    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), lit: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {},
-      lu: {}, la: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
-    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)], [g.lit, LIGHT_VS(), LIGHT_FS(depth)]]) {
+    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), lit: gl.createProgram(), tor: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {},
+      lu: {}, la: {}, ou: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
+    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)], [g.lit, LIGHT_VS(), LIGHT_FS(depth)], [g.tor, LIGHT_VS(), TORCH_FS(depth)]]) {
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const sh = gl.createShader(type);
         gl.shaderSource(sh, src); gl.compileShader(sh);
         gl.attachShader(prog, sh); g.sh.push(sh);
       }
+      // The lights' two programs share one vertex array: the same attribute locations.
+      if (prog === g.lit || prog === g.tor) { gl.bindAttribLocation(prog, 0, 'a_l0'); gl.bindAttribLocation(prog, 1, 'a_l1'); }
       gl.linkProgram(prog);
     }
     return g;
   }
   function finishGl(gl, g) {
-    for (const prog of [g.prog, g.tree, g.bld, g.lit]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    for (const prog of [g.prog, g.tree, g.bld, g.lit, g.tor]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = g.sh.map(sh => gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(sh)).join(' ');
       throw Error(log.trim() ? 'far-terrain shader: ' + log : 'far-terrain link: ' + gl.getProgramInfoLog(prog));
     }
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
     for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); g.bu[name] = gl.getUniformLocation(g.bld, name); g.lu[name] = gl.getUniformLocation(g.lit, name); }
-    g.lu.u_night = gl.getUniformLocation(g.lit, 'u_night');
+    g.lu.u_night = gl.getUniformLocation(g.lit, 'u_night'); g.lu.u_tor = gl.getUniformLocation(g.lit, 'u_tor');
+    for (const name of [...UNIFORMS, 'u_night', 'u_tor']) g.ou[name] = gl.getUniformLocation(g.tor, name);
     for (const name of ['a_p', 'a_c', 'a_n', 'a_l', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
     // The detail textures sit on a unit the game never uses (it uses 0 to 5).
     gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.uniform1i(g.u.u_ntx, NOISE_UNIT); gl.useProgram(null);
@@ -1938,7 +1993,7 @@ void main(){
     if (!state.glData) { state.glData = setupGl(gl, state.depth); idle(); return; }
     const g = state.glData;
     if (!g.ready) {
-      if (g.par && ![g.prog, g.tree, g.bld, g.lit].every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
+      if (g.par && ![g.prog, g.tree, g.bld, g.lit, g.tor].every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
       if (!program(gl)) return;
     }
     const L = state.layout;
@@ -1956,6 +2011,12 @@ void main(){
     if (state.redrawTimer) return;
     const wait = Math.max(0, REDRAW_MS - (performance.now() - state.lastRedraw));
     state.redrawTimer = setTimeout(() => { state.redrawTimer = 0; if (telescopeUp()) redraw(); }, wait);
+  }
+  // The far land is in the frame: the telescope is up and the far land has been drawn since it went up (with the
+  // camera still the engine keeps that frame).
+  function farShown() {
+    const L = state.layout;
+    return !!(state.telescopeWas && telescopeUp() && L && L.ready && stats.drawnAt >= state.upSince && stats.zone === L.zone);
   }
   // One fresh frame from the engine (camera still), see the top.
   function redraw() {
@@ -2082,7 +2143,8 @@ void main(){
     // The lights only after dark (by day nothing is drawn: no draw call at all).
     const night = nightLevel();
     stats.night = Math.round(night * 100) / 100;
-    if (night > 0 && L.bl && L.bl.lights.gpu && L.bl.lights.upl) drawLights(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky, night);
+    if (!(night > 0 && L.bl && L.bl.lights.gpu && L.bl.lights.upl)) dropTorches();
+    else drawLights(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky, night);
     if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
   }
   // The uniforms the trees' and the buildings' programs share with the land's (u: that program's locations).
@@ -2154,15 +2216,129 @@ void main(){
         if (last && last[0] + last[1] === first) last[1] += count; else ranges.push([first, count]);
       }
     });
-    if (!ranges.length) return;
+    if (!ranges.length) { dropTorches(); return; }
+    // Lava into the game's samples (forced glyphs, the game's bloom), as before.
     gl.useProgram(g.lit);
     common(gl, g.lu, L, p, size, f32, i32, f, sky);
-    gl.uniform1f(g.lu.u_night, night);
+    gl.uniform1f(g.lu.u_night, night); gl.uniform1f(g.lu.u_tor, 0);
     gl.bindVertexArray(LT.gpu.vao);
     let calls = 0, drawn = 0;
     for (const [first, count] of ranges) { gl.drawArrays(gl.POINTS, first, count); calls++; drawn += count; }
+    // Torches into the torch mask (1.8.1).
+    calls += torchMask(gl, g, L, p, ranges, size, f32, i32, f, sky, night);
     gl.bindVertexArray(null);
     stats.lightCalls = calls; stats.drawnLights = drawn;
+  }
+  // The torch mask (1.8.1, TORCH_FS): an RGBA8 target of the pass's size with the pass's own depth buffer attached, so the
+  // torches are hidden by the land, buildings and trees in front exactly as a sample in the pass would be; read back after
+  // the draw (the engine reads the pass back right after this anyway) and kept per light-map cell (the glyph fit's 2 x 2
+  // samples from sample 2: gpu-glyphs.js) for the compositor. Returns the draw calls.
+  function torchMask(gl, g, L, p, ranges, size, f32, i32, f, sky, night) {
+    const w = size[0], h = size[1], T = state.tm;
+    const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    if (!T || T.gl !== gl || T.w !== w || T.h !== h || T.src !== fb) {
+      freeTorchMask(gl);
+      const kind = gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+      const depthObj = kind === gl.NONE ? null : gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+      if (!depthObj) { dropTorches(); return 0; }
+      const unit = gl.getParameter(gl.ACTIVE_TEXTURE);
+      gl.activeTexture(gl.TEXTURE0 + TEX_UNIT - 1);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(unit);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      if (kind === gl.RENDERBUFFER) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthObj);
+      else gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthObj, 0);
+      const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      state.tm = { gl, w, h, src: fb, tex, fbo, ok, px: new Uint8Array(w * h * 4) };
+      if (!ok) { api.error = 'torch mask: framebuffer incomplete'; dropTorches(); return 0; }
+    }
+    const M = state.tm;
+    if (!M.ok) { dropTorches(); return 0; }
+    // The last mask's read, if it is in (else it is dropped: this one is newer).
+    torchPoll();
+    if (M.fence) { gl.deleteSync(M.fence); M.fence = null; }
+    const box = gl.getParameter(gl.SCISSOR_BOX), x0 = box[0], y0 = box[1], bw = box[2], bh = box[3];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, M.fbo);
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);   // inside the scissor box: the only part read
+    gl.depthMask(false);
+    gl.useProgram(g.tor);
+    common(gl, g.ou, L, p, size, f32, i32, f, sky);
+    gl.uniform1f(g.ou.u_night, night); gl.uniform1f(g.ou.u_tor, 1);
+    let calls = 0;
+    for (const [first, count] of ranges) { gl.drawArrays(gl.POINTS, first, count); calls++; }
+    gl.depthMask(true);
+    // Read into a pixel buffer, not to the page: no wait for the GPU here (a direct read added about 0.6 to 1 ms a pass:
+    // a second round trip beside the engine's own). torchPoll takes it once its fence has passed: at the next frame of
+    // the compositor or the next pass, so a moving camera's torches trail the land by about a frame.
+    if (bw > 0 && bh > 0) {
+      if (!M.pbo) { M.pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, M.pbo); gl.bufferData(gl.PIXEL_PACK_BUFFER, M.w * M.h * 4, gl.STREAM_READ); }
+      else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, M.pbo);
+      gl.readPixels(x0, y0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      M.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      M.box = [x0, y0, bw, bh];
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    return calls;
+  }
+  // Takes the torch mask's read once it is in: per cell the strongest torch in its 2 x 2 samples (cell c covers samples
+  // 2 + 2c and 3 + 2c), into state.torch.
+  function torchPoll() {
+    const M = state.tm;
+    if (!M || !M.fence) return;
+    const gl = M.gl;
+    if (gl.isContextLost()) { M.fence = null; return; }
+    const a = performance.now();
+    if (gl.clientWaitSync(M.fence, 0, 0) === gl.TIMEOUT_EXPIRED) return;
+    gl.deleteSync(M.fence); M.fence = null;
+    const [x0, y0, bw, bh] = M.box, px = M.px.subarray(0, bw * bh * 4);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, M.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const cw = Math.max(1, (M.w - 4) >> 1), ch = Math.max(1, (M.h - 4) >> 1);
+    let t = state.torchBuf;
+    if (!t || t.cw !== cw || t.ch !== ch) t = state.torchBuf = { cw, ch, cells: new Uint8Array(cw * ch), serial: 0, count: 0 };
+    const count = torchCells(new Uint32Array(px.buffer, 0, bw * bh), M.box, t.cells, cw, ch);
+    t.count = count; t.serial = ++state.torchSerial;
+    state.torch = count ? t : null;
+    stats.torchCells = count; stats.torchPollMs = performance.now() - a;
+  }
+  // <torchCells>
+  // The torch mask's samples (RGBA8 words, red the low byte: the strength) of the box [x0, y0, bw, bh] of the pass, into
+  // cells (cw x ch, cleared first): per cell the strongest of its 2 x 2 samples (cell c covers samples 2 + 2c, 3 + 2c, as
+  // the glyph fit's: gpu-glyphs.js); samples outside the cells are left out. Returns the cells with a torch.
+  function torchCells(p32, box, cells, cw, ch) {
+    const x0 = box[0], y0 = box[1], bw = box[2];
+    cells.fill(0);
+    let count = 0;
+    for (let i = 0; i < p32.length; i++) {
+      const v = p32[i] & 255;
+      if (!v) continue;   // nearly all
+      const y = (i / bw) | 0, cx = (i - y * bw + x0 - 2) >> 1, cy = (y + y0 - 2) >> 1;
+      if (cx < 0 || cx >= cw || cy < 0 || cy >= ch) continue;
+      const k = cy * cw + cx;
+      if (!cells[k]) count++;
+      if (v > cells[k]) cells[k] = v;
+    }
+    return count;
+  }
+  // </torchCells>
+  // No torches this pass (day, none in view): none shown, and a read still on its way is dropped.
+  function dropTorches() {
+    state.torch = null; stats.torchCells = 0;
+    const M = state.tm;
+    if (M && M.fence) { try { M.gl.deleteSync(M.fence); } catch {} M.fence = null; }
+  }
+  function freeTorchMask(gl) {
+    const M = state.tm;
+    state.tm = null; state.torch = null; state.torchBuf = null;
+    if (M && M.gl === gl && !gl.isContextLost()) { try { gl.deleteFramebuffer(M.fbo); gl.deleteTexture(M.tex); if (M.pbo) gl.deleteBuffer(M.pbo); if (M.fence) gl.deleteSync(M.fence); } catch {} }
   }
   // The trees: the bearing sectors whose stretch of the tree ring is in view from the eye, in runs.
   function drawTrees(gl, g, L, p, ac, half, size, f32, i32, f, sky) {
@@ -2207,11 +2383,13 @@ void main(){
     state.worker = null; state.asked = ''; state.layout = null;
     if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); gl.deleteProgram(g.lit); if (g.noiseTex) gl.deleteTexture(g.noiseTex); } catch {} }
+    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); gl.deleteProgram(g.lit); gl.deleteProgram(g.tor); if (g.noiseTex) gl.deleteTexture(g.noiseTex); freeTorchMask(gl); } catch {} }
     state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
     // The night sky's textures (on the compositor's context): sky() returns null from now on.
     if (sk.gl && !sk.gl.isContextLost()) { try { if (sk.stars) sk.gl.deleteTexture(sk.stars); if (sk.milky) sk.gl.deleteTexture(sk.milky); } catch {} }
     sk.gl = null; sk.stars = null; sk.milky = null;
+    if (tk.gl && tk.tex && !tk.gl.isContextLost()) { try { tk.gl.deleteTexture(tk.tex); } catch {} }
+    tk.gl = null; tk.tex = null;
     // The far land goes at once, also with the camera still.
     if (shown) redraw();
   }
@@ -2421,20 +2599,49 @@ void main(){
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return t;
   }
-  // The texture units the compositor's sky samplers read (it uses 0 to 7 itself; the patch sets the samplers to these).
-  const SKY_UNIT = 12;
+  // The texture units the compositor's sky samplers read (it uses 0 to 7 itself; the patch sets the samplers to these),
+  // and the torch mask's (1.8.1).
+  const SKY_UNIT = 12, TORCH_UNIT = 11;
+  // The torches of the last pass for the compositor (1.8.1): the mask's cells as a LUMINANCE texture on its context (on
+  // TORCH_UNIT), uploaded when a pass made a new one; [1, seconds, cells across, cells down] or null (none in view, the
+  // telescope down, the far land not drawn, or the mask's grid not the light map's).
+  const tk = { gl: null, tex: null, serial: -1 };
+  function torchSky(gl, lw, lh) {
+    torchPoll();
+    const t = state.torch;
+    if (!t || !t.count || !farShown() || t.cw !== lw || t.ch !== lh || gl.isContextLost()) { stats.torchGrid = t ? t.cw + 'x' + t.ch + '/' + lw + 'x' + lh : ''; return null; }
+    const prev = gl.getParameter(gl.ACTIVE_TEXTURE);
+    gl.activeTexture(gl.TEXTURE0 + TORCH_UNIT);
+    if (tk.gl !== gl || !tk.tex) { tk.gl = gl; tk.tex = gl.createTexture(); tk.serial = -1; gl.bindTexture(gl.TEXTURE_2D, tk.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); }
+    else gl.bindTexture(gl.TEXTURE_2D, tk.tex);
+    if (tk.serial !== t.serial) {
+      // The compositor's context: its unpack state is put back as it was.
+      const keep = [gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_ALIGNMENT].map(k => [k, gl.getParameter(k)]);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, t.cw, t.ch, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, t.cells);
+      for (const [k, v] of keep) gl.pixelStorei(k, typeof v === 'boolean' ? +v : v);
+      tk.serial = t.serial;
+    }
+    gl.activeTexture(prev);
+    stats.torchGrid = t.cw + 'x' + t.ch;
+    return [1, (Date.now() / 1000) % 600, t.cw, t.ch];
+  }
   const zoneY = zone => { const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(zone || ''); return m ? -1472 * Math.sqrt(3) / 2 * (m[3] === 'm' ? -1 : 1) * +m[4] : 0; };
   // Called by the patched compositor each frame (browserlands/scene-effects.js finish(), before its draw): null by day,
   // else the uniforms of the night sky. env: the effects' current state; lw, lh: the light map's cells.
   function sky(gl, env, now, lw, lh) {
     const n = state.stopped || state.skyOff ? 0 : skyNight(env && env.day);
     stats.sky.night = Math.round(n * 100) / 100;
-    if (!(n > 0.001) || !gl || !(lw > 0) || !(lh > 0)) return null;
+    const tor = gl && lw > 0 && lh > 0 ? torchSky(gl, lw, lh) : null;
+    const none = tor ? { awA: [0, 0, 0, 0], awTor: tor } : null;
+    if (!(n > 0.001) || !gl || !(lw > 0) || !(lh > 0)) return none;
     let cv = null;
     try { cv = viewNow(); } catch { cv = null; }
     const pass = state.pass, aspect = pass && pass.h > 0 ? pass.w / pass.h : lw / lh;
     const v = cv && skyView(cv.cam, state.focal || FOCAL, aspect, pass ? pass.ofx / pass.w : 0.5, pass ? pass.ofy / pass.h : 0.5);
-    if (!v) return null;
+    if (!v) return none;
     if (sk.gl !== gl) { sk.gl = gl; sk.stars = null; sk.milky = null; }
     if (!sk.starData || (sk.milkyFace < 6)) buildSky();
     if (!sk.stars && sk.starData && sk.milkyFace >= 6 && !gl.isContextLost()) {
@@ -2470,7 +2677,12 @@ void main(){
       }
     }
     stats.sky.ready = ready; stats.sky.aurora = Math.round(aur * n * n * 100) / 100; stats.sky.frames++;
+    // 1.8.1: with the far land drawn (telescope up), the game's backdrop (its stand-in for unloaded land, alpha 128 to
+    // 191) is all sky: the real land is drawn, and over open sea the stand-in stood as dark walls around the island.
+    const far = farShown() ? 1 : 0;
+    stats.sky.far = far;
     return {
+      awFar: far, awTor: tor || [0, 0, 0, 0],
       awA: [n, ready ? n : 0, ready ? n * n : 0, aur * n * n],
       awCam: [v.fw[0], v.fw[1], v.sp, v.cp], awView: [v.cu, v.cv, v.kx, v.ky],
       awT: [secs % 600, SKY_N, 0, veil], awMet: met, awMet2: met2,

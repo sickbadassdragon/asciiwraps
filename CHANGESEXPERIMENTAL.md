@@ -238,7 +238,7 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.8.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.8.1):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -249,7 +249,9 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   public map feed, which the app fetches (hourly at most) and bakes; since 1.6.0 at night the
   always-lit lights (lava) as small lit glyphs that fade with distance; since 1.6.1 towns stand in clearings
   of the fake canopy; since 1.7.0 the torches likely lit (predicted, dither mode); since 1.8.0 a dark
-  night sky (stars, Milky Way, shooting stars, aurora; `SKY.md`). Details of each version below.
+  night sky (stars, Milky Way, shooting stars, aurora; `SKY.md`); since 1.8.1 no dark walls round the
+  island from a mountain at night, and far torches glow as warm star-like glyphs, not lit blocks.
+  Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
@@ -651,6 +653,49 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
     switch; today's strength 0.07 at 20,-11), overcast or storm at night, moonlit nights (the moon
     does not dim the stars), interiors, other realms or window sizes, the last unpack-state cleanup
     in `cubeTexture` (added after the session; offline only).
+- **No walls round the island; torches as warm stars (11 Dec 2026, version 1.8.1):** the user, testing
+  1.8.0: the sky looks great, but from a mountain the whole island seemed surrounded by giant stone
+  walls or mountains. Then: far torches should look like small stars, not a big fire; the glyph
+  should glow, not a lit background.
+  - **Bisect (measured):** the same views (spawn 20,-11 bearing 262, and the Hearth Alder Snowfields
+    peak, 630 m, bearing 285 by the test camera override) at midnight and noon (client clock), for
+    1.5.1, 1.6.0, 1.6.1, 1.7.0 and 1.8.0 injected in turn: by day all alike; at night 1.5.1 to 1.7.0
+    alike, 1.8.0 not. **Introduced in 1.8.0** (`far-terrain-sky`).
+  - **Cause:** (1) the far land is cut where it is wholly sky colour (60 km; the sea plane reached
+    only 150 km), so from high up the strip between the sea's end and the horizon (0.6 degrees from
+    630 m) showed the engine's own backdrop, its stand-in for unloaded land (light map alpha 128 to
+    191, flat-topped shapes); (2) 1.8.0 drew that backdrop at night as a silhouette at 0.6 of the
+    night sky, weight 0.9 or more, so it stood dark against the sky and the sea's lighter last
+    stretch. From the peak (mean RGB of pixel rows): 1.8.0 a band at (7, 10, 14) over rows 234 to
+    270, the sea from row 276; 1.8.1 the sky smooth down to the sea at row 258.
+  - **Fix:** the sea plane reaches 2,000 km each way (`SEA_E`; its edge under 0.1 degrees below the
+    horizon from 4 km up) and is not cut at the fade (it goes on in sky colour); with the far land
+    drawn (`sky()` `awFar`, `stats.sky.far`) backdrop cells are the night sky itself (stars and
+    all), weight 1. Telescope down: the 1.8.0 silhouette, as before. By day nothing changes (the
+    pale backdrop ranges by day are the game's own, in every version since before 1.5.1). Coasts and
+    land unchanged.
+  - **Torches:** a torch was a forced '*' / '+' glyph in the game's samples, and the game's light
+    pass blooms such a cell and its eight neighbours after dark (`gpu-light.js` `bloomCell`; the
+    compositor keeps them day-bright): a 3 x 3 lit block, a bonfire. Now only lava goes there (kept:
+    a lava field glowing as a block reads right). Torches go, with the same vertex shader (night
+    level, distance fade, facing falloff, dither, placement) and the same depth test against the
+    pass's own depth renderbuffer, into a mask of their own (RGBA8, `torchMask`), read through a
+    pixel buffer and fence (`torchPoll`, no wait; a direct read cost 0.6 to 1 ms more a pass), per
+    cell (`torchCells`, tested), and the compositor (`far-terrain-sky`, `awTorchInk`) draws the
+    glyph over the dark cell: '*' from strength 0.5, '+' from 0.22, bullet from 0.12, dot below, warm
+    (1, 0.80, 0.42), a slow flicker of two sines (at most +-11 %). Also at dusk, over the game's
+    own sky. A moving camera's torches trail the land by about a frame.
+  - **Measured** (Dec 11, guest, fresh profile p15, client clock at midnight, snowfields bearing
+    175, old and new torch path every 30 frames by a test-only switch, about 595 passes each): 22
+    torch cells (spawn bearing 30: 1); the mod's draw GPU median 0.139 -> 0.163 ms; compositor 0.94
+    -> 0.93; pass CPU (the mod's draw plus the engine's readback) median 4.2 -> 4.2, mean 4.50 ->
+    4.73; frame interval 33.4 both. The 1.8.0 `cubeTexture` unpack cleanup checked in the world:
+    the compositor's unpack state the same before and after the sky's first build, no GL error.
+    The patched shader compiled (no fallback warning). Screenshots (bisect grid, before and after,
+    horizon crop, torches) in `asciiwraps-research/horizon-walls/`.
+  - **Not tested:** a real high spot in the world (only the camera override; the highest ground
+    within 800 m of spawn is 125 m and was not walked to), a real night (client clock only), other
+    realms or window sizes, overcast nights.
 
 ## Checked and dropped
 

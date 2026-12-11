@@ -1,4 +1,4 @@
-# The night sky (far-terrain 1.8.0)
+# The night sky (far-terrain 1.8.0, 1.8.1)
 
 ## How the game draws its sky
 
@@ -29,6 +29,15 @@ Patch `far-terrain-sky` (patches.src.js) on scene-effects.js:
   silhouette. Surface haze, land, buildings and characters are untouched.
 - page.js `skyColour()` at night returns the colour the grade turns into the night horizon colour
   (`ungraded()`), so the far land's fade meets the sky without a band.
+- 1.8.1: with the far land drawn (telescope up; `awFar`, `stats.sky.far`) backdrop cells are the
+  night sky itself (`awNight`, stars and all, the engine's dither of its silhouette left out). The
+  backdrop is the engine's stand-in for unloaded land; with the far land drawn it stands only over
+  ground the far land shows or over open sea, and as a dark silhouette it ringed the island like
+  walls from a mountain (the user's report). The far sea also reaches the horizon now (page.js
+  `SEA_E`). With the telescope down the backdrop is the 1.8.0 silhouette.
+- 1.8.1: the far torches' glyphs (BUILDINGS.md, Torches, as warm stars): `awTor`, the mask on unit
+  11, drawn over the finished cell before the game's plant bloom, also from dusk while the sky is
+  still the game's (then `awA` is 0).
 
 ## The effects
 
@@ -76,6 +85,13 @@ around the compositor's draw, sky on and off every 30 frames, about 600 frames e
 south 0.397 against 0.386 ms (+0.011), north with an aurora 0.405 against 0.387 (+0.017), normal
 view 0.389 against 0.378 (+0.011), by day 0.378 both. Build: stars about 30 ms, Milky Way about 70 ms
 in idle callbacks, one face each; 2 cube textures, about 1 MB of GPU memory.
+
+The walls (1.8.1), measured: the same views (spawn bearing 262, the snowfields peak bearing 285 by
+the camera override) by night and day for 1.5.1, 1.6.0, 1.6.1, 1.7.0, 1.8.0: by day all alike, by
+night 1.5.1 to 1.7.0 alike (the backdrop a pale band), 1.8.0 a dark band from the sea's end up to
+the backdrop's flat tops. From the peak (pixel rows, mean RGB): 1.8.0 sea's end at row 276, the
+band 234 to 270 at (7, 10, 14) under sky at (8, 13, 17); 1.8.1 sea to row 258, the sky above it
+smooth (9, 15, 20 down to the sea).
 
 Offline tests: `scripts/far-terrain-tests.js` (star field stable and its magnitude, colour and band
 spread; the sky camera's ray and projection; the sky rotation; the shooting-star schedule; the

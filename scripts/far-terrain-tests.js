@@ -269,6 +269,39 @@ function run() {
     const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, back = c.map((v, i) => (v + (l - v) * ds) * g[i]);
     assert(back.every((v, i) => Math.abs(v - target[i]) < 1e-6), 'graded back: ' + back + ' vs ' + target);
   });
+  // 1.8.1: the far torches' mask, per cell (the block between "// <torchCells>" and "// </torchCells>").
+  const ca = src.indexOf('// <torchCells>'), cb = src.indexOf('// </torchCells>');
+  const torchCells = ca > 0 && cb > ca ? new Function(src.slice(ca, cb) + '\nreturn torchCells;')() : null;
+  test('torch mask: the strongest of a cell\'s 2 x 2 samples from sample 2, inside the cells only, in the read box', () => {
+    assert(torchCells, 'torchCells block in page.js');
+    const W = 12, H = 10, cw = (W - 4) >> 1, ch = (H - 4) >> 1, px = new Uint32Array(W * H), at = (x, y, v) => { px[y * W + x] = v | 0xff000000; };
+    at(2, 2, 40); at(3, 3, 200); at(3, 2, 90);   // cell (0, 0): 200
+    at(9, 7, 30);                                 // cell (3, 2)
+    at(1, 5, 255); at(10, 5, 255); at(5, 9, 255); // outside the cells (border samples)
+    px[4 * W + 6] = 0xff00ff00;                   // green only: no torch
+    const cells = new Uint8Array(cw * ch).fill(7);
+    assert(torchCells(px, [0, 0, W, H], cells, cw, ch) === 2, 'two cells');
+    assert(cells[0] === 200 && cells[2 * cw + 3] === 30, 'strongest per cell: ' + Array.from(cells));
+    assert(cells.reduce((a, v) => a + (v ? 1 : 0), 0) === 2, 'cleared first, nothing else');
+    // A read box (the pass's scissor): its samples sit at the box's offset in the pass.
+    const box = [4, 3, 6, 5], sub = new Uint32Array(6 * 5);
+    sub[1 * 6 + 2] = 0x0000ff80;                  // pass sample (6, 4): cell (2, 1)
+    assert(torchCells(sub, box, cells, cw, ch) === 1 && cells[1 * cw + 2] === 0x80, 'box offset');
+  });
+  // 1.8.1: the night sky patch's backdrop rule and the far torches' glyphs; the sea plane's reach.
+  test('sky patch: backdrop all sky with the far land; torches drawn over the cell; the sea reaches the horizon', () => {
+    const sky = require('../builtin-mods/far-terrain/patches.src.js').find(p => p.id === 'far-terrain-sky');
+    const m = /asciiwrapsSkyGlsl=(\[.*\]);/.exec(sky.edits[0].replace), edits = JSON.parse(m[1]);
+    const all = edits.map(e => e[1]).join('\n');
+    assert(/awFar>\.5\?awNight\(lightUV,lightSize,\.714\)/.test(all) && /awFar>\.5\?1\.0:\.9/.test(all), 'backdrop rule');
+    assert(/awTorchInk\(lightUV,lightSize\)/.test(all) && /s>=\.5\?42\.0:s>=\.22\?43\.0:s>=\.12\?249\.0:250\.0/.test(all), 'torch glyphs');
+    assert(edits[edits.length - 1][1].endsWith(edits[edits.length - 1][0]), 'the torch lines go before the game\'s bloom line, which stays');
+    const E = /const SEA_E = (\d+);/.exec(src);
+    assert(E && +E[1] >= 1e6, 'sea plane at least 1000 km each way');
+    // From 4 km up (the highest peaks), the plane's edge is under 0.15 degrees below the horizon.
+    assert(Math.atan2(4000, +E[1]) * 180 / Math.PI < 0.15, 'edge near the horizon');
+    assert(/if\(fade>0\.985\$\{land \? '&&!u_sea' : ''\}\)discard;/.test(src), 'the sea is not cut at the fade');
+  });
   return results;
 }
 
