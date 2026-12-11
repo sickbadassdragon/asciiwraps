@@ -51,26 +51,34 @@ function feed(pieces, extra = {}) {
 const HOUSE = [[0, 0, 102, 102, 0, 0], [0, 1, 99, 102, 0.5, 90], [0, 2, 102, 102, 6.5, 0]];
 const tilesOf = map => ({ index: INDEX, tile: id => map[id] || null });
 
-// A fake world for the schedule: a clock, timers that run when the clock passes them, a fetch that answers from a list.
-function world({ answers = [], runs = true, dir } = {}) {
-  const w = { t: 1_800_000_000_000, timers: [], calls: [], logs: [], runs };
+// A fake world for the schedule: a clock, timers that run when the clock passes them, a fetch that answers from a list
+// (the map feed's) or, for the towns feed, from its own list (towns; none left: offline) into townCalls.
+function world({ answers = [], towns = [], runs = true, dir } = {}) {
+  const w = { t: 1_800_000_000_000, timers: [], calls: [], townCalls: [], logs: [], runs, jobs: [] };
   w.now = () => w.t;
   w.setTimer = (fn, ms) => { const tm = { at: w.t + Math.max(0, ms), fn, live: true }; w.timers.push(tm); return tm; };
   w.clearTimer = tm => { if (tm) tm.live = false; };
   w.fetch = async (url, init) => {
-    w.calls.push({ url, init });
-    const a = answers.shift();
+    const isTowns = url === FB.TOWNS_URL;
+    (isTowns ? w.townCalls : w.calls).push({ url, init, at: w.t });
+    const a = (isTowns ? towns : answers).shift();
     if (!a) throw new Error('offline');
     if (a instanceof Error) throw a;
-    return { status: a.status, headers: { get: () => null }, arrayBuffer: async () => Buffer.from(a.body || '') };
+    const hd = a.headers || {};
+    return { status: a.status, headers: { get: k => hd[k.toLowerCase()] ?? null }, arrayBuffer: async () => Buffer.from(a.body || '') };
   };
   w.baked = 0;
+  // The bake: FTB1-<recordedAt>; the record it returns lists the feeds folded in (as trackTorches would keep them).
   w.bake = async job => {
     w.baked++;
     const text = job.body ? job.body.toString('utf8') : zlib.brotliDecompressSync(job.raw).toString('utf8');
     const f = JSON.parse(text);
+    w.jobs.push({ recordedAt: f.recordedAt, towns: job.towns ? job.towns.toString() : null, record: job.record ? job.record.toString() : null, now: job.now });
     if (!f.ok) throw new Error('does not bake');
-    return { bytes: Buffer.from('FTB1-' + f.recordedAt), raw: job.body ? zlib.brotliCompressSync(job.body) : null, recordedAt: f.recordedAt, realm: f.realm, stats: { runs: 1 } };
+    const rec = job.record ? JSON.parse(job.record.toString()) : { feeds: [] };
+    if (!rec.feeds.includes(f.recordedAt)) rec.feeds.push(f.recordedAt);
+    return { bytes: Buffer.from('FTB1-' + f.recordedAt), raw: job.body ? zlib.brotliCompressSync(job.body) : null, recordedAt: f.recordedAt, realm: f.realm, stats: { runs: 1 },
+      record: JSON.stringify(rec) };
   };
   // Runs every due timer (in order) until none is due; awaits their work.
   w.advance = async ms => {
@@ -148,7 +156,7 @@ async function run() {
     const d = B.decode(r.bytes), raw = B.decode(zlib.inflateSync(r.bytes));
     eq(d.runs, 1, 'one flat slab is one run'); eq(raw.runs, 1, 'inflated');
     eq(d.len[0] * 4 >= 60 && d.rows[0] * 4 >= 24, true, 'its size');
-    eq(r.stats.rawBytes, 32 + 16 + 11 + 8, 'header, one region, one run, an empty light section');
+    eq(r.stats.rawBytes, 32 + 16 + 11 + 16, 'header, one region, one run, an empty light section (version 3: with litAt)');
     eq(d.lights.count, 0, 'no lights');
   });
   await test('bake: lava points of the tiles are lights, in every land region (with pieces or not), none in the sea', () => {
@@ -194,7 +202,105 @@ async function run() {
     raw.writeUInt32LE(0, 28); raw.writeUInt16LE(1, 4);
     const d = B.decode(raw);
     eq(d.version, 1, 'version'); eq(d.lights.count, 0, 'no lights'); eq(d.runs, B.decode(r.bytes).runs, 'same runs');
-    eq(B.BAKE_VERSION, 2, 'bake version 2 (lights): caches bake again from their raw copy');
+    eq(B.BAKE_VERSION, 3, 'bake version 3 (torches): caches bake again from their raw copy');
+  });
+  // ---------------------------------------------------------------- torches (bake version 3)
+  // Torch fixtures: a feed of one region (A) with walls, posts and wall torches; types beside TYPES.
+  const TT = [...TYPES, 'wall_torch', 'torch_post', 'wood_flat_roof'];
+  const WT = TT.indexOf('wall_torch'), TP = TT.indexOf('torch_post'), FR = TT.indexOf('wood_flat_roof');
+  const tfeed = (pieces, recordedAt = 1796881925778) => feed(pieces, { types: TT, recordedAt });
+  const H = 3600 * 1000;
+  await test('torches: a wall torch 0.85 m in front of a wall on its line is on a face (facing kept); else on a top', () => {
+    // Wall (yaw 0: along x) at (0, 0); torches at yaw 0 (faces +y) 0.85 m in front, at yaw 180 behind it (faces -y),
+    // one 2 m off the face (a top: no wall 0.85 m behind), one at yaw 90 (another line), one past the wall's end.
+    const pieces = [[0, 1, 0, 0, 0.5, 0], [0, WT, 0, 0.85, 2.5, 0], [0, WT, 1, -0.85, 2.5, 180], [0, WT, 0, 2, 2.5, 0], [0, WT, 0.85, 0, 2.5, 90], [0, WT, 4, 0.85, 2.5, 0]];
+    const f = tfeed(pieces), lt = B.litTorches(f, null, null, f.recordedAt), kind = [];
+    // A record that saw them all appear an hour ago: all young, so all are shown.
+    const rec = { v: 1, realm: 'eu', since: f.recordedAt - 5 * H, at: f.recordedAt, seen: {} };
+    pieces.forEach(p => { if (p[1] === WT) rec.seen[B.torchKey('explore-p1-m1', true, p[2], p[3], p[4], p[5])] = [f.recordedAt, f.recordedAt - H]; });
+    const all = B.litTorches(f, null, rec, f.recordedAt);
+    for (let i = 1; i < pieces.length; i++) kind.push(all.lit.get(i) && all.lit.get(i).kind);
+    eq(kind.join(','), 'sconce,sconce,top,top,top', 'face, back face, off the wall, other line, past the end');
+    eq(all.stats.young, 5, 'all young (first seen an hour ago)');
+    eq(lt.stats.torches, 5, 'five torches');
+    eq(B.facingByte(0), 0, 'yaw 0'); eq(B.facingByte(180), 90, 'yaw 180'); eq(B.facingByte(-90), 135, 'yaw -90 = 270'); eq(B.facingByte(359), 0, 'yaw 359 rounds to 0');
+    // Baked: brightness from p (young: 0.98 -> 0.35 + 0.65 x 0.98), facing yaw / 2 for faces, 255 for tops, height by kind.
+    const d = B.decode(B.bake(f, tilesOf({ 'explore-p1-m1': tile() }), { record: rec }).bytes), L = d.lights;
+    eq(L.count, 5, 'five torch lights'); eq(L.litAt, f.recordedAt, 'lit for the feed\'s time by default');
+    const at = (x, y) => { let best = -1, bd = Infinity; for (let k = 0; k < L.count; k++) { const dd = Math.hypot(L.x[k] - x, L.y[k] - y); if (dd < bd) { bd = dd; best = k; } } return best; };
+    const a = at(0, 0.85), b = at(1, -0.85), c = at(0, 2);
+    eq(L.face[a], 0, 'front face: yaw 0'); eq(L.face[b], 90, 'back face: yaw 180'); eq(L.face[c], B.FACING_ALL, 'top: all sides');
+    eq(L.up[a], Math.round((2.5 + B.TORCH_UP.sconce) * 16), 'face torch: 0.63 m over its z'); eq(L.up[c], Math.round((2.5 + B.TORCH_UP.top) * 16), 'top: 0.81 m');
+    eq(L.bright[a], Math.round((0.35 + 0.65 * 0.98) * 255), 'young brightness'); eq(L.kind[a], B.TORCH_KIND, 'flame, class 3');
+    eq(L.floor[a], 1000, 'on the ground floor');
+  });
+  await test('torches: dither shows about p of the groups; halls raise old wall torches, posts less; roofed posts left out', () => {
+    // 300 old posts and 300 old wall torches (tops), each alone (60 m apart), age unknown and over 72 h since the first
+    // feed: young 0. No towns: p 0.03 for all.
+    const pieces = [];
+    for (let k = 0; k < 300; k++) pieces.push([0, TP, -900 + 60 * (k % 30), -900 + 60 * Math.floor(k / 30), 0, 0]);
+    for (let k = 0; k < 300; k++) pieces.push([0, WT, -870 + 60 * (k % 30), -870 + 60 * Math.floor(k / 30), 3, 0]);
+    const f = tfeed(pieces), rec = B.trackTorches(null, f), later = f.recordedAt + 100 * H;
+    const none = B.litTorches(f, null, rec, later);
+    eq(none.stats.young, 0, 'none young 100 h after the first feed');
+    assert(none.stats.shown >= 6 && none.stats.shown <= 40, `p 0.03: about 18 of 600 shown (${none.stats.shown})`);
+    // A 40-resident hall (power sqrt 40 = 6.3) in a block of torches 16 m apart (each cell a wire, each torch its own
+    // 15 m group): within 3 cells the current stays over 4 (p 0.8 for wall torches, 0.35 x that for posts).
+    const dense = [];
+    for (let k = 0; k < 400; k++) dense.push([0, k % 2 ? WT : TP, 16 * (k % 20) - 152, 16 * Math.floor(k / 20) - 152, 3, 0]);
+    const g = tfeed(dense), towns = { f: ['name', 'zone', 'x', 'y', 'residents'], eu: [['Big', 'explore-p1-m1', 0, 0, 40]] };
+    const lit = B.litTorches(g, towns, B.trackTorches(null, g), g.recordedAt + 100 * H);
+    const n = { post: 0, top: 0 }, on = { post: 0, top: 0 };
+    dense.forEach((p, i) => { if (Math.max(Math.abs(p[2]), Math.abs(p[3])) > 48) return; const k = p[1] === TP ? 'post' : 'top'; n[k]++; if (lit.lit.has(i)) on[k]++; });
+    assert(on.top / n.top > 0.6, `wall torches near a 40-resident hall mostly shown (${on.top} of ${n.top})`);
+    assert(on.post / n.post < 0.5, `posts less (${on.post} of ${n.post})`);
+    // A post with a flat roof 3 m over it is indoors: never shown, even young.
+    const roofed = tfeed([[0, TP, 100, 100, 0, 0], [0, FR, 100, 100, 3, 0]]);
+    const rr = B.litTorches(roofed, null, { v: 1, realm: 'eu', since: 1, at: roofed.recordedAt, seen: { [B.torchKey('explore-p1-m1', false, 100, 100, 0, 0)]: [roofed.recordedAt, roofed.recordedAt - H] } }, roofed.recordedAt);
+    eq(rr.lit.size, 0, 'roofed post left out'); eq(rr.stats.roofedPosts, 1, 'counted');
+  });
+  await test('torches: groups within 15 m burn together; the choice is stable', () => {
+    const pieces = [];
+    for (let k = 0; k < 200; k++) { const x = -900 + 90 * (k % 20), y = -900 + 90 * Math.floor(k / 20); pieces.push([0, TP, x, y, 0, 0], [0, TP, x + 10, y, 0, 0]); }
+    const f = tfeed(pieces), rec = B.trackTorches(null, f), now = f.recordedAt + 100 * H;
+    const a = B.litTorches(f, { f: ['zone', 'x', 'y', 'residents'], eu: [] }, rec, now), b = B.litTorches(f, null, rec, now);
+    for (let k = 0; k < pieces.length; k += 2) eq(a.lit.has(k), a.lit.has(k + 1), 'pair ' + k);
+    eq([...a.lit.keys()].join(), [...b.lit.keys()].join(), 'same choice every bake');
+  });
+  await test('torches: trackTorches keeps first sightings across restarts and gaps; youngChance follows FORMULA.md', () => {
+    const T0 = 1796881925778, mk = (at, list) => tfeed(list.map(([x, wall]) => [0, wall ? WT : TP, x, 0, 0, 0]), at);
+    const s1 = B.trackTorches(null, mk(T0, [[10], [20, true]]));
+    eq(s1.since, T0, 'since'); eq(Object.keys(s1.seen).length, 2, 'two');
+    for (const v of Object.values(s1.seen)) eq(v.join(), T0 + ',0', 'first feed: unknown age');
+    // Restart: the record goes through JSON (torches-<realm>.json) and on.
+    const s2 = B.trackTorches(JSON.parse(JSON.stringify(s1)), mk(T0 + H, [[10], [20, true], [30]]));
+    eq(s2.seen[B.torchKey('explore-p1-m1', false, 30, 0, 0, 0)].join(), (T0 + H) + ',' + T0, 'new: first seen, the feed before');
+    eq(s2.seen[B.torchKey('explore-p1-m1', false, 10, 0, 0, 0)].join(), T0 + ',0', 'old kept');
+    eq(B.trackTorches(s2, mk(T0 + H, [])), s2, 'the same feed changes nothing'); eq(B.trackTorches(s2, mk(T0, [])), s2, 'nor an older one');
+    // A gap: the app off for 50 h; a torch placed in it; one gone.
+    const s3 = B.trackTorches(JSON.parse(JSON.stringify(s2)), mk(T0 + 51 * H, [[10], [30], [40]]));
+    eq(s3.seen[B.torchKey('explore-p1-m1', false, 40, 0, 0, 0)].join(), (T0 + 51 * H) + ',' + (T0 + H), 'after the gap: before = the last feed kept');
+    eq(s3.seen[B.torchKey('explore-p1-m1', true, 20, 0, 0, 0)], undefined, 'gone: dropped');
+    eq(s3.since, T0, 'since kept');
+    const k40 = s3.seen[B.torchKey('explore-p1-m1', false, 40, 0, 0, 0)];
+    eq(B.youngChance(k40, s3, T0 + 60 * H, 0.12), 1, 'now within 72 h of the feed before: surely young');
+    const mid = B.youngChance(k40, s3, T0 + 100 * H, 0.12);
+    assert(Math.abs(mid - (T0 + 51 * H + B.BURN_MS - (T0 + 100 * H)) / (50 * H)) < 1e-9, `between: the share of the gap still burning (${mid})`);
+    eq(B.youngChance(k40, s3, T0 + 51 * H + B.BURN_MS, 0.12), 0, '72 h after first seen: burnt out');
+    eq(B.youngChance(s3.seen[B.torchKey('explore-p1-m1', false, 10, 0, 0, 0)], s3, T0 + 36 * H, 0.12), 0.06, 'first feed: the prior, half gone after 36 h');
+    eq(B.youngChance(null, null, T0, 0.33), 0.33, 'no record: the prior');
+    eq(B.trackTorches(s3, { ...mk(T0 + 52 * H, []), realm: 'na' }).since, T0 + 52 * H, 'another realm: a new record');
+  });
+  await test('torches: a version 2 file reads with full brightness and all-round facing', () => {
+    const lava = (i, j) => (i === 10 && j === 10 ? B.LAVA_RGB : [1, 2, 3]);
+    const v3 = zlib.inflateSync(B.bake(feed(HOUSE), tilesOf({ 'explore-p1-m1': tile({ rgb: lava }) })).bytes);
+    // Rewrite as version 2: an 8-byte light section head and no brightness or facing columns.
+    const lo = v3.readUInt32LE(28), LR = v3.readUInt32LE(lo), L = v3.readUInt32LE(lo + 4);
+    const v2 = Buffer.concat([v3.subarray(0, lo + 8), v3.subarray(lo + 16, lo + 16 + 12 * LR + 9 * L)]);
+    v2.writeUInt16LE(2, 4);
+    const d = B.decode(v2);
+    eq(d.lights.count, 1, 'one lava light'); eq(d.lights.bright[0], 255, 'brightness'); eq(d.lights.face[0], 255, 'facing'); eq(d.lights.litAt, 0, 'no litAt');
+    eq(d.lights.up[0], 8, 'up'); eq(B.decode(v3).lights.bright[0], 255, 'lava in version 3: 255 too');
   });
   await test('bake: a broken feed is refused', () => {
     let threw = false;
@@ -218,6 +324,14 @@ async function run() {
       eq(d.realm, 'eu', 'baked realm'); assert(d.runs > 0, 'runs');
       eq(JSON.parse(zlib.brotliDecompressSync(fs.readFileSync(path.join(dir, 'eu.json.br'))).toString()).recordedAt, f.recordedAt, 'raw kept');
       eq(fb2.state().realms.eu.recordedAt, f.recordedAt, 'state');
+      const rec = JSON.parse(fs.readFileSync(path.join(dir, 'torches-eu.json'), 'utf8'));
+      eq(rec.v, 1, 'the worker folded the feed into a torch record'); eq(rec.at, f.recordedAt, 'record at');
+      // A broken record on disk: the worker starts a new one.
+      fs.writeFileSync(path.join(dir, 'torches-eu.json'), '{broken');
+      const st = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); st.realms.eu.bakeVersion = 1; fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(st));
+      const fb3 = FB.create({ dir, runs: () => true, log: () => {}, tiles: () => ({ index: Buffer.from(JSON.stringify(INDEX)), file: name => (name === 'explore-p1-m1.bin' ? tilesBytes : null) }) });
+      fb3.start(); fb3.request('eu'); await fb3._run(); fb3.stop();
+      eq(JSON.parse(fs.readFileSync(path.join(dir, 'torches-eu.json'), 'utf8')).since, f.recordedAt, 'a new record after a broken one');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -257,7 +371,7 @@ async function run() {
       eq(w.calls.length, 2, 'second fetch after an hour');
       eq(w.calls[1].url, FB.URL_BASE + 'eu&since=111', 'since the cached feed');
       eq(fb.request('eu').bytes.toString(), 'FTB1-111', '204: cache stays');
-      eq(w.baked, 1, 'no bake for 204');
+      eq(w.baked, 2, '204 an hour on: baked again from the cached feed (young torches burn out), no download');
       await w.advance(FB.HOUR);
       eq(w.calls.length, 3, 'hourly while running');
       eq(fb.request('eu').bytes.toString(), 'FTB1-222', 'new feed served');
@@ -351,6 +465,85 @@ async function run() {
       eq(fb.state().realms.eu.bakeVersion, B.BAKE_VERSION, 'version');
       fb.stop();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  const TOWNS = (n = 1) => JSON.stringify({ f: ['name', 'zone', 'x', 'y', 'residents'], at: { eu: n }, eu: [['T', 'explore-p1-m1', 0, 0, n]], na: [] });
+  await test('towns: fetched in the map check after the map answers, same User-Agent, no cookies; its copy goes to the bake', async () => {
+    const dir = tmpDir();
+    try {
+      const w = world({ dir, answers: [{ status: 200, body: body(111) }], towns: [{ status: 200, body: TOWNS(5), headers: { 'cache-control': 'public, max-age=60' } }] });
+      const fb = w.make(); fb.start(); fb.request('eu'); await w.advance(0);
+      eq(w.townCalls.length, 1, 'one towns fetch'); eq(w.townCalls[0].url, FB.TOWNS_URL, 'url');
+      const i = w.townCalls[0].init;
+      eq(i.headers['User-Agent'], FB.USER_AGENT, 'user agent'); eq(i.credentials, 'omit', 'no cookies'); assert(!('Cookie' in i.headers), 'no cookie header');
+      eq(fs.readFileSync(path.join(dir, 'towns.json'), 'utf8'), TOWNS(5), 'cached');
+      eq(w.jobs[0].towns, TOWNS(5), 'the bake got the new towns'); eq(w.jobs[0].record, null, 'and no record yet');
+      eq(w.jobs[0].now, w.t, 'lit for now');
+      eq(fb.state().towns.maxAge, 60000, 'its max-age kept');
+      eq(JSON.parse(fs.readFileSync(path.join(dir, 'torches-eu.json'), 'utf8')).feeds.join(), '111', 'record kept beside the cache');
+      fb.stop();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  await test('towns: not more often than the map feed nor than its max-age; its own back-off; none on a map failure', async () => {
+    const dir = tmpDir();
+    try {
+      const w = world({ dir,
+        answers: [{ status: 200, body: body(1) }, { status: 200, body: body(2) }, { status: 200, body: body(3) }, { status: 200, body: body(4) }, { status: 503 },
+          { status: 200, body: body(5) }, { status: 200, body: body(6) }, { status: 200, body: body(7) }, { status: 200, body: body(8) }],
+        towns: [{ status: 200, body: TOWNS(1), headers: { 'cache-control': 'max-age=7200' } }, { status: 500 }, new Error('offline'), { status: 200, body: TOWNS(2) }] });
+      const fb = w.make(); fb.start(); fb.request('eu'); await w.advance(0);
+      for (let k = 0; k < 30; k++) { fb.request('eu'); await w.advance(2 * 60 * 1000); }   // an hour of requests
+      eq(w.calls.length, 2, 'map: hourly'); eq(w.townCalls.length, 1, 'towns: max-age 2 h, not at the 1 h check');
+      await w.advance(FB.HOUR); eq(w.calls.length, 3, 'map at 2 h'); eq(w.townCalls.length, 2, 'towns at 2 h (500)');
+      await w.advance(FB.HOUR); eq(w.calls.length, 4, 'map at 3 h'); eq(w.townCalls.length, 3, 'towns back off 1 h (offline)');
+      await w.advance(FB.HOUR); eq(w.calls.length, 5, 'map at 4 h fails (503)'); eq(w.townCalls.length, 3, 'no towns on a map failure');
+      eq(w.jobs[w.jobs.length - 1].towns, TOWNS(1), 'meanwhile the cached towns');
+      await w.advance(FB.HOUR); eq(w.calls.length, 6, 'map at 5 h'); eq(w.townCalls.length, 4, 'towns again 2 h after the second failure');
+      eq(w.jobs[w.jobs.length - 1].towns, TOWNS(2), 'the new towns in the bake');
+      eq(fb.state().towns.failures, 0, 'reset');
+      for (const c of w.townCalls) assert(w.calls.some(m => m.at === c.at), 'every towns fetch rides a map check');
+      fb.stop();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  await test('towns: a 204 bakes again from the cached feed when the towns changed; offline with no towns copy: none', async () => {
+    const dir = tmpDir();
+    try {
+      const w = world({ dir, answers: [{ status: 200, body: body(1) }, { status: 204 }], towns: [new Error('offline'), { status: 200, body: TOWNS(9) }] });
+      const fb = w.make(); fb.start(); fb.request('eu'); await w.advance(0);
+      eq(w.jobs[0].towns, null, 'no towns copy: the bake gets none'); assert(!fs.existsSync(path.join(dir, 'towns.json')), 'nothing cached');
+      eq(fb.request('eu').bytes.toString(), 'FTB1-1', 'buildings served without towns');
+      await w.advance(FB.HOUR);
+      eq(w.calls.length, 2, '204 at 1 h'); eq(w.townCalls.length, 2, 'towns tried again (its back-off is 1 h)');
+      eq(w.baked, 2, 'baked again'); eq(w.jobs[1].recordedAt, 1, 'from the cached feed'); eq(w.jobs[1].towns, TOWNS(9), 'with the new towns');
+      eq(fb.state().realms.eu.townsKey, FB.townsKeyOf(JSON.parse(TOWNS(9)), 'eu'), 'what it was baked with');
+      fb.stop();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  await test('torches: the record survives restarts and goes to every bake, also a re-bake from the cached feed', async () => {
+    const dir = tmpDir();
+    try {
+      const w = world({ dir, answers: [{ status: 200, body: body(1) }, { status: 200, body: body(2) }] });
+      let fb = w.make(); fb.start(); fb.request('eu'); await w.advance(0); fb.stop();
+      // Restart two hours later: the start check fetches feed 2 and bakes it with the record kept from feed 1.
+      w.t += 2 * FB.HOUR; w.timers.length = 0;
+      fb = w.make(); fb.start(); await w.advance(20000);
+      eq(w.calls.length, 2, 'start check'); eq(JSON.parse(w.jobs[1].record).feeds.join(), '1', 'record from before the restart');
+      eq(JSON.parse(fs.readFileSync(path.join(dir, 'torches-eu.json'), 'utf8')).feeds.join(), '1,2', 'both feeds folded in');
+      fb.stop();
+      // A new bake version: baked again from the cached feed with the record, no download.
+      const st = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); st.realms.eu.bakeVersion = 2;
+      fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(st)); w.timers.length = 0;
+      fb = w.make(); fb.start(); fb.request('eu'); await w.advance(0);
+      eq(w.calls.length, 2, 'no download'); eq(JSON.parse(w.jobs[2].record).feeds.join(), '1,2', 'record given'); eq(w.jobs[2].now, w.t, 'lit for now');
+      fb.stop();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  await test('towns: the helpers', () => {
+    eq(FB.townsDue(null, 5), true, 'never fetched');
+    eq(FB.townsDue({ okAt: 10, maxAge: 60000 }, 10 + 59999), false, 'within max-age'); eq(FB.townsDue({ okAt: 10, maxAge: 60000 }, 10 + 60000), true, 'after');
+    eq(FB.townsDue({ okAt: 10, attemptAt: 100, failures: 2 }, 100 + 2 * FB.HOUR - 1), false, 'backing off'); eq(FB.townsDue({ okAt: 10, attemptAt: 100, failures: 2 }, 100 + 2 * FB.HOUR), true, 'after the back-off');
+    eq(FB.maxAgeOf({ headers: { get: () => 'public, max-age=60' } }), 60000, 'max-age'); eq(FB.maxAgeOf({ headers: { get: () => null } }), 0, 'none');
+    eq(FB.townsKeyOf(JSON.parse(TOWNS(1)), 'eu') === FB.townsKeyOf(JSON.parse(TOWNS(2)), 'eu'), false, 'key changes with the realm\'s towns');
+    eq(FB.townsKeyOf(JSON.parse(TOWNS(1)), 'ap'), '', 'no rows: no key');
   });
   await test('schedule: the wait helpers', () => {
     eq(FB.waitAfter(0), FB.HOUR, '0'); eq(FB.waitAfter(1), FB.HOUR, '1'); eq(FB.waitAfter(2), 2 * FB.HOUR, '2'); eq(FB.waitAfter(4), 8 * FB.HOUR, '4'); eq(FB.waitAfter(9), 8 * FB.HOUR, 'cap');

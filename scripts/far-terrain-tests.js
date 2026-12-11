@@ -6,7 +6,8 @@
    camera from the engine's camera values instead of drawing nothing. The
    fixtures are camera rows a tree gave in the world (region 21,-13, telescope,
    three yaws and pitches 8 to 18, two window sizes), with the camera values of
-   the same pass. Plain node, no Electron. Run by scripts/check.js. */
+   the same pass. Also the clearings (1.6.1) and the torch placement (1.7.0).
+   Plain node, no Electron. Run by scripts/check.js. */
 const fs = require('fs');
 const path = require('path');
 
@@ -153,6 +154,34 @@ function run() {
     assert(at(w, 0, 0) === 0, 'the middle untouched');
   });
 
+  // 1.7.0: where a torch is drawn against the columns (the block between "// <torchPlace>" and "// </torchPlace>").
+  const ta = src.indexOf('// <torchPlace>'), tb = src.indexOf('// </torchPlace>');
+  test('page.js has the torchPlace block', () => assert(ta > 0 && tb > ta, 'torchPlace marks'));
+  const torchPlace = ta > 0 && tb > ta ? new Function(src.slice(ta, tb) + '\nreturn torchPlace;')() : null;
+  // Columns on cs m cells: a set of [x0, y0, x1, y1, top] boxes (region-local m, top in game units).
+  const tops = (cs, boxes) => ({ cs, at: (x, y) => { let h; for (const [x0, y0, x1, y1, t] of boxes) if (x >= x0 && x < x1 && y >= y0 && y < y1 && !(h >= t)) h = t; return h; } });
+  const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 1e-6);
+  test('torch placement: a face torch on an outer face is pushed out along its facing, at least half a cell + 0.5 m', () => {
+    if (!torchPlace) throw new Error('no torchPlace');
+    // A 4 m house cell x 0..4, y 0..4 (top 1200); a torch facing +y (yaw 0, face byte 0) 0.85 m out of its north wall,
+    // at y 4.85: already clear, so out by 4 / 2 + 0.5 = 2.5 m. Its height is kept.
+    const T4 = tops(4, [[0, 0, 4, 4, 1200]]);
+    assert(near(torchPlace(T4, 2, 4.85, 1100, 0), [2, 7.35, 1100]), 'outer face, 4 m cells: ' + torchPlace(T4, 2, 4.85, 1100, 0));
+    // On 16 m cells the same torch is inside the coarse cell (0..16): pushed out to clear it, by more than 8.5 m.
+    const T16 = tops(16, [[0, 0, 16, 16, 1200]]);
+    const p = torchPlace(T16, 2, 4.85, 1100, 0);
+    assert(Math.abs(p[0] - 2) < 1e-9 && p[1] >= 16 && p[1] - 4.85 >= 8.5 && p[2] === 1100, 'pushed clear of the 16 m cell: ' + p);
+    // Facing -x (yaw 90, byte 45) from x -0.85: out to -0.85 - 2.5.
+    assert(near(torchPlace(T4, -0.85, 2, 1100, 45), [-3.35, 2, 1100]), 'facing -x');
+  });
+  test('torch placement: deep in a footprint, and posts or top torches in a column, sit 0.5 m over its top', () => {
+    // A block 40 m deep: a face torch in the middle facing +y finds no clear cell within 4 m: lifted to 1200 + 8.
+    const B = tops(4, [[0, 0, 40, 40, 1200]]);
+    assert(near(torchPlace(B, 20, 20, 1100, 0), [20, 20, 1208]), 'deep face torch lifted');
+    assert(near(torchPlace(B, 20, 20, 1100, 255), [20, 20, 1208]), 'post in a column lifted');
+    assert(near(torchPlace(B, 20, 20, 1300, 255), [20, 20, 1300]), 'already over the top: kept');
+    assert(near(torchPlace(B, 60, 60, 1100, 255), [60, 60, 1100]), 'no column: kept');
+  });
   return results;
 }
 

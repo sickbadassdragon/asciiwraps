@@ -208,7 +208,7 @@ the game's own JavaScript loops, and are upper bounds.
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
 ### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.6.1):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+- **Now (version 1.7.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -218,7 +218,7 @@ the game's own JavaScript loops, and are upper bounds.
   sectors in view. Since 1.5.0 also the players' buildings of the other regions, from the wiki's
   public map feed, which the app fetches (hourly at most) and bakes; since 1.6.0 at night the
   always-lit lights (lava) as small lit glyphs that fade with distance; since 1.6.1 towns stand in clearings
-  of the fake canopy. Details of each version below.
+  of the fake canopy; since 1.7.0 the torches likely lit (predicted, dither mode). Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
   called (never for a reflection). While the telescope (F8) is up it draws the land of the regions
@@ -547,6 +547,49 @@ the game's own JavaScript loops, and are upper bounds.
   - **Not tested:** the snowfields views with the game's own near terrain (the preview drew the
     whole frame with far-terrain), other realms, a feed update arriving while playing (offline
     only), the user's window size.
+- **Torches likely lit (11 Dec 2026, version 1.7.0):** the user chose the torch formula's
+  **dither** mode (research: FORMULA.md and lit-torches.js in asciiwraps-research/torch-lighting).
+  A torch burns 72 h after it is placed or relit; the feed says neither, so the lit ones are
+  predicted.
+  - **App (`src/far-buildings.js`):** inside each map check that got an answer (200 or 204) the app
+    also fetches `https://wiki.asciilands.io/api/towns` (all realms, about 32 KB compressed) when its
+    copy is older than its max-age (60 s): so never more often than the map feed. Same User-Agent,
+    no cookies, its own back-off (1, 2, 4, 8 h), none on a map failure, cached as `towns.json`;
+    offline the copy, with none no halls. A first-seen record per realm, `torches-<realm>.json`
+    beside the cache (EU 107 KB), is folded with every feed the worker bakes (`trackTorches`, as the
+    reference) and survives restarts; gaps need nothing special. Re-bakes: every new feed; on a 204
+    from the cached feed when the realm's towns changed or the lights are an hour old; a new bake
+    version as before. The served ETag carries the lights' time.
+  - **Bake (`src/far-buildings-bake.js`, version 3):** `litTorches` ports `computeLitTorches` in
+    dither mode (pYoung from the record, the town halls' wire model for relit old torches, a stable
+    share of the 15 m groups) and the face/top inference (a wall on the torch's line 0.85 m behind
+    it); roofed posts are left out. Each shown torch is a light on its floor (as the buildings'),
+    its flame 1.56 / 0.63 / 0.81 m over its z (post / face / top), with a brightness byte (0.35 +
+    0.65 p) and a facing byte (yaw / 2; 255 all sides); the light section gains litAt and the two
+    byte columns (version 2 files read as full and all-round). Checked against the reference on
+    the EU feed: the same 588 torches (with the two-feed record), 603 (first run), 427 (no towns),
+    same kinds and brightnesses. EU: bake 1.5 to 1.9 s (torches 0.13 to 0.16 s of it), file
+    565,036 -> 570,095 bytes deflated.
+  - **Drawing (page.js):** the lava lights' path (forced '*' / '+' / tint, night level, air and sky
+    fade, stable dither) times the brightness and, for a face torch, the facing falloff
+    sqrt(clamp((d + 0.17365) x 0.85204, 0, 1)) in the vertex shader; posts and top torches all
+    round. Placement against the columns of the region's coarsening (`torchPlace`, tested): a face
+    torch on an outer face pushed out along its facing by at least half a cell + 0.5 m; one deeper
+    in a footprint, and a post or top torch inside a column, 0.5 m over the column's top; a depth
+    bias of 0.3 m a km toward the eye. Lava unchanged; by day no draw call. No wasm calls in the
+    mesh pass; `far-terrain-trial`, `far-terrain-parity` and the 1.6.1 clearings untouched. The mod
+    has no options, so there is no torch switch.
+  - **Measured** (Dec 11, guest, fresh profile p13, client clock at midnight, timer queries around
+    the mod's draw, torches on and off every 30 frames by a test-only switch in a scratch copy,
+    1,190 frames each): region 20,-11 bearing 30 (14,749 boxes, 1,803 lights drawn) median 0.0799
+    against 0.0799 ms, twice; bearing 330 0.0778 both; the Hearth Alder Snowfields view (camera
+    override in a scratch copy, 33,869 boxes) 0.1403 both. Torch glyphs in the snowfields view,
+    bearing 175 (the v2 preview's inputs: EU feed of 00:32, two-feed record): pitch 8 19 cells
+    against the preview's 21, pitch 10 25 against 27; the frames look the same. Live: one map
+    request (200, feed of 04:34) and one towns request, baked in 1.65 s, 573 torches lit.
+  - **Not tested:** the real night (client clock only), other realms, a long gap with the app off
+    in the world (offline tests only), the first-run look (no record), the snowfields with the
+    game's own near terrain, the user's window size.
 
 ## Checked and dropped
 

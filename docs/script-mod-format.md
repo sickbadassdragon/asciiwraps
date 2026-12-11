@@ -302,7 +302,9 @@ pre-made tables, terrain tiles and the like, never run as code (`"data": "tiles"
   a file changed on disk later is not served until the app reads the mods again.
 - One app-made file, not a data folder file: `asciiwraps-theme://mod/far-terrain/buildings/<realm>.bin`
   is the players' buildings that the app itself fetches from the wiki's public map feed and bakes
-  (`src/far-buildings.js`; see `builtin-mods/far-terrain/BUILDINGS.md`), served on the same terms
+  (`src/far-buildings.js`; see `builtin-mods/far-terrain/BUILDINGS.md`), with the torches likely lit
+  (since far-terrain 1.7.0: the app also fetches the wiki's public towns feed in the same check and
+  keeps a record of first-seen torches beside its cache; the route is unchanged), served on the same terms
   (game page, only while far-terrain's game code runs) and only for that mod. Mods get no network
   access from this: the app chooses the host, the schedule (at most hourly) and what is sent.
 

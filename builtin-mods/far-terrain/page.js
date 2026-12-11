@@ -11,7 +11,7 @@
    the rest as for any building: glyphs, haze, light and whatever stands in
    front. The land, fake vegetation, the players' buildings (1.5.0) and, at
    night, the always-lit lights (1.6.0: lava; LIGHT_VS below, BUILDINGS.md,
-   Lights); no lakes or creatures.
+   Lights) and the torches likely lit (1.7.0); no lakes or creatures.
 
    Vegetation (1.2.0; FTT2 tiles carry a biome id and a foliage density per
    16 m point, index.json the biome table: TILES.md):
@@ -104,6 +104,24 @@
    No buildings: the tile's own foliage, as before. Measured (Dec 11, EU
    feed, the worker run on the shipped tiles): far runs under the canopy
    surface 23 % -> 4 %; GPU time median 0.116 -> 0.112 ms.
+
+   Torches (1.7.0; BUILDINGS.md, Torches): the feed does not say which torches
+   burn (a torch burns 72 h from being placed or relit), so the app predicts
+   them in the bake (a first-seen record of its hourly feeds for the young
+   ones, the town halls' wire model for relit old ones, and a stable dither
+   of the 15 m torch groups: about the real share of lit torches, 32 to 35 %)
+   and puts them in the light list with a brightness and a facing. They are
+   drawn as the lava lights are (forced '*' / '+' / tint, night level, air
+   and sky fade), times their brightness, and a wall torch on a wall face
+   times sqrt(clamp((d + 0.17365) x 0.85204, 0, 1)), d the cosine between
+   its facing and the way to the eye (full over the front, gone past 100
+   degrees); posts and top torches show all round. Placed where they can be
+   seen against the far building columns (linst): a face torch on an outer
+   face is pushed out along its facing by half a column cell + 0.5 m; one
+   deeper in a footprint, and a post or top torch inside a column, sits
+   0.5 m over the column's top; and each is raised 0.3 m a km toward the eye
+   (depth bias), so a box top does not swallow it but ridges still hide it.
+   Indoor (roofed) posts are left out in the bake. No draw call by day.
 
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
@@ -227,7 +245,7 @@
     skipped: 0, zone: '', redraws: 0, idleUploads: 0, buildMs: 0, layoutMs: 0, firstChunkMs: 0, allLoadedMs: 0,
     trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0,
     camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0,
-    lights: 0, lightsUploaded: 0, lightCalls: 0, drawnLights: 0, night: 0 };
+    lights: 0, torchLights: 0, lightsUploaded: 0, lightCalls: 0, drawnLights: 0, night: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
     idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0 };
 
@@ -251,8 +269,9 @@
     // Buildings (1.5.0): the realm's baked runs (FTB1, BUILDINGS.md), read again at most every B_RECHECK ms
     // with the telescope up (B_RETRY while there are none yet); bver counts the versions read.
     const B_RECHECK = 600000, B_RETRY = 30000, BB = 16, B_WEDGE = 8, B_HIDDEN = 64;
-    // Lights (1.6.0): an instance is f32 x, y (world m), z (game units); u8 kind (colour class | intensity class << 4), hash.
-    const LB = 16;
+    // Lights (1.6.0): an instance is f32 x, y (world m), z (game units); u8 kind (colour class | intensity class << 4), hash,
+    // brightness, facing (1.7.0: yaw / 2; 255 all sides). Torches (colour class 0, flame) are placed against the columns.
+    const LB = 16, FLAME = 0;
     // Per band: the cell (in 4 m cells) the runs are put on again before they are drawn (0: as baked), 3.5 km out.
     const B_COARSE = [0, 0, 2, 2, 4];
     // Clearings (1.6.1): no canopy within CLEAR_IN m of a building column, coming back by CLEAR_OUT m; the land
@@ -710,15 +729,20 @@
       const i = w16(), j = w16(), bottom = w16(), top = w16(), len = w8(), rows = w8(), flags = w8();
       // The always-lit lights (bake version 2, BUILDINGS.md): where word 28 says, per region [first, count]; x, y in
       // quarter metres from the region's south-west corner, floor and height above it in game units, kind.
-      const lights = { regions: new Map(), n: 0 };
-      const lo = dv.getUint32(28, true);
-      if (dv.getUint16(4, true) >= 2 && lo && lo + 8 <= buf.byteLength) {
+      // Version 3 (1.7.0): the section's head also holds the time the torches are lit for (f64), and each light a
+      // brightness and a facing byte; version 2 lights are full and seen from all sides.
+      const lights = { regions: new Map(), n: 0, litAt: 0 };
+      const lo = dv.getUint32(28, true), ver = dv.getUint16(4, true), lh = ver >= 3 ? 16 : 8, lw = ver >= 3 ? 11 : 9;
+      if (ver >= 2 && lo && lo + lh <= buf.byteLength) {
         const LR = dv.getUint32(lo, true), LN = dv.getUint32(lo + 4, true);
-        if (lo + 8 + 12 * LR + 9 * LN <= buf.byteLength) {
-          for (let k = 0; k < LR; k++) { const q = lo + 8 + 12 * k; lights.regions.set(dv.getInt16(q, true) + ',' + dv.getInt16(q + 2, true), [dv.getUint32(q + 4, true), dv.getUint32(q + 8, true)]); }
-          o = lo + 8 + 12 * LR;
+        if (lo + lh + 12 * LR + lw * LN <= buf.byteLength) {
+          if (ver >= 3) lights.litAt = dv.getFloat64(lo + 8, true);
+          for (let k = 0; k < LR; k++) { const q = lo + lh + 12 * k; lights.regions.set(dv.getInt16(q, true) + ',' + dv.getInt16(q + 2, true), [dv.getUint32(q + 4, true), dv.getUint32(q + 8, true)]); }
+          o = lo + lh + 12 * LR;
           const l16 = () => { const a = new Uint16Array(buf.slice(o, o + 2 * LN)); o += 2 * LN; return a; };
-          lights.x = l16(); lights.y = l16(); lights.floor = l16(); lights.up = l16(); lights.kind = new Uint8Array(buf, o, LN); lights.n = LN;
+          const l8 = () => { const a = new Uint8Array(buf, o, LN); o += LN; return a; };
+          lights.x = l16(); lights.y = l16(); lights.floor = l16(); lights.up = l16(); lights.kind = l8();
+          lights.bright = ver >= 3 ? l8() : new Uint8Array(LN).fill(255); lights.face = ver >= 3 ? l8() : new Uint8Array(LN).fill(255); lights.n = LN;
         }
       }
       return { at: dv.getFloat64(8, true), version: dv.getUint16(4, true), runs: T, regions, i, j, bottom, top, len, rows, flags, lights };
@@ -737,7 +761,7 @@
         const buf = raw[0] === 0x46 && raw[1] === 0x54 && raw[2] === 0x42 ? raw.buffer
           : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
         const d = readBuildings(buf);
-        if (!d || (bdata && d.at === bdata.at && d.version === bdata.version && d.runs === bdata.runs && d.lights.n === bdata.lights.n)) return;
+        if (!d || (bdata && d.at === bdata.at && d.version === bdata.version && d.runs === bdata.runs && d.lights.n === bdata.lights.n && d.lights.litAt === bdata.lights.litAt)) return;
         bdata = d; bver++;
         if (plan) await bplan(plan);
       } catch (e) {
@@ -748,7 +772,7 @@
     // past the first ring, none under the canopy), in the land's chunk order, so the bands' bearing sectors hold for them.
     function blayout(p) {
       const d = bdata, ver = bver;
-      let n = 0, left = 0, nl = 0;
+      let n = 0, left = 0, nl = 0, nt = 0;
       const bands = p.bands.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), chunks: 0 }));
       const lbands = p.bands.map(() => ({ first: 0, count: 0, sectors: new Array(SECTORS + 1).fill(-1), chunks: 0 }));
       for (const c of p.chunks) {
@@ -758,6 +782,7 @@
           const x = c.ox - HALF + d.lights.x[k] / 4, y = c.oy - HALF + d.lights.y[k] / 4;
           if (Math.abs(x) < SQ && Math.abs(y) < SQ) continue;
           lkeep.push(k);
+          if ((d.lights.kind[k] & 15) === FLAME) nt++;
         }
         c.lruns = Uint32Array.from(lkeep); c.loff = nl; nl += lkeep.length;
         const LB_ = lbands[c.band];
@@ -786,7 +811,7 @@
       }
       p.bver = ver;
       return { ver, total: n, left, at: d.at, bands: bands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })),
-        lights: { total: nl, bands: lbands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })) } };
+        lights: { total: nl, torches: nt, bands: lbands.map(B => ({ first: B.first, count: B.count, sectors: B.sectors })) } };
     }
     // Far out (B_COARSE) a region's runs are put on s x s cells: a cell takes the highest run's top and flags and
     // the lowest bottom of the runs on it, and the cells are joined into runs again (as the bake does, tops within
@@ -867,20 +892,59 @@
       return out;
     }
     // A region's lights (LB bytes each), moved with its level of detail of the ground as the runs are (the light keeps
-    // its height above the ground there): x, y world m, z game units f32; kind, a stable hash u8.
+    // its height above the ground there): x, y world m, z game units f32; kind, a stable hash, brightness, facing u8.
+    // Torches are placed where they can be seen against the columns drawn for this region (torchPlace).
     function linst(c, t, p) {
       const d = bdata.lights, list = c.lruns, out = new ArrayBuffer(list.length * LB), f = new Float32Array(out), u8 = new Uint8Array(out);
       const lodAt = lodGround(t, p);
+      let top = null;
       for (let n = 0; n < list.length; n++) {
-        const q = list[n], lx = d.x[q] / 4 - HALF, ly = d.y[q] / 4 - HALF;
-        let z = d.floor[q] + d.up[q];
+        const q = list[n];
+        let lx = d.x[q] / 4 - HALF, ly = d.y[q] / 4 - HALF, z = d.floor[q] + d.up[q];
+        if ((d.kind[q] & 15) === FLAME) {
+          if (!top) top = columnTops(c);
+          const at = torchPlace(top, lx, ly, z, d.face[q]);
+          lx = at[0]; ly = at[1]; z = at[2];
+        }
         if (t && c.k > 1) z += lodAt(lx, ly, c.k) - lodAt(lx, ly, 1);
         const o = n * LB;
         f[o / 4] = c.cx + lx; f[o / 4 + 1] = c.cy + ly; f[o / 4 + 2] = z;
         u8[o + 12] = d.kind[q]; u8[o + 13] = Math.floor(hash(d.x[q] + 65536 * c.q, d.y[q] + 65536 * c.r, 13) * 256);
+        u8[o + 14] = d.bright[q]; u8[o + 15] = d.face[q];
       }
       return out;
     }
+    // The tops of a region's columns on the cells it is drawn with (4 m, from 3.5 km 8 m, past 15 km 16 m: B_COARSE),
+    // hidden runs too (all are drawn since 1.6.1): { cs (cell, m), at(x, y) -> the highest top (game units, as baked) over
+    // region-local x, y, or undefined }.
+    function columnTops(c) {
+      const g = bdata.regions.get(c.q + ',' + c.r), cs = 4 * (B_COARSE[c.band] || 1), m = new Map();
+      if (g) for (let k = g[0]; k < g[0] + g[1]; k++) {
+        for (let j = bdata.j[k]; j < bdata.j[k] + bdata.rows[k]; j++) for (let i = bdata.i[k]; i < bdata.i[k] + bdata.len[k]; i++) {
+          const key = Math.floor(i * 4 / cs) * 4096 + Math.floor(j * 4 / cs);
+          if (!(m.get(key) >= bdata.top[k])) m.set(key, bdata.top[k]);
+        }
+      }
+      return { cs, at: (x, y) => m.get(Math.floor((x + HALF) / cs) * 4096 + Math.floor((y + HALF) / cs)) };
+    }
+    // <torchPlace>
+    // Where a torch's flame (region-local x, y m; z game units; face: yaw / 2, 255 all sides) is drawn against its
+    // region's columns (top: columnTops). A torch on a wall face whose way out (its facing) is clear of columns within
+    // one cell is on an outer face: pushed out along its facing to clear the column, by at least half a cell + 0.5 m. One
+    // deeper in a footprint, and a post or top torch inside a column, sits 0.5 m (8 units) over the column's top. Else as
+    // it is. Pure (scripts/far-terrain-tests.js reads the block between the torchPlace marks). -> [x, y, z]
+    function torchPlace(top, x, y, z, face) {
+      const cs = top.cs;
+      if (face !== 255) {
+        const a = face * 2 * Math.PI / 180, fx = -Math.sin(a), fy = Math.cos(a);
+        let s = 0;
+        while (s <= cs + 0.25 && top.at(x + fx * s, y + fy * s) !== undefined) s += 0.25;
+        if (s <= cs) { const push = Math.max(cs / 2 + 0.5, s + 0.5); return [x + fx * push, y + fy * push, z]; }
+      }
+      const h = top.at(x, y);
+      return [x, y, h !== undefined && h + 8 > z ? h + 8 : z];
+    }
+    // </torchPlace>
     // A new buildings version for a layout: its share (posted), then the instances of the regions built before it
     // came, nearest first (the rest come with their regions).
     async function bplan(p) {
@@ -1089,7 +1153,7 @@
         L.bl = { ver: m.ver, total: m.total, bands: m.bands, pending: [], gpu: null, upl: 0,
           lights: { total: m.lights.total, bands: m.lights.bands, pending: [], gpu: null, upl: 0 } };
         stats.buildings = m.total; stats.buildingsLeftOut = m.left; stats.buildingsUploaded = 0; stats.buildingsReadyMs = 0;
-        stats.lights = m.lights.total; stats.lightsUploaded = 0;
+        stats.lights = m.lights.total; stats.torchLights = m.lights.torches || 0; stats.lightsUploaded = 0;
         stats.buildingsAt = m.at ? new Date(m.at).toISOString() : '';
         idle();
       } else if (m.type === 'bchunk') {
@@ -1549,10 +1613,15 @@ void main(){
   // colour dims with it. Fog depth as the far land's (the haze the map's edge has); height as given, so the land, the
   // buildings and the trees in front hide a light by the pass's own depth rule, and none is drawn inside the game's
   // own map square. Colours: the game's own (a torch's flame mesh face; its glow over lava at night, #ff9933).
+  // Torches (1.7.0) the same way, times their brightness and facing, with a small depth bias (TORCH_EDGE, TORCH_BIAS).
   const LIGHT_RGB = [[255, 194, 57], [255, 153, 51]];
+  // Torches (1.7.0): the strength also takes the light's brightness (the bake's 0.35 + 0.65 p) and, for a wall torch on
+  // a face, the facing falloff (FORMULA.md: TORCH_EDGE = -cos 100 degrees); and they are raised TORCH_BIAS m a km of
+  // distance toward the eye.
+  const TORCH_EDGE = 0.17365, TORCH_BIAS = 0.3;
   const LIGHT_VS = () => `#version 300 es
 precision highp float;precision highp int;
-in vec3 a_l0;in uvec2 a_l1;
+in vec3 a_l0;in uvec4 a_l1;
 uniform vec2 u_size;uniform vec2 u_ofs;uniform vec3 u_P0;uniform vec4 u_P1;uniform vec3 u_D;uniform vec2 u_origin;
 uniform vec2 u_eye;uniform vec2 u_fade;uniform float u_night;
 out float v_h;out vec2 v_xy;out vec3 v_rgb;out float v_s;out float v_fog;
@@ -1562,12 +1631,17 @@ void main(){
  vec2 r=xy-u_eye;float L=length(r);vec2 dir=r/max(L,1e-3);
  vec2 tt=(sign(dir)*1024.0-u_eye)/(abs(dir)+1e-6)*sign(dir+1e-9);
  float te=max(min(abs(tt.x),abs(tt.y)),1.0);
- float s=u_night*float(a_l1.x>>4u)/3.0*exp(-max(L-te,0.0)/${LIGHT_AIR.toFixed(1)})*(1.0-smoothstep(0.75*u_fade.y,u_fade.y,L));
- v_h=a_l0.z;v_xy=xy;v_rgb=LC[min(int(a_l1.x&15u),1)];v_s=s;gl_PointSize=1.0;
+ // A wall torch on a face (a_l1.w: yaw / 2): full over the front, gone past 100 degrees from its facing.
+ float vis=1.0;
+ if(a_l1.w<255u){float a=radians(2.0*float(a_l1.w));vis=sqrt(clamp((dot(-dir,vec2(-sin(a),cos(a)))+${TORCH_EDGE.toFixed(5)})*${(1 / (1 + TORCH_EDGE)).toFixed(5)},0.0,1.0));}
+ float s=u_night*float(a_l1.x>>4u)/3.0*float(a_l1.z)/255.0*vis*exp(-max(L-te,0.0)/${LIGHT_AIR.toFixed(1)})*(1.0-smoothstep(0.75*u_fade.y,u_fade.y,L));
+ // Torches (flame, colour class 0) are raised toward the eye with distance (depth bias); lava is drawn where it is.
+ float zb=a_l0.z+((a_l1.x&15u)==0u?${(16 * TORCH_BIAS / 1000).toFixed(5)}*L:0.0);
+ v_h=zb;v_xy=xy;v_rgb=LC[min(int(a_l1.x&15u),1)];v_s=s;gl_PointSize=1.0;
  // Alpha as a stable dither: a share of the lights (by each one's own hash) goes as the strength falls.
  float keep=0.2+0.8*smoothstep(${LIGHT_MIN.toFixed(3)},0.8,s);
  if(s<${LIGHT_MIN.toFixed(3)}||float(a_l1.y)>=keep*256.0||!(dist>0.0)){gl_Position=vec4(2.0,2.0,2.0,1.0);v_fog=0.0;return;}
- float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,a_l0.z,1.0));
+ float A=dot(u_P0,vec3(xy,1.0)),B=dot(u_P1,vec4(xy,zb,1.0));
  float cx=A-u_ofs.x+u_ofs.x*dist,cy=B-u_ofs.y+u_ofs.y*dist;
  gl_Position=vec4(2.0*cx/u_size.x-dist,2.0*cy/u_size.y-dist,0.0,dist);
  v_fog=1.0/min(dist,max(dot(u_D,vec3(u_eye+dir*te,1.0)),1.0));}`;
@@ -1731,7 +1805,7 @@ void main(){
       gl.bindBuffer(gl.ARRAY_BUFFER, lbuf);
       gl.bufferData(gl.ARRAY_BUFFER, LT.total * LIGHT_BYTES, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(g.la.a_l0); gl.vertexAttribPointer(g.la.a_l0, 3, gl.FLOAT, false, LIGHT_BYTES, 0);
-      gl.enableVertexAttribArray(g.la.a_l1); gl.vertexAttribIPointer(g.la.a_l1, 2, gl.UNSIGNED_BYTE, LIGHT_BYTES, 12);
+      gl.enableVertexAttribArray(g.la.a_l1); gl.vertexAttribIPointer(g.la.a_l1, 4, gl.UNSIGNED_BYTE, LIGHT_BYTES, 12);
       gl.bindVertexArray(null);
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       LT.gpu = { gl, vao: lvao, buf: lbuf, bytes: LT.total * LIGHT_BYTES };

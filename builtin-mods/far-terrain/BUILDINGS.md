@@ -1,10 +1,11 @@
-# Far-terrain buildings (1.5.0), lights (1.6.0) and clearings (1.6.1)
+# Far-terrain buildings (1.5.0), lights (1.6.0), clearings (1.6.1) and torches (1.7.0)
 
 The players' bases of the other regions, drawn in the telescope with the far
 land. The terrain tiles are in TILES.md; this file covers the buildings: where
 they come from, how the app fetches and bakes them, the baked format, and how
-page.js draws them; the always-lit lights baked with them (Lights); and the
-clearings the far canopy leaves around them (Clearings).
+page.js draws them; the always-lit lights baked with them (Lights); the
+clearings the far canopy leaves around them (Clearings); and the torches
+predicted to be lit (Torches).
 
 ## The feed
 
@@ -45,7 +46,8 @@ New data comes about once an hour; a realm is about 2.4 MB with brotli.
   bake version or new tiles re-bake from the raw copy without a fetch.
 - **Bake** in a worker thread (src/far-buildings-bake.js, `worker_threads`
   from the module's source, so it works from the asar), never in the main
-  thread or the render thread: EU 1.4 s.
+  thread or the render thread: EU 1.4 s (1.5 to 1.9 s with torches).
+- **Towns and the torch record (1.7.0):** see Torches, below.
 
 ## The bake (src/far-buildings-bake.js)
 
@@ -73,6 +75,8 @@ New data comes about once an hour; a realm is about 2.4 MB with brotli.
 6. Lights (bake version 2): see Lights. Every land region's tile (with
    pieces or not) is scanned for lava points; placed pieces of a type in
    LIGHT_TYPES (empty) would light on their floor (step 3).
+7. Torches (bake version 3): the torches predicted lit, as lights on their
+   floor (step 3); see Torches.
 
 EU, 10 Dec feed: 613,644 pieces, 489,948 used, 21,217 bases, 517,372 cells,
 109,300 runs (33,279 with a roof slope, 10,867 hidden) in 575 regions;
@@ -83,7 +87,8 @@ EU, 10 Dec feed: 613,644 pieces, 489,948 used, 21,217 bases, 517,372 cells,
 ## FTB1 (deflated)
 
     0   'FTB1'
-    4   u16 version (BAKE_VERSION, 2; 1 had no light section)
+    4   u16 version (BAKE_VERSION, 3; 2 had no litAt, brightness or
+        facing; 1 had no light section)
     8   f64 recordedAt (ms)
     16  u32 R regions
     20  u32 T runs
@@ -94,10 +99,13 @@ EU, 10 Dec feed: 613,644 pieces, 489,948 used, 21,217 bases, 517,372 cells,
     ..  T runs, by column: u16 i[T], u16 j[T] (4 m cell from the region's
         south-west corner), u16 bottom[T], u16 top[T] (game units, 1/16 m),
         u8 len[T], u8 rows[T] (cells along x, y), u8 flags[T]
-    ..  lights: u32 LR regions, u32 L lights; LR x 12 B: i16 q, i16 r,
-        u32 first, u32 count; then by column: u16 x[L], u16 y[L] (quarter
-        metres from the region's south-west corner), u16 floor[L], u16 up[L]
-        (game units), u8 kind[L] (colour class | intensity class << 4)
+    ..  lights: u32 LR regions, u32 L lights, f64 litAt (ms: the time the
+        torches are lit for; version 3); LR x 12 B: i16 q, i16 r, u32 first,
+        u32 count; then by column: u16 x[L], u16 y[L] (quarter metres from
+        the region's south-west corner), u16 floor[L], u16 up[L] (game
+        units), u8 kind[L] (colour class | intensity class << 4),
+        u8 bright[L] (0..255), u8 face[L] (yaw / 2, 0..179; 255 all sides)
+        (the last two version 3; version 2 reads as 255, 255)
 
 Flags: 1 body stone, 2 top is a roof, 4 top stone, 8 roof slope (wedge),
 16-48 the slope's rise (0 +x, 1 +y, 2 -x, 3 -y), 64 hidden.
@@ -227,6 +235,112 @@ the shipped tiles; each run's top against the land surface over it):
 Those still under are mostly within 2 m: coarse ground triangles against
 the 16 m ground. Near trees around 20,-11: 27,422 -> 23,713.
 
+## Torches (1.7.0)
+
+The user's choice after the torch research of Dec 11 (FORMULA.md and the
+reference lit-torches.js, asciiwraps-research/torch-lighting): show the
+torches that are likely lit, in the formula's **dither** mode.
+
+**What the game does:** a torch post or wall torch burns while its
+`lit_until_ms` is ahead of the server clock, 72 h after it was placed or
+relit (relighting is by hand, one torch at a time, with charcoal). The feed
+has no such field and no age, and no static rule from the feed tells lit
+from burnt out well (AUC 0.53 to 0.71). Ground truth (789 torches read in
+29 regions, Dec 11): 98 % of torches under 72 h old were lit, 17 % of older
+ones (all relit by hand), 35 % in all.
+
+**The formula (bake, `litTorches`, ported from the reference and checked
+against it on the EU feed: the same 588 torches, kinds and brightnesses):**
+
+    p = 1 - (1 - pYoung) (1 - pRelit)        brightness = 0.35 + 0.65 p
+
+- pYoung from the app's **first-seen record** (`trackTorches`): a torch first
+  seen in feed T, the feed before it T0: 0.98 while now <= T0 + 72 h, 0 from
+  T + 72 h, a straight fall in between (the app was off). In the first feed
+  kept (age unknown): 0.98 x prior x (1 - (now - first feed) / 72 h); no
+  record: 0.98 x prior. Prior: 0.12 posts, 0.33 wall torches.
+- pRelit, the user's **wire model**: 16 m world cells with any structure are
+  wires; each town hall of the towns feed is a source of sqrt(residents),
+  running through neighbouring wire cells (8) for 4 + 2 x residents steps
+  (at most 90), keeping 0.9 a step; a torch takes the strongest current I of
+  its cell: none 0.03; else w x (0.15 + 0.65 smoothstep(2.5, 4, I)), w 1 for
+  wall torches, 0.35 for posts.
+- **Dither:** torches within 15 m are one group (they are lit and put out
+  together: 96 % of such groups all lit or all out); a young torch is shown,
+  and of the rest a stable share p (the group's mean) of the groups, by a
+  hash of the group's place. EU, Dec 11: 588 of 1,965 torches shown (30 %;
+  the game's own share was 35 %); first run 603, no towns 427. Measured
+  against the ground truth: precision 0.71, recall 0.82 with the record
+  (0.46 / 0.52 on a first run, rising over 72 h as the record fills).
+- **Face or top:** the feed has no socket. A wall torch is on a wall face
+  when a wall, doorway or window wall on the same line (yaw equal mod 180)
+  has its centre line 0.85 m (+-0.2) behind it along -(facing) and its
+  centre within 3 m along the wall (419 of 419 right in the game); its flame
+  faces (-sin yaw, cos yaw). Else it is on a top (wall, railing, fence,
+  post) and, like posts, seen from all sides.
+- **Indoors:** a post with a floor or roof piece of its region 2 m or more
+  over it (within its 6 m square) is left out.
+- **Lights:** each shown torch a light on its floor (step 3), its flame 1.56 m
+  (post), 0.63 m (face) or 0.81 m (top) over its own z; kind flame with
+  intensity class 3 (the strength is brightness x facing, the v2 preview's
+  look); brightness and facing bytes. EU: 588 torch lights, 2,509 in all; the
+  file 565,036 -> 570,095 bytes deflated (+5 KB; 11 B a light raw).
+
+**The app (src/far-buildings.js):**
+
+- **Towns feed:** `https://wiki.asciilands.io/api/towns` (all realms in one,
+  106 KB, about 32 KB compressed; `Cache-Control: max-age=60`), fetched inside
+  a map check, after the map answered (200 or 204), when the cached copy is
+  older than its max-age: so at most once a map check, never more often than
+  the map feed. Same User-Agent, no cookies, nothing about the player, 60 s
+  timeout; its own back-off (1, 2, 4, 8 h) after failures; none on a map
+  failure. Cached as `towns.json` (written atomically; state.json keeps its
+  okAt, attemptAt, failures, maxAge). Offline or failing: that copy; with
+  none the wire model has no halls (young torches and priors only).
+- **Record:** `torches-<realm>.json` beside the cache, `{ v, realm, since, at,
+  seen: { key: [first seen, the feed before] } }`, key zone|w or p|x|y|z|yaw.
+  The worker folds every feed it bakes into it (also a re-bake from the
+  cached feed; the same or an older feed changes nothing) and the app
+  writes it atomically. It survives restarts; a gap with the app off needs
+  nothing special (a torch first seen after it keeps the last feed before
+  the gap as its "before"). EU: 1,962 torches, 107 KB (13 KB deflated);
+  `trackTorches` 3 ms. A broken file starts a new record.
+- **Re-bake:** every new feed; on a 204 from the cached feed when the towns
+  changed (a fingerprint of the realm's rows) or the lights are an hour old
+  (young torches burn out); a new bake version or tiles as before. The
+  served file's ETag carries litAt, and page.js reads a file again when its
+  litAt changed.
+- **Checked live** (Dec 11 04:56 UTC, a fresh profile with the cache of
+  00:32 made an hour stale): one map request (`&since=`: 200, the feed of
+  04:34) and one towns request (200, max-age 60 s), baked in the worker in
+  1.65 s: 573 torches lit (560 outside the game's square from 20,-11),
+  569,941 bytes; the record went on from the earlier feeds (1,966 torches,
+  4 new since 00:32).
+
+**Drawing (page.js):** through the light path (one `POINTS` sample a light,
+forced '*' / '+' / tint, night level, air and sky fade, the stable dither),
+the strength times brightness / 255, and for a face torch times the facing
+falloff, in the vertex shader per point:
+
+    d = dot(normalize(eye.xy - light.xy), (-sin yaw, cos yaw))
+    visible = sqrt(clamp((d + 0.17365) x 0.85204, 0, 1))      // gone past 100 degrees
+
+Placed where they can be seen against the columns drawn for their region at
+its coarsening (4 m cells, from 3.5 km 8 m, past 15 km 16 m; `torchPlace`,
+tested in scripts/far-terrain-tests.js):
+
+- a face torch whose way out along its facing is clear within one cell is
+  on an outer face: pushed out to clear the column, at least half a cell
+  + 0.5 m;
+- one deeper in a footprint, and a post or top torch inside a column, sits
+  0.5 m over the column's top;
+- every torch is raised 0.3 m a km of distance toward the eye (depth bias:
+  a box top does not swallow it; ridges, tens to hundreds of metres, still
+  hide it). Lava is drawn as in 1.6.0.
+
+By day no draw call, as before. The vertex is 16 B as for lava (bytes 14
+and 15 were spare: brightness and facing).
+
 ## Cost (timer queries around the mod's draw)
 
 Region 20,-11, EU feed, telescope up, pitch 8, buildings on and off switched
@@ -261,11 +375,33 @@ All in ms, 1,200 frames each (600 in the first two rows of buildings). Above abo
 15,000 boxes (some 300,000 vertices) one frame in ten took 0.3 to 1.5 ms on
 this GPU; splitting into more draw calls did not help, fewer boxes did.
 
+Torches (1.7.0), night (client clock at midnight), torches on and off every 30
+frames (a test-only switch in a scratch copy sends torch vertices off screen in
+the vertex shader; the shipped draw is otherwise the same), Dec 11:
+
+| view | boxes / lights drawn | off (median / mean) | on (median / mean) | added |
+|------|----------------------|---------------------|--------------------|-------|
+| region 20,-11, bearing 30 (Raven Bracken Heights, lava fields) | 14,749 / 1,803 | 0.0799 / 0.155 | 0.0799 / 0.144 | 0.000 median |
+| same, second run | 14,749 / 1,803 | 0.0799 / 0.162 | 0.0799 / 0.172 | 0.000 median |
+| region 20,-11, bearing 330 | 14,607 / 169 | 0.0778 / 0.090 | 0.0778 / 0.090 | 0.000 |
+| Hearth Alder Snowfields peak, bearing 175 (camera override, scratch copy) | 33,869 / 555 | 0.1403 / 0.333 | 0.1403 / 0.348 | 0.000 median |
+
+1,190 frames each (590 in the last row); the means carry the odd 0.3 to 1.7 ms
+frame both ways. One dot product and one sqrt a light point.
+
+Torch glyphs (2 x 2 sample cells that torches add or raise, torches on against
+off in the same frame), the Hearth Alder Snowfields peak, bearing 175, night,
+EU feed of Dec 11 00:32 with the two-feed record (the v2 preview's inputs):
+pitch 8 19 ('*' 7, '+' 9, tint 3), the v2 preview 21 (6, 12, 3); pitch 10 25
+(10, 11, 4), the preview 27 (9, 15, 3). Region 20,-11, bearing 30: 1.
+
 ## Not covered
 
 - Buildings inside the game's own square are the game's; the feed's for the
   current region are never drawn.
-- Lakes, creatures and players are not drawn; nor are lights that can be
-  out (torches, fires, stations), since the feed does not say if they burn.
+- Lakes, creatures and players are not drawn; nor are fires and stations,
+  which burn only in use. Torches are a prediction (Torches): about the right
+  number, but in dither mode many are the wrong ones (precision 0.71 with a
+  full record, 0.46 on the first run).
 - The feed is the wiki's (hourly); a base built since shows at the next
   fetch.
