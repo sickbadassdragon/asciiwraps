@@ -27,6 +27,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `structure-updates` | `game_web_app.js` | "structure-compare": structures in a state message are compared field by field instead of with two `JSON.stringify` calls each. |
 | `hud-updates` | `index.js`, `ui-game.js` | HUD setters called every frame are skipped when they would write what is already on the page; floating labels and harvest popups write only what differs; "hud-tidy" skips the label measuring when no label changed. |
 | `interior-view` | `interiors.js` | Five patches against flicker and repeated work in interiors and Dollhouse. See below. |
+| `interior-geometry` | `interiors.js` | The corners the indoor mask is painted from are worked out once and kept while the room and the hidden pieces are the same, instead of on every frame the view moves. See below. |
 | `sign-paths` | `signs.js` | The test for walls between the character and a sign looks at the structures around that line (the game's own grid) instead of every structure in the region. |
 | `torch-list` | `world-effects.js` | The torches whose flames may be drawn are found again only when the character reaches other grid cells or a structure changes; lit and hidden are still tested every frame. |
 | `room-early` | `interiors.js` | Outdoors, "no room" and "nothing to hide" are answered from the few structures next to the character (the game's own grid and tests) instead of several passes over the region on every half-step. Indoors, the room found for the floor tile the character stands on is kept between steps (the room cache, see below). Skipped as a whole if the game changes a line it copies. |
@@ -61,6 +62,14 @@ Patch ids (the names the console notes as applied) are in quotes.
   the Dollhouse mask uses a `Set` for hidden ids, works out open edges once per room, and reuses
   the room picture and finished mask while nothing moved. Offline, under a large market roof, a
   mask paint went from 14.2 ms to about 2 ms; 1,640 frames compared pixel for pixel were identical.
+- **`interior-geometry`.** To paint the mask the game went through the room on
+  every frame the view moves: the corners of every floor tile, step face, open edge and wall, worked
+  out in the world and then asked from the engine one by one. The patch runs the game's own code
+  once to write the corners down and keeps the list while the room, its pieces and the hidden ids
+  are the same (compared every frame). On the other frames each different corner is asked from the
+  engine once, with the same numbers, and the shapes are drawn in the game's order. Doors and posts
+  still go through the game's own line every frame. Walking in a hall, 61 to 68 fps; at 429 paints
+  the shapes were the same as the game's own code gave. Comparison switch: `interiorGeometry`.
 - **`region-crossing`, "travel-push".** The crossing's state pushed every structure and resource
   node into the engine, then the map load cleared them and pushed them all again. When a map load
   will follow, the first push is held back and dropped at the map-ready reapply. If the crossing
@@ -84,7 +93,7 @@ Patch ids (the names the console notes as applied) are in quotes.
   one, no boat has moved, and for at most a second; the answer for the 150-unit window only while
   the next window holds exactly the same structures. The game's two-step search is unchanged.
   Walking in a hall, 56 to 61 fps; the same rooms at 445 positions in the world and 4,303 offline.
-  Comparison switch: `roomMemo`. The mask repaint, the larger indoor cost, is not touched.
+  Comparison switch: `roomMemo`.
 - **`readback-async`.** Loaded only when the app is started with `--async-readback`
   (`"Asciilands Desktop.exe" --async-readback`, or `npm start -- --async-readback`). After drawing
   the mesh pass the game calls `gl.readPixels`, which stops the main thread until the graphics

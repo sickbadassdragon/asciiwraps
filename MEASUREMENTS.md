@@ -36,6 +36,9 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | `instant-panels` | Not measured: it has no switch | | | |
 | `interior-view` | Standing, ms/s | 708 | 670 | -38 ms/s |
 | | Walking, fps | 70.2 | 70.8 | No clear difference |
+| `interior-geometry` | Measured 2026-12-11: walking indoors in a hall in the town (7,447 structures), fps; three rounds of 20 seconds each way, automatic steps, window 1011x604, the room cache on, a second game window open | 62.3, 60.3, 59.9 | 69.0, 64.1, 69.8 | About +7 fps (+11%) |
+| | The same walks: painting the indoor view (`paint` in `interiors.js`), ms/s in CPU profiles | 210, 212, 206 | 151, 163, 155 | About -53 ms/s |
+| | The same shapes as the game's own code, compared number for number at every paint of a 10-second walk: paints that differ, of 429 | | 0 | |
 | `key-handlers` | Standing with one key held down (30 key events a second), ms/s, six rounds | 598 | 585 | -14 ms/s, at the edge of the noise (rounds: -5, -28, -27, +7, -22, -8) |
 | | Walking, fps; key presses were not steady and the connection dropped once | 71.8 | 81.3 | No clear difference |
 | `lake-mesh-memo` | Standing, ms/s | 652 | 622 | -30 ms/s |

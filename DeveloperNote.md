@@ -50,10 +50,10 @@ to.
 ## What could still be done here
 
 Indoors, with a view that blacks out the outside, the mask is painted again on every frame the
-view moves: about 165 to 205 ms of every second while walking in a hall, after the room cache.
-The engine places every corner of the room on screen with perspective, rounded to a mask cell, so
-corners off screen cannot be worked out without asking it. Keeping the room's corner positions in
-the world between frames, so that only the screen positions are asked again, was not tried.
+view moves: about 155 ms of every second while walking in a hall, with the room cache and the
+kept room geometry. The engine places every corner of the room on screen with perspective, rounded
+to a mask cell, so corners off screen cannot be worked out without asking it. What is left is
+those engine calls, drawing the shapes and reading the mask back.
 
 Small gains, each around 1% or less on the machine measured:
 

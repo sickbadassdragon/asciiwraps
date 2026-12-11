@@ -1,7 +1,7 @@
 # Asciilands Desktop
 
 A Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the game from
-`https://asciilands.io/play/` and applies 27 performance patches as the game's scripts load. All of
+`https://asciilands.io/play/` and applies 28 performance patches as the game's scripts load. All of
 them are always on. Nothing that is sent to the game's server changes, and no patch lowers the
 resolution or detail of the picture.
 
