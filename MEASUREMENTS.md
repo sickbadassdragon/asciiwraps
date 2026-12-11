@@ -59,6 +59,10 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | Walking, fps | 74.1 | 75.3 | No clear difference |
 | `room-early` | One update of the room code along a 120-position walk outdoors, on the town's 7,367 real structures, ms; the game's own functions, nine rounds each way, with `structure-kinds` on | 1.48 | 0.20 | -1.29 ms (-87%), every round |
 | | The same answers with it off and on: positions that differ, of 3,721 around the character (583 in a room, 805 with pieces to hide) | | 0 | |
+| | Room cache, measured 2026-12-11: walking indoors in a hall (room of 286 tiles) in the town, now 7,447 structures, fps; two rounds of 20 seconds each way, automatic steps, window 1011x604, a second game window open | 55.9, 57.1 | 61.8, 61.1 | About +5 fps (+9%) |
+| | The same walks: the indoor script (`interiors.js`), ms/s in CPU profiles | 320, 309 | 267, 267 | About -48 ms/s |
+| | The same rooms with the cache off and on: positions that differ, of 445 around the character (369 in a room, 27 different rooms) | | 0 | |
+| | The same offline, on a made-up town with a hall wider than the game's 150-unit window: positions that differ, of 4,303 (760 in a room) | | 0 | |
 | `sign-paths` | Sign drawing while walking with 3 or 4 signs in reading range, ms/s in CPU profiles (three of 20 seconds each way) | 136 | 25 | -111 ms/s (rounds off: 128, 143, 139; on: 30, 27, 18) |
 | `structure-kinds` | One update of the room code (which room, which roof pieces to hide) on the town's 7,367 real structures, ms; the game's own functions called at 120 positions around the character, 18 rounds each way | 1.80 | 1.51 | -0.29 ms (-16%), every round |
 | `structure-updates` | Not measured: it has no switch | | | |

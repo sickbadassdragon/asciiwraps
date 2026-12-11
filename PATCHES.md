@@ -29,7 +29,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `interior-view` | `interiors.js` | Five patches against flicker and repeated work in interiors and Dollhouse. See below. |
 | `sign-paths` | `signs.js` | The test for walls between the character and a sign looks at the structures around that line (the game's own grid) instead of every structure in the region. |
 | `torch-list` | `world-effects.js` | The torches whose flames may be drawn are found again only when the character reaches other grid cells or a structure changes; lit and hidden are still tested every frame. |
-| `room-early` | `interiors.js` | Outdoors, "no room" and "nothing to hide" are answered from the few structures next to the character (the game's own grid and tests) instead of several passes over the region on every half-step. Skipped as a whole if the game changes a line it copies. |
+| `room-early` | `interiors.js` | Outdoors, "no room" and "nothing to hide" are answered from the few structures next to the character (the game's own grid and tests) instead of several passes over the region on every half-step. Indoors, the room found for the floor tile the character stands on is kept between steps (the room cache, see below). Skipped as a whole if the game changes a line it copies. |
 | `structure-kinds` | `interiors.js` | "kind-by-type": a structure's kind is looked up by its type text instead of once per structure, which makes every pass of the room code over a town cheaper. |
 | `game-menu` | `game_web_app.js`, `game-menu.js` | "menu-close": closers of windows that are not open are skipped. "menu-focus": focus goes back in the next frame. "menu-refresh": the cursor hint is written only when the pointer lock changes. |
 | `region-edge-guide` | `zone-boundary.js` | "zone-rect": the game's cached canvas rect instead of a layout query every frame. |
@@ -75,6 +75,16 @@ Patch ids (the names the console notes as applied) are in quotes.
   kept result is written back and the upload, draws and blocking readback are skipped. Passes with
   GPU terrain are never reused. In the world, 688 reused passes were compared with real ones: no
   differences. The larger part of the lake cost is in the engine and is not touched.
+- **`room-early`, the room cache.** Indoors the game found the room again on every half-step:
+  among the structures within 150 units and, in a room that reaches the edge of that window, once
+  more among every structure in the region. The result depends on the character only through the
+  floor tile and stairs it stands on, which of the heights compared with its own lie below it, and
+  one last test of its exact position against the walls. The patch keeps the result under those
+  and asks only the last test again. An entry is used while the game's structure list is the same
+  one, no boat has moved, and for at most a second; the answer for the 150-unit window only while
+  the next window holds exactly the same structures. The game's two-step search is unchanged.
+  Walking in a hall, 56 to 61 fps; the same rooms at 445 positions in the world and 4,303 offline.
+  Comparison switch: `roomMemo`. The mask repaint, the larger indoor cost, is not touched.
 - **`readback-async`.** Loaded only when the app is started with `--async-readback`
   (`"Asciilands Desktop.exe" --async-readback`, or `npm start -- --async-readback`). After drawing
   the mesh pass the game calls `gl.readPixels`, which stops the main thread until the graphics
