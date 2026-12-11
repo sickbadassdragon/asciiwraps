@@ -1,12 +1,12 @@
 {
   "format": 2,
   "id": "region-crossing",
-  "name": "Region crossing",
-  "version": "1.0.0",
+  "name": "Optimization Mod #5",
+  "version": "2.0.0",
   "author": "asciiwraps",
   "type": "Game Optimization",
-  "description": "Crossing into a region no longer puts every structure into the engine twice, and the minimap's building marks are rebuilt in the next frame.",
-  "details": "Two edits in game_web_app.js. \"travel-push\": the region state that arrives with a crossing put every structure and resource node into the engine, and the map load that follows clears them and puts them all in again (about 250 ms of the freeze in a large town). When a map load will follow, the first set is kept aside and dropped when the map load puts them in; when none follows, or anything goes wrong (a failed load, an error, 10 s passing), they are put in as the game does. Only the engine calls move: the game's state is set exactly as before. \"minimap-defer\": a minimap rebuild asked for by the zone panel (thousands of building marks on arrival, 142 ms) runs in the next frame, once for any number of asks. Nothing that is sent to the game's server changes. Turned off, the game's own code runs again at once; the patch itself goes at the next reload.",
+  "description": "Crossing into a region: structures go into the engine once, and the minimap's buildings a frame later.",
+  "details": "Takes about 250 ms of repeated work out of the crossing freeze, and moves a 142 ms minimap rebuild out of the arrival frame. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
   "offKey": [
     "travelPush",

@@ -38,6 +38,36 @@ the game's own JavaScript loops, and are upper bounds.
 
 ---
 
+## Optimizations replaced with main's, numbered (11 Dec 2026)
+
+Every Game Optimization mod in `builtin-mods/` was replaced with the matching optimization from
+the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
+
+- **Mapping:** main has the same 23 optimizations as this branch, one folder each, with the same
+  ids, patch ids and off keys. Their `patches.json` are byte-identical to the ones here (main's
+  `bf38284` moved them unchanged; neither branch changed their code since), and their page
+  scripts and `style.css` differ only in comments. Nothing is only in main, and no tracked
+  optimization is only here, so none was dropped. far-terrain (Interface) is not an optimization
+  and is unchanged.
+- **What changed:** each folder now holds main's `patches.src.js`, `page.js` and `style.css`
+  (comments adapted to the mod format; `patches.json` rebuilt, the same bytes), and a new
+  manifest: the name is **Optimization Mod #N**, the description one line, and the details one to
+  three short sentences with the gain main gives (plus, for the Experimental ones, the evidence
+  and the two notes the tests ask for). Version 2.0.0. The old signatures were removed: every
+  folder must be signed again.
+- **Order** (biggest gain first, from main's PATCHES.md, as main's MEASUREMENTS.md has no figures
+  yet; the two that draw fewer pixels last): #1 interior-view, #2 lake-mesh-memo, #3
+  effect-overlay, #4 ground-wear, #5 region-crossing, #6 game-menu, #7 mesh-cache, #8
+  hud-updates, #9 character-uploads, #10 forge-screen, #11 discovery-sync, #12 readback-copy, #13
+  instant-panels, #14 pose-calls, #15 combat-calls, #16 structure-updates, #17 world-effects, #18
+  lazy-state, #19 paint-containment, #20 region-edge-guide, #21 gc-savings, #22
+  auto-half-resolution, #23 preset-density.
+- **Ids:** unchanged, so every player's on/off choices are kept (no reset), the old-switch
+  migration in `src/mod-folder.js` still applies, and the patches apply in the same order.
+- **Configure:** names now sort with numbers by value (#2 before #10).
+
+---
+
 ## Big fixes
 
 ### 3. Effect overlay: don't redraw and upload when there is nothing new

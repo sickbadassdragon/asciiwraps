@@ -5,7 +5,7 @@
    browserlands/ui-game.js "hud-tidy": the label tidy after each frame's
    labels asks this mod's page.js (window.__asciilandsHudTidy) first, which
    says to skip it when no label moved or changed since the last one, less
-   than 500 ms ago. Without page.js (or with the mod off: offKey "hud") the
+   than 500 ms ago. Without page.js (or with offKey "hud" set) the
    tidy runs as the game's own code does.
 
    Moved word for word from src/game-patches.js ("hud-tidy"). */

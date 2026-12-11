@@ -1,12 +1,12 @@
 'use strict';
-/* readback-copy (CHANGESEXPERIMENTAL.md fix 5): the source of patches.json
+/* readback-copy (PATCHES.md on main): the source of patches.json
    (node scripts/build-builtin-mods.js writes it; never edit patches.json by
-   hand). Experimental, off by default.
+   hand).
 
    browserlands/gpu-renderer.js pass(): after the mesh pass's readback, a
    per-sample loop copies the result (4 words a pixel) into the engine's
    samples (2 words a sample), its sun bytes and its fog depth, checking for
-   each sample whether the sun and fog targets are there. The planned
+   each sample whether the sun and fog targets are there. A
    whole-row set() copy is left out: the readback has 4 words a pixel and the
    samples 2 (the sun and fog values go to separate arrays), so no layout is
    the same and set() could not copy it exactly. Instead the same copy runs

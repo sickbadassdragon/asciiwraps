@@ -13,6 +13,14 @@ player deleted is not put back), on by default and switchable one by one in Conf
 "(mod: <id>)"; the quoted names ("travel-push") are the patch ids the console notes as applied.
 The Experimental mods, on by default like every bundled mod, are in [CHANGESEXPERIMENTAL.md](CHANGESEXPERIMENTAL.md).
 
+Configure lists the optimizations by number, with a short description and details under the arrow.
+The numbers, by id: #1 `interior-view`, #2 `lake-mesh-memo`, #3 `effect-overlay`, #4
+`ground-wear`, #5 `region-crossing`, #6 `game-menu`, #7 `mesh-cache`, #8 `hud-updates`, #9
+`character-uploads`, #10 `forge-screen`, #11 `discovery-sync`, #12 `readback-copy`, #13
+`instant-panels`, #14 `pose-calls`, #15 `combat-calls`, #16 `structure-updates`, #17
+`world-effects`, #18 `lazy-state`, #19 `paint-containment`, #20 `region-edge-guide`, #21
+`gc-savings`, #22 `auto-half-resolution`, #23 `preset-density` (the last two draw fewer pixels).
+
 Ground rules for every change:
 
 - No message to the game's server is made up, altered or automated by the app: everything sent is

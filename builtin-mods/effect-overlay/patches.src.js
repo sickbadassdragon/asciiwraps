@@ -1,7 +1,7 @@
 'use strict';
-/* effect-overlay (CHANGESEXPERIMENTAL.md fix 3): the source of patches.json
+/* effect-overlay (PATCHES.md on main): the source of patches.json
    (node scripts/build-builtin-mods.js writes it; never edit patches.json by
-   hand). Experimental, off by default. offKey "effectOverlay" for all three.
+   hand). offKey "effectOverlay" for all three.
 
    "overlay-skip" (browserlands/scene-effects.js paint()): the effect layers
    draw into one 2D surface that is cleared and sent to the graphics card

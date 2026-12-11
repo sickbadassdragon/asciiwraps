@@ -1,21 +1,21 @@
 'use strict';
-/* combat-calls (CHANGESEXPERIMENTAL.md fix 8): the source of patches.json
+/* combat-calls (PATCHES.md on main): the source of patches.json
    (node scripts/build-builtin-mods.js writes it; never edit patches.json by
-   hand). Experimental, off by default. offKey "combatCalls" for both.
+   hand). offKey "combatCalls" for both.
 
    browserlands/combat.js, the per-frame "wildlife-motion" task:
    "creature-calls" drawCreatures() placed each creature with
    native('AK_CombatActor', ...), a Module.ccall with a new list of seven
    'number' types and a new list of arguments each time. With only numbers in
    and no value back, ccall only looks up Module._AK_CombatActor and calls it
-   with those arguments (index.js), so the mod calls it directly, with the
+   with those arguments (index.js), so the patch calls it directly, with the
    same arguments. Where it is missing, the game's call runs as before.
    "body-colliders" updateColliders() cleared the engine's body colliders and
    added every creature's and other player's body again, every frame. The
    engine keeps them as a plain list (index.wasm: AK_ClearBodyColliders sets
    its count to 0, AK_AddBodyCollider appends one if its five numbers are
    finite and the list has room; nothing else in the engine writes that
-   list, which the local movement only reads). The mod works out the same
+   list, which the local movement only reads). The patch works out the same
    bodies the same way, in the same order, and rebuilds the engine's list
    only when that sequence of numbers differs from the one it last built
    (a creature or player moved, came or went; 0 and -0 count as different).

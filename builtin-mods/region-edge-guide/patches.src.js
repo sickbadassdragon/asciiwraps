@@ -8,7 +8,7 @@
 
    Moved from src/game-patches.js ("zone-rect") with one change: its off key
    is its own, "zoneRect" (it was "timers", shared with game-menu's
-   menu-refresh, so turning one mod off would have stopped the other's code). */
+   menu-refresh, so setting one key would have stopped the other's code). */
 const { OFF } = require('../patch-helpers.js');
 
 module.exports = [

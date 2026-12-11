@@ -10,8 +10,7 @@
    script). It only says "same" when the two would give exactly the same JSON
    (same keys in the same order, same values); anything unusual counts as
    "different", which is what the game did anyway. It has no off key: the
-   comparison gives the game's own answer, and the patch goes at the next
-   reload once the mod is off.
+   comparison gives the game's own answer.
 
    Moved word for word from src/game-patches.js (SAME_JSON, "structure-compare"). */
 

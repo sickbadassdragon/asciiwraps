@@ -188,7 +188,8 @@
       else {
         list.replaceChildren(...order.map(type => {
           const headingId = 'mod-type-' + type.toLowerCase().replace(/[^a-z]+/g, '-');
-          const items = groups.get(type).slice().sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+          // Numbers in names sort by value: "Optimization Mod #2" before "#10".
+          const items = groups.get(type).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id));
           const group = el('li', { class: 'mod-group' },
             el('h4', { id: headingId, text: type }),
             el('ul', { class: 'mods' }, ...items.map(modItem)));

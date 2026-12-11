@@ -1,7 +1,7 @@
 'use strict';
-/* mesh-cache (CHANGESEXPERIMENTAL.md fix 6): the source of patches.json
+/* mesh-cache (PATCHES.md on main): the source of patches.json
    (node scripts/build-builtin-mods.js writes it; never edit patches.json by
-   hand). Experimental, off by default.
+   hand).
 
    browserlands/gpu-renderer.js: evict() (run every 600 mesh passes) dropped
    every mesh type unused for 600 passes: 5 s at 120 Hz, half that near water,

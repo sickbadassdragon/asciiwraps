@@ -32,9 +32,10 @@ the app is called **Asciilands Desktop**.
 - Game optimizations (interior view and Dollhouse mask, HUD and timer updates, menu closing,
   world effects, worn ground, region crossings, the forge screen), each a bundled mod in your mods
   folder, with no change to anything sent to the server and switchable one by one in Configure
-  (Performance > Game optimizations...). Crossing into a large town froze for about 1.1 s; now about 0.5 s
+  (Performance > Game optimizations...), listed as Optimization Mod #1 to #23 (see CHANGES.md for
+  which is which). Crossing into a large town froze for about 1.1 s; now about 0.5 s
 - Larger JS memory nursery on PCs with 8 GB of RAM or more, for fewer garbage-collection pauses
-- Chests, stations and market stalls open instantly while the server responds (the instant-panels mod)
+- Chests, stations and market stalls open instantly while the server responds (the instant-panels mod, Optimization Mod #13)
 - **Ctrl+Shift+M** opens the app menu anywhere
 - An Uninstall button that removes the program and its data folder, and nothing else
 

@@ -1,14 +1,14 @@
 'use strict';
-/* pose-calls (CHANGESEXPERIMENTAL.md fix 7): the source of patches.json
+/* pose-calls (PATCHES.md on main): the source of patches.json
    (node scripts/build-builtin-mods.js writes it; never edit patches.json by
-   hand). Experimental, off by default. offKey "poseCalls" for both.
+   hand). offKey "poseCalls" for both.
 
    "pose-receive" (game_web_app.js handleRemotePose and applyPeerBoat): each
    other player's pose (20 a second each) made 4 Module.ccall calls, each
    with a new list of argument types and a new list of arguments. With only
    numbers in and no value back, the engine's ccall (index.js) does nothing
    but look up Module["_" + name] and call it with the arguments as they are
-   (its own cwrap hands back that same function for such calls), so the mod
+   (its own cwrap hands back that same function for such calls), so the patch
    calls Module._AK_CoopReceivePose and the three AK_SetPeer* directly, with
    the same arguments worked out the same way. Where a function is missing,
    the game's ccall runs (and fails) as before.

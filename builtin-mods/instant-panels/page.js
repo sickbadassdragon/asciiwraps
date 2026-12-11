@@ -1,4 +1,4 @@
-/* Open panels instantly: the instant-panels mod's page script (manifest "page"; on by default).
+/* Open panels instantly: the instant-panels mod's page script (manifest "page").
 
    Using a chest, crafting station or market stall in the world, the game
    first asks the server (a station_visit action), and only opens its menu
