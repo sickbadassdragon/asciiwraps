@@ -74,3 +74,72 @@ Two things were not measured and may hold more:
   one frame later by design.
 - Move the lighting pass, which runs in the engine on the main thread, to the graphics card or a
   worker.
+
+## Found by reading the engine
+
+These come from decompiling `index.wasm` of the build served on 2026-12-10 (986,498 bytes) and
+from CPU profiles of walking indoors in a town of 7,447 structures at about 65 fps. Function
+numbers are that build's and will change. Nothing here is patched; it is for whoever has the
+engine's source. Times are per second of play on the machine the profiles came from.
+
+### A bug: the game can freeze when you leave a server and join again
+
+Leaving a server and joining again without restarting sometimes freezes the whole page for good.
+It is an endless loop in the engine, recorded twice with the same stack, four seconds apart:
+
+```
+function 345   unlink an instance from its world's list
+function 63    delete an instance
+function 378   clean-up before a map load
+function 376   load a map
+AsciickerLoop  (the game's frame loop)
+```
+
+- Function 378 goes through a table of building pieces the renderer made for the last world (20
+  bytes each, count at address 671608, rebuilt by `Render` whenever the structures change) and
+  deletes each piece's instance.
+- Function 345 unlinks an instance by walking its world's list until it meets it. The loop has no
+  end condition for "not in the list": it reads the next pointer of whatever it reaches, null
+  included, and goes on through unrelated memory.
+- So one of those pieces is no longer in its world's list by the time of the second join, most
+  likely freed when the first world went away while the table kept its pointer. Whether it then
+  loops for ever depends on what is in that memory, which fits that it sometimes works two or
+  three times.
+
+What makes the pieces invalid on leaving was not found. Two changes would each cure it: clear that
+table when the world it belongs to is destroyed, and stop the unlink loop at the end of the list.
+The app cannot do either: the only thing possible from outside is to write zero to the count at a
+fixed address, which is right for one build only.
+
+### Work `Render` repeats every frame
+
+`Render` (function 753) took 383 ms of every second in the profile, 125 of them in its own code.
+
+- **Sine and cosine: 32 ms/s.** `Render` calls the C library's `sinf` and `cosf` in 22 places
+  each, some inside loops over every structure or every character. Each call is the full library
+  routine. Angles of structures do not change from frame to frame, so their sine and cosine could
+  be kept with the structure. Which of the 22 places the time belongs to was not measured.
+- **A name test that copies 256 bytes: about 30 ms/s.** A search of the world (functions 122 and
+  113) calls function 952 for every instance it visits. That function copies the instance's name
+  into a 256-byte buffer on the stack (string length, a bounded copy, and zero fill of the rest)
+  and then compares only its first eight bytes with `scenery/`. Comparing the eight bytes where
+  they are, or keeping a flag on the instance, would do the same.
+- **Eight passes over every structure in the region.** `Render` has eight separate loops over the
+  whole structure list (count at `world + 192160`, 56 bytes each), whether or not a structure is
+  on screen. One computes a hash of all of them with four float-to-integer conversions each, to
+  see whether anything changed; another rebuilds a list of blocking boxes from scratch. In a town
+  of 7,447 structures that is about 60,000 visits a frame. A change counter set where structures
+  are added, changed and removed would replace the hash, and the box list could be rebuilt only
+  when it fires.
+- **Collecting lights: 41 ms/s.** Function 452, called by `AK_GpuLightFrame` and
+  `AK_EnvironmentLightMap`, gathers casters and cell owners for the light pass on the main thread
+  every frame, 38 ms/s of it in its own code. It was not read closely.
+
+### A lookup the scripts pay for
+
+`AK_BuildVisualCorner(id, corner, axis)` (function 575) finds the structure by going through the
+whole structure list until the id matches, then makes one more pass over the piece table for the
+height. The game's `interiors.js` calls it 24 times for every door and post, every time the indoor
+mask is painted: 7.8 ms/s in the profile. A table from id to structure in the engine would remove
+the search. This one can also be reduced from the scripts, by keeping a door's corners while the
+structure list is unchanged; that has not been tried.
