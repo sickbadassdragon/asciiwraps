@@ -111,14 +111,72 @@ table when the world it belongs to is destroyed, and stop the unlink loop at the
 The app cannot do either: the only thing possible from outside is to write zero to the count at a
 fixed address, which is right for one build only.
 
+### Where the engine's time goes, in order
+
+Two measurements, in the town (about 7,500 structures), all patches on:
+
+- A CPU profile of walking indoors at about 65 fps gives the time per engine function. The engine
+  took about 325 ms of every second.
+- A sampler that stops the page 45 times a second and notes the byte offset inside the engine
+  (7,126 samples, outdoors and under a roof, which agreed within a point). It says which loop of a
+  function the time belongs to. Attaching it makes the browser run the engine in a slower mode
+  (108 fps fell to 70 before sampling started), so its shares are a guide, not exact.
+
+| # | What | Time | Where |
+| --- | --- | --- | --- |
+| 1 | Drawing the terrain and meshes | about 155 ms/s, calls out to the graphics passes included | functions 450, 277, 276, 329 |
+| 2 | One loop in `Render`: objects against building boxes | about 100 ms/s | function 753, offset +55155 |
+| 3 | Collecting for the light pass | 41 ms/s | function 452 |
+| 4 | Searching the world for what to draw | about 40 ms/s | functions 122, 113, 180, 952 |
+| 5 | The rest of `Render`'s own code | about 55 ms/s | function 753 |
+| 6 | `AK_BuildVisualCorner`, called by the indoor script | 8 ms/s | function 575 |
+
+**1. Drawing.** `Render` calls function 450, which calls 277 and 276; that is the software
+renderer and its hand-over to the graphics passes. Of the 155 ms/s, 109 are inside function 329,
+which was not taken apart: it includes the scripts' mesh pass and its blocking read. Function
+276's own code is small (13 ms/s).
+
+**2. The object and box loop. This is the largest avoidable cost found.** Near the end of
+`Render` there is a double loop:
+
+```
+for each object            (112-byte records at world + 35424, count at world[66200])
+  for each box             (16 bytes: x, y, z, yaw at world + 801416, count at world[233122])
+    s = sinf(-yaw); c = cosf(-yaw)
+    if the object is within 3 units of the box along both of its axes,
+       and between 12 below and 80 above it: skip the object
+```
+
+The boxes are made from the structure list earlier in the same call. The sine and cosine depend
+only on the box, but they are computed again for every object, so a frame makes
+objects x boxes x 2 library calls. In the samples this loop holds all of `Render`'s `sinf` and
+`cosf` time and more than half of `Render`'s own time: 11% of all samples, against 35% for the
+whole of `Render` with everything it calls. Three changes, each independent:
+
+- Keep `sin` and `cos` in the box when it is made (two more floats).
+- Reject by plain distance first: a box cannot contain an object more than about 4.3 units away.
+- Rebuild the boxes only when the structures change, and put them in a grid so that an object is
+  tested against the boxes near it.
+
+**3. Lights.** Function 452 is called by `AK_GpuLightFrame` each frame. Most of its time is in
+two loops over every cell of the light map that, for each cell, compare its four corner samples
+and sort out which caster or lamp owns it. This is per-cell work on the main thread that the
+light pass on the graphics card could do from the same samples.
+
+**4. World search.** Function 122 walks the world's tree twice a frame from `Render`: once
+through function 113, which visits everything and runs the name test described below, and once
+from function 334 through function 180, which tests each node's box against the view planes.
+The first walk has no such test.
+
+**5. The rest of `Render`.** Among it, a loop over every structure with no calls at offset
++53927 took 1 to 1.4% of all samples, the largest of the per-structure loops described below.
+
 ### Work `Render` repeats every frame
 
 `Render` (function 753) took 383 ms of every second in the profile, 125 of them in its own code.
 
 - **Sine and cosine: 32 ms/s.** `Render` calls the C library's `sinf` and `cosf` in 22 places
-  each, some inside loops over every structure or every character. Each call is the full library
-  routine. Angles of structures do not change from frame to frame, so their sine and cosine could
-  be kept with the structure. Which of the 22 places the time belongs to was not measured.
+  each. Practically all of the time is in the object and box loop above.
 - **A name test that copies 256 bytes: about 30 ms/s.** A search of the world (functions 122 and
   113) calls function 952 for every instance it visits. That function copies the instance's name
   into a 256-byte buffer on the stack (string length, a bounded copy, and zero fill of the rest)
