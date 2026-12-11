@@ -5,7 +5,12 @@
    first to see a key press. A press of exactly Ctrl+Shift+<one of the app's
    keys> (no Alt, no Meta) is kept from the page, with its release, and the
    app is told which key; every other key event is left alone and never
-   leaves the page. */
+   leaves the page.
+
+   With --redirect-reports (README.md) it has a second job: the game's own
+   frame-rate report, which the patched /fpsreport command posts to the
+   window instead of sending to the server, is passed on to the app to be
+   saved. Without the flag that listener is not added. */
 const { ipcRenderer } = require('electron');
 
 const arg = (process.argv || []).find(a => a.startsWith('--asciiwraps-shortcuts='));
@@ -39,3 +44,11 @@ window.addEventListener('keyup', event => {
 }, true);
 
 window.addEventListener('blur', () => held.clear());
+
+// --redirect-reports: the page's patched /fpsreport posts { asciiwrapsFpsReport: "<json>" }.
+if ((process.argv || []).includes('--asciiwraps-redirect-reports')) {
+  window.addEventListener('message', event => {
+    const text = event.source === window && event.data && event.data.asciiwrapsFpsReport;
+    if (typeof text === 'string' && text.length <= 262144) ipcRenderer.send('asciiwraps-fps-report', text);
+  });
+}

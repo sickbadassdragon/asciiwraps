@@ -155,7 +155,8 @@ console.log(`optimizations: ${optimizationList.length} loaded: ${optimizationLis
 
 // The app's own patches (game-patches.js APP_PATCHES), then the
 // optimizations', in id order.
-const ALL_PATCHES = [...gamePatches.APP_PATCHES, ...optimizations.patchesOf(optimizationList)];
+const REDIRECT_REPORTS = process.argv.includes(gamePatches.REPORT_FLAG);
+const ALL_PATCHES = [...gamePatches.APP_PATCHES, ...(REDIRECT_REPORTS ? gamePatches.REPORT_PATCHES : []), ...optimizations.patchesOf(optimizationList)];
 const PATTERNS = gamePatches.scriptPatterns(ASSET_ROOT, ALL_PATCHES).map(urlPattern => ({ urlPattern, requestStage: 'Response' }));
 const patchState = { scripts: {} };   // diagnostics: per patch, found / applied
 const patchNotes = new Set();         // each console note once

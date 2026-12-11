@@ -38,4 +38,5 @@ settings.json
 Thumbs.db
 desktop.ini
 .DS_Store
-
+# reports saved by --redirect-reports when run from source
+fpsreport-*.txt

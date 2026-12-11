@@ -185,3 +185,11 @@ Fixes in the game would help every player. Most are worked around above.
 10. The native interior hide list stops at 8,192 ids, so very large towns may not hide every piece.
 11. The forge drops a fourth queued press, and clears the queue on a refusal, without telling the
     player.
+
+## Not an optimization: `--redirect-reports`
+
+Only when the app is started with `--redirect-reports`, one more patch is applied
+(`redirect-reports`, `render-telemetry.js`): the line of the `/fpsreport` chat command that sends the
+report to the game's server hands it to the app instead, which saves it as a text file next to the
+exe, or copies it to the clipboard if no file can be written. Without the flag the game's own line
+runs. See [README.md](README.md).

@@ -158,6 +158,18 @@ const GS_PANEL_CODE = `
             return;
           }
 `.slice(1).replace('__CSS__', () => JSON.stringify(GS_PANEL_CSS));
+// --redirect-reports (README.md): the game's /fpsreport chat command builds a
+// frame-rate report and sends it to the game's server. With the flag, the one
+// line that sends it hands the report to the app instead (a message to
+// preload.js, which passes it on to main.js to save as a text file), and
+// nothing of it goes to the server. The patch is in the list only when the
+// app was started with the flag (game-page.js).
+const REPORT_FLAG = '--redirect-reports';
+const RR_FIND = "    if (typeof sendSocketMessage === 'function') sendSocketMessage({ type: 'fps_report', report: fpsReport() }, 'fps_report');\n";
+const RR_REPLACE = "    window.postMessage({ asciiwrapsFpsReport: JSON.stringify(fpsReport()) }, location.origin);\n";
+const REPORT_PATCHES = [
+  { id: 'redirect-reports', file: 'browserlands/render-telemetry.js', edits: [{ find: RR_FIND, replace: RR_REPLACE }] },
+];
 const APP_PATCHES = [
   { id: 'desktop-signin', file: 'browserlands/account-entry.js', edits: [{ find: DS_FIND, replace: DS_REPLACE }] },
   { id: 'google-signin', file: 'browserlands/account-entry.js', edits: [{ find: GS_PANEL_FIND, replace: GS_PANEL_CODE + GS_PANEL_FIND }] },
@@ -199,4 +211,4 @@ function validatePatches(value, name = 'patches.json') {
   });
 }
 
-module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, validatePatches, APP_PATCHES };
+module.exports = { matcherFor, scriptPatterns, forUrl, apply, applyAll, validatePatches, APP_PATCHES, REPORT_PATCHES, REPORT_FLAG };

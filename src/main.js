@@ -9,7 +9,7 @@
    frame-rate limit (Performance menu) paces the game's own loop, which also
    runs its network and sends the player's position 20 times a second; so it
    never goes below 20 frames a second. */
-const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, session: electronSession } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, clipboard, session: electronSession } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -284,7 +284,7 @@ function createMainWindow() {
       devTools: allowDevTools,
       // Only the app's own Ctrl+Shift shortcuts (see watchShortcuts).
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(',')],
+      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(','), ...(REDIRECT_REPORTS ? ['--asciiwraps-redirect-reports'] : [])],
     },
   });
   if (QUIET) mainWindow.webContents.setAudioMuted(true);
@@ -327,6 +327,7 @@ function createMainWindow() {
   // a script fetched before the interception is on goes unpatched.
   const intercepting = gamePage.attach(mainWindow.webContents);
   watchShortcuts(mainWindow.webContents);
+  watchReports(mainWindow.webContents);
   const win = mainWindow;
   intercepting.then(() => { if (liveWindow(win)) win.loadURL(GAME_URL); });
 }
@@ -348,6 +349,55 @@ function runShortcut(key) {
   const fn = Object.hasOwn(SHORTCUTS, key) ? SHORTCUTS[key] : extras.shortcuts.get(key);
   if (!fn) return;
   try { fn(); } catch (err) { console.error('shortcut failed:', err && err.message || err); }
+}
+// --redirect-reports: the game's /fpsreport command hands its report to the
+// app (game-patches.js REPORT_PATCHES, preload.js) and nothing of it goes to
+// the game's server. It is saved as a text file next to the exe (a portable
+// exe unpacks itself elsewhere to run: its own folder is in
+// PORTABLE_EXECUTABLE_DIR), or in the project folder from source. If the
+// file cannot be written there, the report goes to the clipboard instead.
+const REDIRECT_REPORTS = process.argv.includes('--redirect-reports');
+function reportText(json, when) {
+  const report = JSON.parse(json);
+  if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error('not a report');
+  const lines = ['Asciilands frame-rate report (/fpsreport)', 'Saved ' + when.toISOString() + ' by Asciilands Desktop ' + app.getVersion() + '. Not sent to the game\'s server.', ''];
+  for (const [key, value] of Object.entries(report)) lines.push(key + ': ' + (typeof value === 'string' ? value : JSON.stringify(value)));
+  return lines.join('\r\n') + '\r\n';
+}
+function saveReport(json, dir = process.env.PORTABLE_EXECUTABLE_DIR || paths.appRoot, when = new Date()) {
+  const text = reportText(json, when);
+  const stamp = when.toISOString().replace(/\.\d+Z$/, '').replace('T', '_').replace(/:/g, '-');
+  try {
+    let file = path.join(dir, 'fpsreport-' + stamp + '.txt');
+    for (let n = 2; fs.existsSync(file) && n < 100; n++) file = path.join(dir, 'fpsreport-' + stamp + '-' + n + '.txt');
+    fs.writeFileSync(file, text, { flag: 'wx' });
+    return 'Frame-rate report saved: ' + file;
+  } catch (err) {
+    clipboard.writeText(text);
+    return 'Frame-rate report copied to the clipboard (no file could be written in ' + dir + ').';
+  }
+}
+function watchReports(contents) {
+  if (!REDIRECT_REPORTS) return;
+  const id = contents.id;
+  let last = 0;
+  ipcMain.removeAllListeners('asciiwraps-fps-report');
+  ipcMain.on('asciiwraps-fps-report', (event, json) => {
+    if (event.sender.id !== id || !liveWindow(mainWindow) || mainWindow.webContents.id !== id) return;
+    if (typeof json !== 'string' || json.length > 262144 || Date.now() - last < 2000) return;   // one every two seconds at most
+    last = Date.now();
+    let said;
+    try { said = saveReport(json); } catch (err) { said = 'Frame-rate report not saved: ' + (err && err.message || err); }
+    console.log(said);
+    // Tell the player, in a small line over the page that goes away by itself.
+    contents.executeJavaScript('(' + (text => {
+      const el = document.createElement('div');
+      el.textContent = text;
+      el.style.cssText = 'position:fixed;left:50%;bottom:18%;transform:translateX(-50%);z-index:2147483647;max-width:80vw;padding:8px 14px;background:#111c;color:#e8e2c8;border:1px solid #6b6548;font:14px Consolas,monospace;pointer-events:none;overflow-wrap:anywhere';
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 7000);
+    }) + ')(' + JSON.stringify(said) + ')', true).catch(() => {});
+  });
 }
 function watchShortcuts(contents) {
   const id = contents.id;

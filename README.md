@@ -32,6 +32,20 @@ npm ci
 npm start
 ```
 
+## Keeping frame-rate reports on your computer
+
+Typing `/fpsreport` in the game's chat builds a frame-rate report and sends it to the game's server.
+Started with `--redirect-reports`, the app keeps the report instead: nothing of it is sent, and it
+is saved as `fpsreport-<date>_<time>.txt` in the folder the exe is in (the project folder when run
+from source). If no file can be written there, the report is copied to the clipboard. A short line
+on screen says which happened.
+
+```
+"Asciilands Desktop.exe" --redirect-reports
+```
+
+From source: `npm start -- --redirect-reports`.
+
 ## Optional patch
 
 `readback-async` fetches the graphics card's result without stopping the game, which saved about
