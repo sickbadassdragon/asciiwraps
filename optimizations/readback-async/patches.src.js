@@ -13,8 +13,9 @@
    it was measured). The patch reads into a pixel buffer object instead,
    which does not wait, and hands the engine the result of the pass before:
      - at the start of pass(), before anything of this frame is queued, the
-       previous pass's result is fetched from the buffer (it is ready by
-       then) if it was for the same frame size;
+       result of the same pass of the frame before is fetched from the
+       buffer (it is ready by then) if it was for the same frame size and
+       the same rectangle;
      - just before the game's readPixels, the read goes to the buffer, and the result
        fetched at the start is copied into the engine's samples, sun bytes
        and fog depth: the same copy as the game's loop, over the rectangle
@@ -33,7 +34,13 @@
    differed from the game's own in 8 and 14 of 76,184 samples, where two of
    the game's own were identical (MEASUREMENTS.md).
 
-   The reflection pass (refl) has its own buffer and earlier result.
+   A frame can have several passes: a reflection, and with the indoor view
+   set to Circle a second pass over the square around the character with
+   the roof pieces hidden. Each pass of a frame, counted from the first,
+   has its own buffer and earlier result, so one never receives another's
+   (with one shared result the circle showed the roof and the rest of the
+   picture the square's pass). A pass whose rectangle differs from its
+   earlier result's uses the game's blocking read.
    offKey "asyncRead": set, the game's own blocking read runs. */
 const { OFF, lines } = require('../patch-helpers.js');
 
@@ -43,8 +50,13 @@ const RA_EARLY_REPLACE = lines(
   '      // asciiwraps readback-async: the previous pass\'s result, fetched before this frame queues anything.',
   '      let awGot = null, awSlot = null;',
   `      if (!${OFF('asyncRead')}) {`,
-  '        const A = res.awAsync || (res.awAsync = { slots: {}, calls: 0, seen: -1, stale: false, settling: false, nudge: 0.002 });',
-  '        awSlot = A.slots[refl ? 1 : 0] || (A.slots[refl ? 1 : 0] = { pbo: gl.createBuffer(), bytes: 0, pend: null, data: null });',
+  '        const A = res.awAsync || (res.awAsync = { slots: {}, calls: 0, seen: -1, inFrame: 0, stale: false, settling: false, nudge: 0.002 });',
+  '        // One earlier result for each pass of a frame: the engine makes more than one (a reflection; the',
+  '        // square around the character when the indoor view is Circle), and each must get its own.',
+  '        const awKey = A.inFrame++ * 2 + (refl ? 1 : 0);',
+  '        const awR0 = Math.max(0, i32[f + F.scissor]), awR1 = Math.max(0, i32[f + F.scissor + 1]);',
+  '        const awR2 = Math.min(w, i32[f + F.scissor + 2]), awR3 = Math.min(h, i32[f + F.scissor + 3]);',
+  '        if (awKey < 16) awSlot = A.slots[awKey] || (A.slots[awKey] = { pbo: gl.createBuffer(), bytes: 0, pend: null, data: null });',
   '        A.calls++;',
   '        // When the view stops the engine keeps its last picture, one frame old: have it draw once more.',
   '        if (!window.asciiwrapsReadbackWatch) {',
@@ -56,14 +68,14 @@ const RA_EARLY_REPLACE = lines(
   '                B.stale = false; B.settling = true; B.nudge = -B.nudge;',
   '                Module._AK_SetCameraYaw(Module._AK_GetCameraYaw() + B.nudge);',
   '              }',
-  '              B.seen = B.calls;',
+  '              B.seen = B.calls; B.inFrame = 0;',
   '            }',
   '            requestAnimationFrame(tick);',
   '          };',
   '          requestAnimationFrame(tick);',
   '        }',
-  '        const p = awSlot.pend;',
-  '        if (p && p.w === w && p.h === h) {',
+  '        const p = awSlot && awSlot.pend;',
+  '        if (p && p.w === w && p.h === h && p.s0 === awR0 && p.s1 === awR1 && p.rw === awR2 - awR0 && p.rh === awR3 - awR1) {',
   '          const words = p.rw * p.rh * 4;',
   '          if (!awSlot.data || awSlot.data.length < words) awSlot.data = new Uint32Array(words);',
   '          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, awSlot.pbo);',
@@ -71,7 +83,7 @@ const RA_EARLY_REPLACE = lines(
   '          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);',
   '          awGot = p;',
   '        }',
-  '        awSlot.pend = null;',
+  '        if (awSlot) awSlot.pend = null;',
   '      } else if (res.awAsync) { for (const k in res.awAsync.slots) res.awAsync.slots[k].pend = null; res.awAsync.stale = false; }',
   '',
 );
