@@ -5,7 +5,7 @@
    the repository and is never shipped. */
 module.exports = {
   PUBLIC_KEY_PEM: `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAcmSzuUN5oryQWdVarmyCy4RJ44dlbKmVr6kkZC/zJmc=
+MCowBQYDK2VwAyEAcIhQa7RDj4ei0sn513a/UDyY3Na4PtelGmPTq30ghgo=
 -----END PUBLIC KEY-----
 `,
 };
