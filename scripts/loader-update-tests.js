@@ -199,6 +199,14 @@ async function run() {
   const other = keyPair();
   try {
     // ------------------------------------------------------------ signatures
+    // Found in a real update (13 Dec 2026): in a packaged app the helper's
+    // source is inside app.asar, which original-fs cannot read.
+    await test('the helper\'s source is read with the asar-aware fs, not original-fs', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'loader-update.js'), 'utf8');
+      assert(/appFs\.readFileSync\(path\.join\(__dirname, 'loader-update-helper\.js'\)\)/.test(src), 'the helper is not read through the asar-aware fs');
+      assert(/const appFs = require\('fs'\)/.test(src), 'appFs is not plain fs');
+      assert(!/[^p]fs\.readFileSync\(path\.join\(__dirname/.test(src.replace(/appFs\.readFileSync/g, '')), 'another file of the app is read with original-fs');
+    });
     await test('a loader list signed with the loader label verifies; other keys do not', () => {
       const { bytes, sig } = signedList(listValue(1, {}), key);
       assert(lu.verifyIndex(bytes, sig, [key.publicPem]), 'did not verify');

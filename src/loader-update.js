@@ -55,6 +55,9 @@ const { Transform } = require('stream');
 // In Electron, the plain fs treats app.asar as a folder: the real file is
 // read, written and moved through original-fs.
 const fs = (() => { try { return process.versions.electron ? require('original-fs') : require('fs'); } catch { return require('fs'); } })();
+// The app's own files (this helper's source) are inside app.asar in a packaged
+// app: only Electron's asar-aware fs can read them (original-fs cannot).
+const appFs = require('fs');
 const fsp = fs.promises;
 const modIndex = require('./mod-index.js');
 const format = require('./scriptmod-format.js');
@@ -539,7 +542,7 @@ function create(opts) {
     const helperFile = path.join(dir, `helper-${token}.js`);
     const jobFile = path.join(dir, `job-${token}.json`);
     const stagedExe = path.join(stagedAppDir, EXE_NAME);
-    fs.writeFileSync(helperFile, fs.readFileSync(path.join(__dirname, 'loader-update-helper.js')), { flag: 'wx' });
+    fs.writeFileSync(helperFile, appFs.readFileSync(path.join(__dirname, 'loader-update-helper.js')), { flag: 'wx' });
     const job = {
       format: 1, token, pid, appName: APP_NAME, exeName: EXE_NAME, appDir, stageDir: stagedAppDir,
       backupDir: path.join(appDir, BACKUP_PREFIX + token),
