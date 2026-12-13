@@ -852,13 +852,32 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
 
 ### 13. The game's public API for every mod (13 Dec 2026)
 
-Any script mod, signed or not, may GET `https://asciilands.io/api/v1/public/...` through
+(Address corrected in 15 below.) Any script mod, signed or not, may GET `https://asciilands.io/api/v1/public/...` through
 `asciiwraps.net.fetch` (src/public-api.js, routed by src/mod-broker.js). Nothing else on the game's
 site, and nothing else at all for unsigned mods. Answers are shared by all mods through a 15 s cache
 (by full URL; requests on their way are shared too), and each mod may send 3 requests that miss the
 cache in any 5 s. GET only, no body, no cookies or game session, 2 MB answers, no redirects; paths
 with `..`, a backslash or an encoded `/`, `\` or `.` are refused. Tests:
 scripts/public-api-tests.js (8). Guide for mod makers: docs/mod-creators.md.
+
+### 15. The game's public API: the right address, and gentler on the game (13 Dec 2026)
+
+Mods couldn't actually read the game's public API: 13 above pointed them at
+`asciilands.io/api/v1/public/...`, which the game's site answers with "not found". Now:
+
+- Mods use the real address, one host per region: `https://api.asciilands.io/v1/public/...`
+  (Europe), `api-na.asciilands.io` (North America) and `api-ap.asciilands.io` (Asia Pacific). The
+  old address is refused with an error that names the new one.
+- All your mods together stay under the game's own request limit, so a busy mod can't get you
+  slowed down by the game: at most 8 requests every 10 seconds and 25 a minute, on top of each
+  mod's own 3 every 5 seconds.
+- If the game says "too many requests", mods wait 10 seconds before asking that region again.
+- Answers are shared between mods for up to a minute (as long as the game says they stay
+  current), so fewer requests go out.
+- The rest of the game's servers stays closed to mods, Verified ones included.
+
+Details: docs/script-mod-format.md (The game's public API); src/public-api.js. Tests:
+scripts/public-api-tests.js (14), scripts/scriptmod-tests.js.
 
 ### 14. Lake view render cache: carried over to the engine of 13 Dec 2026 (`lake-render-cache` 1.2.2)
 

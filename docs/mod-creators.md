@@ -97,7 +97,7 @@ away. Use `asciiwraps.net` instead.
 Every mod, **signed or not**, may read the game's public API:
 
 ```js
-const r = await asciiwraps.net.fetch('https://asciilands.io/api/v1/public/<endpoint>');
+const r = await asciiwraps.net.fetch('https://api.asciilands.io/v1/public/<endpoint>');
 if (r.status === 200) {
   const data = JSON.parse(r.text);
   // ...
@@ -105,20 +105,38 @@ if (r.status === 200) {
 // r.cached is true when the answer came from the shared cache
 ```
 
-Replace `<endpoint>` with one of the game's public endpoints.
+Replace `<endpoint>` with one of the game's public endpoints (listed at https://asciilands.io/api,
+for example `towns`). Each region has its own host:
+
+| Host | Region |
+| --- | --- |
+| `api.asciilands.io` | Europe |
+| `api-na.asciilands.io` | North America |
+| `api-ap.asciilands.io` | Asia Pacific |
 
 The rules:
 
-- **Only** `https://asciilands.io/api/v1/public/...`. Nothing else on the game's site, and for an
-  unsigned mod nothing else at all. Paths with `..`, a backslash or an encoded `/`, `\` or `.` are
-  refused.
+- **Only** `https://<host>/v1/public/...` on those three hosts. Nothing else on the game's servers,
+  and for an unsigned mod nothing else at all. Paths with `..`, a backslash or an encoded `/`, `\`
+  or `.` are refused. The old address `https://asciilands.io/api/v1/public/...` doesn't work (the
+  game's site answers 404 there); the app refuses it and the error names the right one.
+- A Verified mod can't list these hosts in its manifest's `network`: the public API is reached
+  this way only, with the same rules for every mod.
 - **GET only**, no body. Your headers are not sent (the app sends `Accept: application/json`),
   and no cookies: the request is never made as the logged-in player.
-- **Shared cache, 15 seconds.** Answers are kept by their full URL, query included. If any mod
-  asked for the same URL in the last 15 seconds, you get that answer at once, and it doesn't
-  count against your limit. Two mods asking at the same moment share one request.
+- **Shared cache, 15 to 60 seconds.** Answers are kept by their full URL, host and query included,
+  for as long as the API says (its `max-age`, usually 60 s), but at least 15 and at most 60
+  seconds. If any mod asked for the same URL in that time, you get that answer at once, and it
+  doesn't count against your limit. Two mods asking at the same moment share one request. The
+  same path on two hosts is two different answers; you never get another region's.
 - **3 requests every 5 seconds** per mod that aren't answered from the cache. The 4th is refused,
-  and the error says how long to wait. Poll every 5 seconds or more and you'll never hit it.
+  and the error says how long to wait.
+- **All mods together: 8 requests every 10 seconds and 25 every minute** that aren't answered
+  from the cache, so the player stays under the game's own limit (10 every 10 seconds, 30 a
+  minute). Over that, requests are refused with how long to wait.
+- **429:** if the API answers "too many requests", nothing more goes to that host from any mod
+  for 10 seconds (or as long as it asks, at most a minute); the other two hosts aren't affected.
+- Poll each URL once a minute or less: the API's own answers only change that often.
 - Answers over 2 MB are refused. Redirects are not followed.
 
 Tips:

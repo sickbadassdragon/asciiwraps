@@ -18,10 +18,16 @@
         (mod-policy.js), and every address it resolves to (dns lookup, and
         the session's own resolver where Electron has one) is public too
    The one exception (public-api.js): any mod, signed or not, may GET
-   https://asciilands.io/api/v1/public/<...>, nothing else on the game's
-   site and nothing else at all for an unsigned mod. Checks 1 and 2 (minus
-   the signature) still apply; answers are shared through a 15 s cache and
-   each mod may send 3 requests that miss it in any 5 s.
+   https://api.asciilands.io/v1/public/<...> (and the same on api-na. and
+   api-ap.), nothing else on the game's servers and nothing else at all for
+   an unsigned mod. Every fetch to those three hosts (and to the old
+   asciilands.io/api/ address, refused with the right one) takes that route,
+   whatever the mod's manifest lists, so a signed mod gets the same rules
+   (GET, no body, no headers, no cookies); its manifest cannot list them
+   (check 4), and sockets to them are refused. Checks 1 and 2 (minus the
+   signature) still apply; answers are shared through a cache of 15 to 60 s,
+   each mod may send 3 requests that miss it in any 5 s, all mods together 8
+   in 10 s and 25 in 60 s, and a 429 stops requests to that host for 10 s.
    Fetches go through net.request on their own in-memory session
    ("asciimod-broker", nothing kept on disk, never the game's), with
    credentials omitted and no cookies, redirects followed by hand only to
@@ -105,7 +111,7 @@ function publicApiFor() {
   if (!publicApiCache) {
     publicApiCache = publicApi.create({
       request: async url => {
-        const dnsWhy = await resolvedOk(publicApi.HOST);
+        const dnsWhy = await resolvedOk(new URL(url).hostname);
         if (dnsWhy) throw new Error(dnsWhy);
         return requestOnce(url, 'GET', { Accept: 'application/json' }, null, Date.now() + LIMITS.timeoutMs);
       },

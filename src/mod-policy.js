@@ -9,7 +9,10 @@
      - its origin (scheme, host, port; the default port left out) is exactly
        one the mod's signed manifest lists
      - the host is not the game's own (asciilands.io, asciilands.com or any
-       subdomain of them), not localhost or a .localhost/.local/.internal
+       subdomain of them; the game's public API on api., api-na. and
+       api-ap.asciilands.io is reached only through public-api.js, which
+       the broker picks before this check, never through a manifest entry
+       or a socket), not localhost or a .localhost/.local/.internal
        name, and not an IP address in a private, loopback, link-local,
        shared, multicast or reserved range
      - every address the host resolves to (checked by the broker after DNS)
@@ -17,6 +20,7 @@
 const net = require('net');
 
 const GAME_HOST = /(^|\.)asciilands\.(io|com)$/;
+const PUBLIC_API_HOST = /^api(-na|-ap)?\.asciilands\.io$/;
 const LOCAL_NAME = /(^|\.)(localhost|local|internal|localdomain|home\.arpa)$/;
 
 const hostOf = hostname => String(hostname || '').toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
@@ -95,6 +99,7 @@ function isPrivateAddress(ip) {
 function forbiddenHost(hostname) {
   const host = hostOf(hostname);
   if (!host) return 'no host';
+  if (PUBLIC_API_HOST.test(host)) return 'the game\'s public API needs no network entry: any mod may GET https://' + host + '/v1/public/... with net.fetch, and nothing else on that host';
   if (GAME_HOST.test(host)) return 'the game\'s own servers are never reachable by mods';
   if (LOCAL_NAME.test(host) || !host.includes('.') && !net.isIP(host)) return 'local names are never reachable by mods';
   if (net.isIP(host) && isPrivateAddress(host)) return 'private, loopback and link-local addresses are never reachable by mods';

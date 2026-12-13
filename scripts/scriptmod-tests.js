@@ -182,7 +182,7 @@ async function tests() {
   });
   await test('network entries must be exact https:/wss: origins, never the game or a local address', async () => {
     for (const entry of ['http://example.com', 'ws://example.com', 'https://example.com/api', 'https://Example.com',
-      'https://asciilands.io', 'https://api.asciilands.io', 'https://asciilands.com', 'https://localhost', 'https://127.0.0.1',
+      'https://asciilands.io', 'https://api.asciilands.io', 'https://api-na.asciilands.io', 'https://api-ap.asciilands.io', 'wss://api.asciilands.io', 'https://wiki.asciilands.io', 'https://asciilands.com', 'https://localhost', 'https://127.0.0.1',
       'https://10.0.0.1', 'https://[::1]', 'ftp://example.com', 'https://user:pw@example.com', 42]) {
       await refused(() => unsigned({ ...MANIFEST, network: [entry] }), /network/);
     }
@@ -228,6 +228,15 @@ async function tests() {
     for (const url of ['https://asciilands.io/', 'https://sub.asciilands.io/', 'https://api.asciilands.io/x', 'https://asciilands.com/', 'https://www.asciilands.com/', 'https://asciilands.io./']) {
       assert(!ok(url, 'fetch', [new URL(url).origin, url]), url);
     }
+  });
+  await test('policy: the public API hosts are never reachable through a manifest entry (only through the public API route)', () => {
+    for (const host of ['api.asciilands.io', 'api-na.asciilands.io', 'api-ap.asciilands.io']) {
+      assert(!ok('https://' + host + '/v1/public/towns', 'fetch', ['https://' + host]), host);
+      assert(!ok('wss://' + host + '/ws', 'socket', ['wss://' + host]), 'socket ' + host);
+      assert(/needs no network entry/.test(policy.checkDeclaredOrigin('https://' + host).error), 'message ' + host);
+    }
+    assert(/own servers/.test(policy.checkDeclaredOrigin('https://wiki.asciilands.io').error), 'wiki');
+    assert(/own servers/.test(policy.checkDeclaredOrigin('https://api-eu.asciilands.io').error), 'api-eu');
   });
   await test('policy: local and private addresses are refused even when declared', () => {
     for (const url of ['https://localhost/', 'https://foo.localhost/', 'https://127.0.0.1/', 'https://127.1.2.3/', 'https://10.1.2.3/',

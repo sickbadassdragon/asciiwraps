@@ -179,9 +179,10 @@ function prelude(config) {
   // ------------------------------------------------------------ network
   const noNet = () => new Error(config.signed
     ? 'the app has no bridge for this mod yet; restart the app to give it network access'
-    : 'unsigned mods have no network access, except GET https://asciilands.io/api/v1/public/...');
-  // Any mod may GET the game's public API (the app checks the address again).
-  const publicApiUrl = url => { try { const u = new URL(String(url)); return u.protocol === 'https:' && u.hostname === 'asciilands.io' && u.pathname.startsWith('/api/v1/public/'); } catch { return false; } };
+    : 'unsigned mods have no network access, except GET https://api.asciilands.io/v1/public/... (or api-na., api-ap.)');
+  // Any mod may GET the game's public API (the app checks the address again;
+  // the old asciilands.io/api/ address goes to the app too, which names the right one).
+  const publicApiUrl = url => { try { const u = new URL(String(url)); const h = u.hostname.toLowerCase(); return u.protocol === 'https:' && (/^api(-na|-ap)?\.asciilands\.io$/.test(h) || (/^(www\.)?asciilands\.io$/.test(h) && u.pathname.startsWith('/api/'))); } catch { return false; } };
   const unwrap = result => {
     if (!result || typeof result !== 'object') throw new Error('no answer from the app');
     if (result.error) throw new Error(String(result.error));

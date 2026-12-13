@@ -779,7 +779,7 @@ async function setAllowUnsigned(on, parent = null) {
       '',
       'An unsigned mod you switch on runs inside the game page. It can read and change what the page shows, '
         + 'and it could click or type in the game for you.',
-      'It can reach nothing online but the game\'s public API (https://asciilands.io/api/v1/public/, read only); the app refuses every other network request from an unsigned mod.',
+      'It can reach nothing online but the game\'s public API (https://api.asciilands.io/v1/public/ and its North America and Asia Pacific twins, read only); the app refuses every other network request from an unsigned mod.',
       '',
       'Each unsigned mod still has to be approved on its own before it runs.',
     ].join('\n'),

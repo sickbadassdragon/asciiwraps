@@ -145,7 +145,9 @@ Each `network` entry is an origin, written exactly the way the app writes it:
   it isn't the default: `"https://api.example.com"`, `"wss://live.example.com:8443"`.
 - Lower case, no path, query or user name. A trailing `/` is allowed. `"https://api.example.com:443"`
   is refused; write `"https://api.example.com"`.
-- Never the game's own servers (`asciilands.io`, `asciilands.com` or any subdomain), a local name
+- Never the game's own servers (`asciilands.io`, `asciilands.com` or any subdomain; the public API
+  hosts `api.`, `api-na.` and `api-ap.asciilands.io` need no entry, see
+  [The game's public API](#the-games-public-api)), a local name
   (`localhost`, a name without a dot, or one ending in `.local`, `.localhost`, `.internal`,
   `.localdomain`, `.home.arpa`), or a private, loopback, link-local, shared, multicast or reserved
   IP address.
@@ -270,23 +272,38 @@ await asciiwraps.storage.clear();
 Verified mods may reach the addresses their manifest lists (below). Every mod, Verified or not,
 may also read the game's public API ([The game's public API](#the-games-public-api)). Anything
 else from an unsigned mod is refused: `unsigned mods have no network access, except GET
-https://asciilands.io/api/v1/public/...`.
+https://api.asciilands.io/v1/public/... (or api-na., api-ap.)`.
 
 #### The game's public API
 
-`net.fetch('https://asciilands.io/api/v1/public/<endpoint>')`, from any mod (src/public-api.js):
+`net.fetch('https://api.asciilands.io/v1/public/<endpoint>')`, from any mod (src/public-api.js):
 
-- Only `https:`, host exactly `asciilands.io` (no subdomain, port, user name or password), a
-  path under `/api/v1/public/` naming something after it. No `..`, backslash, `%2f`, `%5c` or
-  `%2e` anywhere in the URL. The fragment is dropped.
+- Only `https:`, host exactly `api.asciilands.io` (Europe), `api-na.asciilands.io` (North
+  America) or `api-ap.asciilands.io` (Asia Pacific) (no other subdomain, no port, user name or
+  password), a path under `/v1/public/` naming something after it. No `..`, backslash, `%2f`,
+  `%5c` or `%2e` anywhere in the URL. The fragment is dropped.
+- The old address `https://asciilands.io/api/...` (404 on the game's site) is refused, with an
+  error naming the right one; it is never rewritten.
+- Every `net.fetch` to those three hosts takes this route, Verified mod or not, whatever the
+  manifest lists; a manifest can't list them (`network` entries for them are refused with a
+  message pointing here), and `net.socket` to them is refused.
 - `GET` only, no body. The mod's headers are not sent (the app sends `Accept:
   application/json`). No cookies and not the game's session, so never as the logged-in player.
-- A cache shared by all mods: an answer is kept 15 s by its full URL (query included), and a
-  request already on its way is shared. A cached answer has `cached: true`.
+- A cache shared by all mods: an answer is kept by its full URL (host and query included; the
+  same path on two hosts is two entries) for its `Cache-Control: max-age` (else the body's
+  `cache_seconds`), at least 15 s and at most 60 s, and 15 s when it gives neither. A request
+  already on its way is shared. A cached answer has `cached: true`. Only a fresh answer for the
+  exact URL is ever served; a refused request gets an error, never another host's answer.
 - Each mod may send 3 requests that miss the cache in any 5 s; the 4th is refused with how long to
   wait. Cached answers never count.
+- All mods together may send 8 requests that miss the cache in any 10 s and 25 in any 60 s
+  (counted over all three hosts, as the game's limit of 10 per 10 s and 30 a minute is per IP
+  and network).
+- An answer of 429 is not cached and stops requests to that host, from every mod, for 10 s (or
+  its `Retry-After`, at most 60 s); the other hosts go on.
 - Answers up to 2 MB; redirects are not followed; 30 s in all.
-- Any other address on the game's site under `/api/` is refused, signed mod or not.
+- Any other address on the three API hosts, or on the game's site under `/api/`, is refused,
+  signed mod or not.
 
 #### Verified mods: their own servers
 
