@@ -2,13 +2,12 @@
   "format": 2,
   "id": "auto-half-resolution",
   "name": "Optimization Mod #22",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Draws fewer pixels: Half resolution on very tall screens and integrated graphics, if you never picked a Resolution.",
   "details": "Your own choice under Video > Resolution always wins. The game's own figure at 4K in Firefox: 40 fps at Full, 55 to 72 fps at Half. Evidence: the gain is the game developer's figure. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "autoHalf",
   "patches": "patches.json"
 }

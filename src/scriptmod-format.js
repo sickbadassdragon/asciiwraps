@@ -15,7 +15,8 @@
                        experimental?: bool, offKey?: "lazyState" or ["a", "b"],
                        patches?: "patches.json", page?: "page.js",
                        pageOff?: "<short stop code>", css?: "style.css",
-                       data?: "tiles" (a folder of data files; see below)
+                       data?: "tiles" (a folder of data files; see below),
+                       system?: bool (see "System mods" below)
                      and "main" becomes optional (a mod names at least one of
                      main, patches, page and css).
      the files       only the files the manifest names (main, worker,
@@ -42,7 +43,22 @@
    Trust rule: patches, page and css change the game's own code or page
    (changesGameCode). Only a mod whose signature verifies against a trusted
    key may do that; the app refuses to install any other such mod and never
-   runs those parts (gameCodeProblem). */
+   runs those parts (gameCodeProblem).
+
+   System mods: "system": true (format 2 only) asks for a part of the app
+   rather than a mod: always on, never asked about, hidden from the mod list,
+   never switched off, deleted or removed by the mod index. The flag alone
+   gives nothing: scriptmods.js honours it only for a bundled mod
+   (builtin-mods\<id>\) whose installed copy is exactly the bundled one,
+   signed with the official key; anything else claiming it is an ordinary
+   mod. A system mod may only change the game's code (patches, page, css):
+   no "main", "worker" or "network", since it runs without asking.
+
+   Which key: describe() (and readPackage/readFolder) take the official keys
+   and, apart from them, deviceKeys (this PC's own key, trusted only on this
+   PC in developer mode). The result's signer says which one verified:
+   'official', 'device' or null. verified is true for either; whatever only
+   official mods get (bundled mods, the mod index) checks signer. */
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -77,7 +93,7 @@ const LIMITS = {
 const FIELDS_V1 = ['format', 'id', 'name', 'version', 'author', 'description', 'main', 'worker', 'network', 'license', 'homepage'];
 const FIELDS = {
   1: new Set(FIELDS_V1),
-  2: new Set([...FIELDS_V1, 'type', 'details', 'defaultEnabled', 'experimental', 'offKey', 'patches', 'page', 'pageOff', 'css', 'data']),
+  2: new Set([...FIELDS_V1, 'type', 'details', 'defaultEnabled', 'experimental', 'offKey', 'patches', 'page', 'pageOff', 'css', 'data', 'system']),
 };
 // The files a manifest can name, and the extension each must have.
 const FILE_KINDS = { main: '.js', worker: '.js', patches: '.json', page: '.js', css: '.css' };
@@ -194,6 +210,7 @@ function validateManifest(manifest) {
     pageOff: '',
     css: null,
     data: null,
+    system: false,
     network: [],
     changesGameCode: false,
   };
@@ -231,6 +248,11 @@ function validateManifest(manifest) {
       if (!out.changesGameCode) refuse('manifest.json: "data" needs a "page" or "patches" (only the game\'s page reads it).');
       out.data = manifest.data;
     }
+    out.system = flag(manifest.system, 'system');
+    if (out.system && (out.main !== null || manifest.worker !== undefined || manifest.network !== undefined)) {
+      refuse('manifest.json: a "system" mod only changes the game\'s code; it cannot have "main", "worker" or "network".');
+    }
+    if (out.system && !out.changesGameCode) refuse('manifest.json: a "system" mod needs "patches", "page" or "css".');
     if (out.main === null && !out.changesGameCode) refuse('manifest.json must name at least one of "main", "patches", "page" and "css".');
   }
   if (out.main !== null && !isScriptName(out.main)) refuse('manifest.json: "main" must name a .js file at the top of the mod (letters, digits, "_" or "-").');
@@ -325,25 +347,30 @@ function parsePatchesFile(name, bytes) {
 // What a mod is, from its parts. raw: the parsed manifest as written;
 // scripts: { name: Buffer }, every file it names; signature: text or null.
 // patches: the checked patches.json, or null.
-function describe(raw, scripts, signature, keys, data = null) {
+// deviceKeys: this device's own key (developer mode, scriptmods.js), kept
+// apart from keys: a signature that verifies only with it is verified with
+// signer 'device'; one that verifies with keys has signer 'official'.
+function describe(raw, scripts, signature, keys, data = null, deviceKeys = null) {
   const manifest = validateManifest(raw);
   if (manifest.data && !data) refuse(`The manifest names a data folder ("${manifest.data}"), which only a mod installed as a folder can have.`);
   const signedFiles = { ...scripts };
   if (manifest.data) for (const [name, bytes] of Object.entries(data)) signedFiles[manifest.data + '/' + name] = bytes;
   const message = signedMessage(raw, signedFiles);
   const signed = signature !== null && signature !== undefined;
-  const verified = signed && verifySignature(message, signature, keys);
+  const official = signed && verifySignature(message, signature, keys);
+  const device = signed && !official && !!deviceKeys && verifySignature(message, signature, deviceKeys);
+  const verified = official || device;
   const patches = manifest.patches ? parsePatchesFile(manifest.patches, scripts[manifest.patches]) : null;
   return {
     manifest, scripts, files: scripts, data: manifest.data ? data : null, patches, signature: signed ? String(signature).trim() : null,
-    signed, verified, message, hash: messageHash(message),
+    signed, verified, signer: official ? 'official' : device ? 'device' : null, message, hash: messageHash(message),
   };
 }
 
 // ---------------------------------------------------------------- reading
 // An .asciimod file. Returns describe()'s result plus { manifestBytes, bytes }. Anything but
 // manifest.json, signature.txt and the scripts the manifest names is refused.
-async function readPackage(file, keys) {
+async function readPackage(file, keys, { deviceKeys = null } = {}) {
   const zip = require('./pack-install.js');
   const fh = await fsp.open(file, 'r');
   try {
@@ -390,7 +417,7 @@ async function readPackage(file, keys) {
     }
     const sigEntry = entries.find(e => e.name === SIGNATURE);
     const signature = sigEntry ? (await read(sigEntry, LIMITS.signature)).toString('utf8') : null;
-    return { ...describe(raw, scripts, signature, keys), manifestBytes, bytes: fileSize };
+    return { ...describe(raw, scripts, signature, keys, null, deviceKeys), manifestBytes, bytes: fileSize };
   } finally { await fh.close(); }
 }
 
@@ -398,7 +425,7 @@ async function readPackage(file, keys) {
 // manifest.json, signature.txt (unless withoutSignature) and the named
 // files are read; anything else in the folder (patches.src.js, notes) is
 // ignored.
-function readFolder(dir, keys, { withoutSignature = false } = {}) {
+function readFolder(dir, keys, { withoutSignature = false, deviceKeys = null } = {}) {
   const readLimited = (name, most) => {
     const file = path.join(dir, name);
     const st = fs.lstatSync(file);
@@ -444,7 +471,7 @@ function readFolder(dir, keys, { withoutSignature = false } = {}) {
     try { signature = readLimited(SIGNATURE, LIMITS.signature).toString('utf8'); }
     catch (err) { if (err instanceof ModError) throw err; signature = null; }
   }
-  return describe(raw, scripts, signature, keys, data);
+  return describe(raw, scripts, signature, keys, data, deviceKeys);
 }
 
 module.exports = {

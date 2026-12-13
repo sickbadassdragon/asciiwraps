@@ -30,6 +30,8 @@ into the mods folder when the app starts, before the launcher shows:
 - one the player changed is left as it is, with a note in Configure;
 - one the player deleted (or removed in Configure) is not put back.
 
+[System mods](#system-mods) are the exception: they are always put back as bundled.
+
 ## The .asciimod file
 
 A zip with these files at its top, and nothing else:
@@ -103,6 +105,7 @@ Any other field is refused (in format 1, so are the format 2 fields).
 | `pageOff` | no | Needs `page`. Text, at most 4000 characters: a short script run in the game's page when the mod is turned off while the game runs (to stop what `page` started). |
 | `css` | no | A `.css` file name: a stylesheet put into the game's page while the mod is on. |
 | `data` | no | Needs `patches` or `page`. The name of a folder of data files (1 to 32 lower-case letters, digits, `_` or `-`): see [Data folders](#data-folders). Only for a mod installed as a folder, never in an `.asciimod` file. |
+| `system` | no | `true` or `false` (default). A part of the app rather than a mod: see [System mods](#system-mods). Needs `patches`, `page` or `css`; not with `main`, `worker` or `network`. Format 1 refuses the field. |
 
 A format 2 mod names at least one of `main`, `patches`, `page` and `css`; `worker` needs `main`.
 File names follow the same rule as `main`, with their own extension (lower case).
@@ -149,6 +152,30 @@ Each `network` entry is an origin, written exactly the way the app writes it:
 
 A mod that fetches and opens a socket to the same server lists both origins.
 
+### System mods
+
+`"system": true` marks a bundled mod as part of the app. The flag is honoured only when all of
+these hold; otherwise the mod is an ordinary one and the flag does nothing:
+
+- the mod comes with the app (`builtin-mods\<id>\`), and
+- it is signed with the official key (not this PC's own key, not unsigned), and
+- the copy in the mods folder is exactly the bundled one (same files, same signature).
+
+A system mod:
+
+- is not shown in the launcher: not in the mod list, Configure's counts, Browse or Logs;
+- is always on, with no approval question, and its game code runs also with **Mods > Enable
+  mods** off (that switch covers themes and asset overrides; no mod's patches depend on it);
+- cannot be switched off or deleted: Configure's switch and Delete refuse it, and a folder deleted
+  or changed outside the app is put back as bundled at the next start;
+- is never removed, replaced or listed by the mod index (`removed.json` naming it does nothing),
+  and no other mod can be installed under its id;
+- ships in every release (`scripts/build.js`), with the Game Optimization mods;
+- has no `offKey`, `main`, `worker` or `network`: it only changes the game's code.
+
+System mods are listed openly in CHANGES.md. There is one: `asciiwraps-report`, which adds
+" Asciiwraps/<app version>" to the user agent in the report `/fpsreport` sends.
+
 ## What a mod runs with
 
 When the game page loads, each mod that is on and approved gets its own isolated world in that
@@ -169,9 +196,10 @@ world).
 
 ```js
 asciiwraps.id        // the mod's id
-asciiwraps.signed    // true when the mod is Verified
+asciiwraps.signed    // true when the mod is Verified (or signed on this device, developer mode)
 asciiwraps.state     // { get, subscribe }
 asciiwraps.net       // { fetch, socket }
+asciiwraps.storage   // { get, set, remove, keys, clear }
 asciiwraps.worker    // function
 asciiwraps.ui        // { panel }
 ```
@@ -188,20 +216,79 @@ Every object is frozen.
   region: "explore-p19-m12",  // the game's region id (the hex at 19, -12), or null
   x: 312,                     // metres from the region's centre, east positive, whole numbers, or null
   y: -46,                     // metres from the region's centre, north positive, whole numbers, or null
-  theme: "arcane"             // the id of the theme in use, or null for Original
+  theme: "arcane",            // the id of the theme in use, or null for Original
+  worldTime: "14:05",         // the world clock the game shows by the region name, or null while it is hidden
+  dayPeriod: "Day",           // "Dawn", "Day", "Dusk" or "Night", as the clock's tooltip says, or null
+  camera: "play",             // "play", "telescope" (the telescope view) or "freecam" (the free camera), or null before the game is ready
+  indoors: false,             // true while the game shows the inside of the building you are in (false if the interior view is off)
+  menuOpen: false,            // the game's big menu is open
+  viewport: { width: 1600, height: 900 }  // the game window's size in CSS pixels
 }
 ```
 
 `state.subscribe(fn)` calls `fn(copy)` whenever any of these changes, and returns a function that
-unsubscribes. It is not called once at the start: call `state.get()` for that. The position is
-read at most 4 times a second, and only a change of the rounded numbers counts.
+unsubscribes. It is not called once at the start: call `state.get()` for that. Everything is
+read at most 4 times a second, and only a change counts (of the rounded numbers, for the position).
 
-This is all of the game's state a mod gets: the player's own position and region, the same as the
-position readout under the minimap shows.
+This is all of the game's state a mod gets, and all of it is on the player's screen already: their
+own position and region (as the position readout under the minimap shows), the world clock, which
+camera view is up, whether the roofs are lifted because they are indoors, whether the menu is open,
+and the window's size. The camera view and indoors come from the same reader in the game's own
+world as the position (`window.akCameraInspect` and `#camera-telescope-mask`, and the game's
+interior view, `BrowserlandsInterior.state().active`), written to a `data-asciiwraps-view`
+attribute; the clock, the menu and the size are read from the page. Nothing about other players,
+and no health, inventory, chat or other stats.
 
-### asciiwraps.net (Verified mods only)
+### asciiwraps.storage
 
-Unsigned mods get an error from every call: `unsigned mods have no network access`.
+Every mod, Verified or not, has its own saved data, kept by the app in
+`userData\mod-storage\<id>.json` (not in the game's `localStorage`, which the game and other mods
+share):
+
+```js
+await asciiwraps.storage.set('notes', { pinned: [1, 2] });   // any JSON value
+const notes = await asciiwraps.storage.get('notes');          // undefined when not set
+await asciiwraps.storage.remove('notes');
+const keys = await asciiwraps.storage.keys();                 // ["..."]
+await asciiwraps.storage.clear();
+```
+
+- Every call returns a promise. Values are anything JSON can hold (a value JSON can't hold, such as
+  `undefined` or a function, is refused); what you get back is a copy.
+- Keys are text of 1 to 128 characters. A mod holds at most 256 KB in all (each key and value as
+  JSON); a `set` past that is refused with "the mod's storage is full".
+- The app writes it to disk at most once a second per mod (and when the app closes), so writing
+  often is cheap.
+- It is kept when the mod is switched off or updated, and deleted when the mod is deleted (Delete
+  in Configure, or removal by the mod index).
+- Only a mod that runs can use it, from the game page, and only its own: the broker checks the
+  sender and that the mod runs, and the mod's id is built into its bridge.
+- The worker has the same `asciiwraps.storage` (through the mod's world), with the same data.
+
+### asciiwraps.net
+
+Verified mods may reach the addresses their manifest lists (below). Every mod, Verified or not,
+may also read the game's public API ([The game's public API](#the-games-public-api)). Anything
+else from an unsigned mod is refused: `unsigned mods have no network access, except GET
+https://asciilands.io/api/v1/public/...`.
+
+#### The game's public API
+
+`net.fetch('https://asciilands.io/api/v1/public/<endpoint>')`, from any mod (src/public-api.js):
+
+- Only `https:`, host exactly `asciilands.io` (no subdomain, port, user name or password), a
+  path under `/api/v1/public/` naming something after it. No `..`, backslash, `%2f`, `%5c` or
+  `%2e` anywhere in the URL. The fragment is dropped.
+- `GET` only, no body. The mod's headers are not sent (the app sends `Accept:
+  application/json`). No cookies and not the game's session, so never as the logged-in player.
+- A cache shared by all mods: an answer is kept 15 s by its full URL (query included), and a
+  request already on its way is shared. A cached answer has `cached: true`.
+- Each mod may send 3 requests that miss the cache in any 5 s; the 4th is refused with how long to
+  wait. Cached answers never count.
+- Answers up to 2 MB; redirects are not followed; 30 s in all.
+- Any other address on the game's site under `/api/` is refused, signed mod or not.
+
+#### Verified mods: their own servers
 
 `net.fetch(url, { method, headers, body })` returns a promise of a frozen:
 
@@ -254,11 +341,12 @@ usual. Each call starts a new one.
 Inside the worker, the same network functions are taken away, and `asciiwraps` is:
 
 ```js
-{ worker: true, net: { fetch, socket } }
+{ worker: true, net: { fetch, socket }, storage: { get, set, remove, keys, clear } }
 ```
 
 `net.fetch` and `net.socket` work as above (sockets have no `url` there); their requests go
-through the mod's world, so the same rules apply. There is no `state` or `ui` in the worker: send
+through the mod's world, so the same rules apply. `storage` is the mod's own storage (above),
+also through the mod's world. There is no `state` or `ui` in the worker: send
 what it needs from the main script.
 
 ### asciiwraps.ui.panel()
@@ -308,17 +396,19 @@ pre-made tables, terrain tiles and the like, never run as code (`"data": "tiles"
   (game page, only while far-terrain's game code runs) and only for that mod. Mods get no network
   access from this: the app chooses the host, the schedule (at most hourly) and what is sent.
 
-### Photos (far-terrain's camera)
+### Photos (the Screenshot camera mod)
 
-One app channel, `asciiwraps:save-photo`, for far-terrain's camera (since far-terrain 1.9.0; see
-`builtin-mods/far-terrain/CAMERA.md`). It is not part of the mod API: no other mod can use it.
+One app channel, `asciiwraps:save-photo`, for the `screenshot-camera` mod (far-terrain 1.9.0's
+camera, its own mod since far-terrain 2.0.0; see `builtin-mods/screenshot-camera/CAMERA.md`). It is
+not part of the mod API: no other mod can use it.
 
 - On the game page only, the app's preload gives the page's main world (where a format 2 `page`
   script runs) `window.__asciiwrapsPhoto.save(bytes)`: a `Uint8Array` of PNG bytes, nothing else
   (no path, name, folder or format). It answers `{ ok: true, name, width, height, bytes }` or
   `{ error }`.
 - The app (`src/photo-save.js`) refuses it unless the sender is the game window's own page (its
-  main frame, on the game's address) and far-terrain's game code runs (on, approved, Verified);
+  main frame, on the game's address) and screenshot-camera's game code runs (on, approved, Verified;
+  until far-terrain 2.0.0 it was far-terrain's);
   the bytes must be a whole PNG: the signature, an `IHDR` first with a right CRC, 1 to 16384
   pixels each way and at most 120 million in all, 8 bits a channel, RGB or RGBA, not interlaced,
   and an `IEND` last; at most 256 MB. One photo at a time and at most one a second.
@@ -329,6 +419,13 @@ One app channel, `asciiwraps:save-photo`, for far-terrain's camera (since far-te
   test runs.
 - Since the page's main world is shared with the game's own scripts, the game's code could call it
   too: it would get the same checks, the same folder and names, PNGs only.
+- The camera's keys (screenshot-camera 1.1.0; 1.2.0: not the zoom keys in the free camera): while
+  the camera is up, page.js lists its keys in
+  the `data-asciiwraps-camera-keys` attribute of the root element; the preload, whose key listener
+  comes before the game's, keeps those keys (plain key codes, no Ctrl, Alt or Meta, not in a text
+  field) and their releases from the page and hands each press back as an `asciiwraps-camera-key`
+  event on the document (the code in `data-asciiwraps-camera-key`). Nothing goes to the app; it
+  only lets the camera's keys win over the game's world controls while the camera is up.
 
 ## Limits
 
@@ -344,7 +441,32 @@ into the game's world, is not signed.
 
 A mod is **Verified** when `signature.txt` holds a valid Ed25519 signature by the maintainer's key.
 Only the public key in `src/mod-signing-key.js` is trusted (and, run from source only, a test key
-named by `ASCIIWRAPS_TEST_MOD_PUBKEY`). A mod signed with any other key installs nowhere else.
+named by `ASCIIWRAPS_TEST_MOD_PUBKEY`). A mod signed with any other key installs nowhere else,
+with one exception: this PC's own key, in developer mode (below).
+
+### This PC's own key (developer mode)
+
+The first time the app starts it makes an Ed25519 key pair for this PC
+(`userData\device-signing-key.json`; the private half encrypted with Windows' own encryption
+through Electron's `safeStorage`, or plain PEM, with a log note, where that is not available).
+With **Developer mode** on (the switch at the top right of **Recommended settings**, after a
+confirmation), Configure shows a **Developer** section at the bottom with **Copy signing key**
+(after a warning that lists the risks, with Cancel as the default) and **Make a new key**.
+
+- The key is copied as a PKCS#8 PEM, the form `npm run sign-mod` reads from the file named by
+  `ASCIIWRAPS_MOD_KEY`. It never reaches the launcher page: the app's main process puts it on the
+  clipboard.
+- A mod signed with it shows **Signed on this device**, never Verified, and gets what a Verified
+  mod gets: its `network` list, format 2 game code (and a data folder), and running without
+  **Allow unsigned mods**. It is still approved on its own when turned on.
+- It is trusted only on the PC whose key signed it, and only while developer mode is on. With
+  developer mode off, such a mod is off, with the reason shown in Configure, and an `.asciimod`
+  signed with it is not installed.
+- It never counts as official: the bundled mods and the mod index check only the official key
+  (the format layer reports `signer`: `official` or `device`), an index update never replaces
+  it, and the shipped approval of bundled and index mods never applies to it.
+- **Make a new key** replaces the pair: every mod signed with the old one stops running (its
+  signature no longer matches). It is the remedy if the key was ever shared.
 
 The signed message is the UTF-8 text:
 
@@ -378,7 +500,8 @@ manifest is checked the way the app checks it, the file is written (by default b
 as `<id>-<version>.asciimod`), read back and verified. The private key (Ed25519, PEM) is read from
 the file named by `ASCIIWRAPS_MOD_KEY`, else `%USERPROFILE%\.asciiwraps\mod-signing-key.pem`; it is
 never printed, never in the repository, and the leak check fails a build that holds any private
-key. The script prints the approval hash and whether the key was the official one.
+key. The script prints the approval hash and whether the key was the official one (a device key
+from **Copy signing key** is reported as "a device key, not the official one").
 
 The mods that come with the app are signed the same way, in place: `npm run sign-builtin-mods`
 writes each `builtin-mods\<id>\patches.json` from its readable `patches.src.js`, then each
@@ -398,21 +521,25 @@ A mod without `signature.txt` is **Unsigned**: nobody has checked it.
 - It can be installed, but runs only after the player turns on **Allow unsigned mods** in
   Configure and then approves the mod itself; both steps warn that it can read and change the
   page and could click or type in the game.
-- It never gets network access. A `network` list in its manifest is shown as ignored.
+- It gets no network access but the game's public API (GET only, cached, rate-limited; see
+  [above](#the-games-public-api)). A `network` list in its manifest is shown as ignored.
+- It has its own storage (`asciiwraps.storage`) and the whole state feed, like every mod.
 - Removing the signature from a Verified mod makes it Unsigned, and its earlier approval no longer
   counts.
 
 ## Approval
 
-Turning a mod on always shows what it can do (the state feed, its display, a worker, the addresses
-it can connect to, changing the game's code) and asks. A mod that came with the app, unchanged, was
+Turning a mod on always shows what it can do (the state feed, its display, its own saved data, a
+worker, the addresses it can connect to, changing the game's code) and asks. A mod that came with the app, unchanged, was
 approved with the app: Configure turns it on and off without asking. The approval is stored as the hash of the signed message (above;
-unsigned mods have one too) together with whether the mod was Verified. If anything changes (the
-manifest, a script, or the signature's presence), the mod is off until it is approved again.
+unsigned mods have one too) together with whether the mod was Verified and which key signed it
+(`official`, `device` or none). If anything changes (the manifest, a script, the signature's
+presence, or the key that signed it, such as the same files signed on this device and then by the
+maintainer), the mod is off until it is approved again.
 Installing a changed copy over an approved one switches it off.
 
 Installing never turns a mod on. Configure lists the mods grouped by type (Game Optimization
-first), each with its type, its Verified or Unsigned badge, **Experimental** and **Built in** where
+first), each with its type, its Verified, Signed on this device or Unsigned badge, **Experimental** and **Built in** where
 they apply, its description and **Details**, what it can do ("Changes the game's code" for patch
 mods), and **Remove**.
 

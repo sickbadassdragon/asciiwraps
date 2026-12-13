@@ -2,13 +2,12 @@
   "format": 2,
   "id": "lake-mesh-memo",
   "name": "Optimization Mod #2",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Lakes: the reflection's mesh passes are reused while the camera is still.",
   "details": "With a lake in view the game draws the world a second time every frame; while nothing changes this skips two of its GPU passes (about 8 ms a frame), with the same picture. Evidence: the reuse was checked exact offline and in the game. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "lakeMeshMemo",
   "patches": "patches.json"
 }

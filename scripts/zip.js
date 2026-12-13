@@ -132,9 +132,11 @@ function zipFolder(folder, outFile) {
   })));
 }
 
-// zipEntries([{ name, data }], 'x.zip'): files at the top level, as given.
-function zipEntries(entries, outFile) {
-  const now = new Date();
+// zipEntries([{ name, data }], 'x.zip'): files as given (a name may hold
+// "/" for a file in a folder). mtime: one time for every entry (the mod
+// index's packages use a fixed one, so the same files make the same bytes).
+function zipEntries(entries, outFile, { mtime = null } = {}) {
+  const now = mtime || new Date();
   return writeZip(outFile, entries.map(e => ({ name: e.name, dir: false, mtime: now, read: () => Buffer.from(e.data) })));
 }
 

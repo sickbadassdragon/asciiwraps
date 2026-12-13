@@ -7,7 +7,11 @@
    fixtures are camera rows a tree gave in the world (region 21,-13, telescope,
    three yaws and pitches 8 to 18, two window sizes), with the camera values of
    the same pass. Also the clearings (1.6.1) and the torch placement (1.7.0).
-   Plain node, no Electron. Run by scripts/check.js. */
+   Since far-terrain 2.0.0 also the Screenshot camera mod
+   (builtin-mods/screenshot-camera), which was far-terrain 1.9.0's camera:
+   its patches and pure helpers, and the small contract between the two
+   page scripts (each works without the other). Plain node, no Electron.
+   Run by scripts/check.js. */
 const fs = require('fs');
 const path = require('path');
 
@@ -303,10 +307,14 @@ function run() {
     assert(/if\(fade>0\.985\$\{land \? '&&!u_sea' : ''\}\)discard;/.test(src), 'the sea is not cut at the fade');
   });
 
-  // 1.9.0: the camera (CAMERA.md).
+  // The camera (CAMERA.md): far-terrain 1.9.0's, the Screenshot camera mod since far-terrain 2.0.0
+  // (builtin-mods/screenshot-camera: page.js, patches.src.js).
+  const camDir = path.join(__dirname, '..', 'builtin-mods', 'screenshot-camera');
+  const camSrc = fs.readFileSync(path.join(camDir, 'page.js'), 'utf8');
+  const camPatches = require('../builtin-mods/screenshot-camera/patches.src.js');
   const patchList = require('../builtin-mods/far-terrain/patches.src.js');
   test('camera mask: four corner marks one cell in, everything else clear, symmetric; no shade (the view is the whole window)', () => {
-    const corner = eval(patchList.CORNER);
+    const corner = eval(camPatches.CORNER);
     for (const [cols, rows] of [[127, 59], [80, 30], [40, 12], [256, 120]]) {
       const marks = [];
       for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
@@ -324,25 +332,79 @@ function run() {
       assert(corner(cols >> 1, rows >> 1, cols, rows)[0] === 'scope-clear' && corner(0, 0, cols, rows)[0] === 'scope-clear', 'centre and edge clear');
     }
   });
-  test('camera patch: telescope and camera keep apart; the camera off with the mod; trial and parity skip a photo\'s frames', () => {
-    const p = patchList.find(x => x.id === 'far-terrain-camera');
-    assert(p && p.file === 'browserlands/camera-lab.js' && p.edits.length === 9, 'the patch');
+  const OFF_RE = key => new RegExp('\\(globalThis\\.__asciilandsPerfOff&&\\(globalThis\\.__asciilandsPerfOff\\.all\\|\\|globalThis\\.__asciilandsPerfOff\\.' + key + '\\)\\)');
+  test('camera patch: telescope and camera keep apart; the camera off with its own mod; in screenshot-camera only', () => {
+    const p = camPatches.find(x => x.id === 'screenshot-camera-view');
+    assert(p && p.file === 'browserlands/camera-lab.js' && p.edits.length === 11, 'the patch');
     const all = p.edits.map(e => e.replace).join('\n');
-    assert(/camera\(on\)\{if\(\(globalThis\.__asciilandsPerfOff&&\(globalThis\.__asciilandsPerfOff\.all\|\|globalThis\.__asciilandsPerfOff\.farTerrain\)\)\)return;/.test(all), 'camera() off with the mod');
+    assert(new RegExp('camera\\(on\\)\\{if\\(' + OFF_RE('screenshotCamera').source + '\\)return;').test(all), 'camera() off with the mod');
+    assert(!/farTerrain/.test(all), 'nothing of far-terrain in it (it works without far-terrain)');
     assert(/else if\(!on&&mode===1&&!asciiwrapsRect\)reset\(\);\},/.test(all), 'the telescope\'s release leaves the camera up');
-    assert(/else if\(!on&&mode===1&&asciiwrapsRect\)reset\(\);\},/.test(all), 'the camera\'s release leaves the telescope up');
+    // 1.1.0 (held again since 1.2.0): up from play, from the telescope (the oval becomes the rectangle) or from the free camera.
+    assert(/if\(on\)\{if\(asciiwrapsUp\(\)\|\|!ready\(\)\)return;/.test(all), 'up only once, only when the game is ready');
+    assert(/if\(!mode\)\{asciiwrapsRect=true;setMode\(1\);/.test(all), 'from play: the telescope\'s mode with the rectangle');
+    assert(/else if\(mode===1\)\{asciiwrapsRect=true;frame\(\);presentation\(\);\}/.test(all), 'from the telescope: the oval redrawn as the rectangle');
+    assert(/else if\(mode===2\)\{asciiwrapsFree=true;presentation\(\);\}/.test(all), 'from the free camera: it stays free');
+    assert(/\}else if\(asciiwrapsUp\(\)\)\{\s*if\(mode===2\)\{if\(asciiwrapsHold&&performance\.now\(\)-asciiwrapsHold<20000\)asciiwrapsFreePending=true;else\{asciiwrapsFree=false;presentation\(\);\}\}else reset\(\);/.test(all), 'down: back to play, or to the free camera as it was; mid-photo, once it is done');
+    assert(/if\(!on&&asciiwrapsFreePending\)\{asciiwrapsFreePending=false;if\(mode===2&&asciiwrapsFree\)\{asciiwrapsFree=false;presentation\(\);\}\}/.test(all), 'a release in the free camera during a photo takes effect when the photo is done');
+    // Held (1.2.0): the camera's key's release puts it away (also when camera-lab sees the release before the Controls).
+    assert(/if\(asciiwrapsUp\(\)&&window\.__asciiwrapsCamera&&![^\n]*e\.code===\(window\.BrowserlandsBindings\?\.binding\('asciiwrapsCamera'\)\|\|'F7'\)\)\{stopEvent\(e\);window\.BrowserlandsCameraLab\.camera\(false\);return;\}/.test(all), 'release puts it away');
+    assert(/keysPanel\.hidden=mode!==2\|\|!photo\.keys\|\|asciiwrapsFree;/.test(all), 'the free camera\'s key list hidden in the camera');
+    assert(/\(mode===2&&\(cleanPhoto\|\|asciiwrapsFree\)\)/.test(all), 'the HUD hidden in the camera in the free camera');
+    assert(/const asciiwrapsUp=\(\)=>\(mode===1&&asciiwrapsRect\)\|\|\(mode===2&&asciiwrapsFree\);/.test(all), 'up in either mode');
+    assert(/if\(next!==1\)asciiwrapsRect=false;if\(next!==2\)\{asciiwrapsFree=false;asciiwrapsFreePending=false;\}asciiwrapsZoom=1;/.test(all), 'any change of mode (Esc, Tab, blur, F9, a crossing) puts the camera down, its zoom back');
+    // Zoom: the engine's photo zoom scale, 0.25 to 4, only with the camera up.
+    assert(/zoom\(z\)\{if\(!\(mode===1&&asciiwrapsRect\)\)return 0;z=Math\.max\(\.25,Math\.min\(4,\+z\|\|1\)\);call\('AK_SetPhotoZoomScale',\[z\]\);asciiwrapsZoom=z;return z;\}/.test(all), 'zoom within limits, only with the camera up in the telescope\'s mode (1.2.0: never in the free camera)');
+    assert(/zoomNow:\(\)=>mode===1&&asciiwrapsRect\?asciiwrapsZoom:0,/.test(all) && !/photo\.zoom=z/.test(all), 'the free camera\'s own zoom is never set by the camera');
+    // The key hook: right after Esc and Tab (they still leave), before F8, F9, F10 and the free camera's own keys.
+    const key = p.edits.find(e => /__asciiwrapsCamera\.key\(/.test(e.replace));
+    assert(key && key.find.includes("e.code==='Escape'||e.code==='Tab'") && key.replace.indexOf(key.find) === 0, 'after Esc and Tab');
+    assert(/if\(mode&&window\.__asciiwrapsCamera&&!/.test(key.replace) && /__asciiwrapsCamera\.key\(e,asciiwrapsUp\(\),mode===2\)/.test(key.replace), 'any camera mode, told whether the camera is up and free');
     assert(/if\(mode===1&&!asciiwrapsRect&&e\.code===/.test(all), 'the telescope key\'s own release check skips the camera');
     assert(/if\(mode&&asciiwrapsHold&&performance\.now\(\)-asciiwrapsHold<20000\)\{asciiwrapsPending=true;return;\}/.test(all), 'a reset waits for a photo, 20 s at most');
     assert(/if\(mode!==1\)asciiwrapsRect=false;/.test(all), 'a camera that could not come up leaves no rectangle for the telescope');
+    // Applied to a stand-in with the anchors in camera-lab's order: the hook comes before F8, F9 and the free camera's keys.
+    const lab = ["    if(mode && (e.code==='Escape'||e.code==='Tab')){stopEvent(e);swallowUp=e.code;if(!e.repeat)reset();return;}",
+      "      if(e.code==='F8'&&x){}", "    if(mode===2&&photoKey(e)){stopEvent(e);return;}", '    if(mode){held.add(e.code);stopEvent(e);}'].join('\n');
+    const out = lab.replace(key.find, key.replace);
+    assert(out.indexOf('__asciiwrapsCamera.key') < out.indexOf("e.code==='F8'") && out.indexOf('__asciiwrapsCamera.key') > out.indexOf("e.code==='Tab'"), 'hook order');
+    assert(!patchList.some(x => x.file === 'browserlands/camera-lab.js'), 'far-terrain 2.0.0 no longer patches camera-lab.js');
+  });
+  test('photo frames: far-terrain\'s trial and parity and screenshot-camera\'s own checks all leave them out', () => {
     for (const id of ['far-terrain-trial', 'far-terrain-parity']) {
       const q = patchList.find(x => x.id === id);
       assert(/window\.__asciiwrapsCameraBusy === true\) return true;/.test(q.edits[0].replace), id + ' leaves a photo\'s frames out');
     }
+    const c = camPatches.find(x => x.id === 'screenshot-camera-checks');
+    assert(c && c.file === 'browserlands/gpu-renderer.js' && c.edits.length === 5, 'screenshot-camera-checks');
+    const r = c.edits.map(e => e.replace).join('\n');
+    assert(new RegExp("window\\.__asciiwrapsCameraBusy === true && !" + OFF_RE('screenshotCamera').source).test(r), 'busy, unless the mod is off');
+    assert(/else if \(!asciiwrapsPhotoBusy\(\) && !choice && !meshProven && !meshTrial && guard\.add\(readMs\)\) startMeshTrial\(\);/.test(r), 'no trial from a photo\'s frames');
+    assert(/if \(asciiwrapsPhotoBusy\(\)\) \{\n      meshTrial = null; if \(failed === 'mesh-trial'\) failed = '';/.test(r), 'a running trial set aside');
+    assert(/if \(asciiwrapsPhotoBusy\(\)\) \{ setTimeout\(checkTerrain, 5000\); return; \}\n    const asciiwrapsShots = asciiwrapsPhotoCount\(\);\n    Module\._AK_GpuParityRequest\(1\);/.test(r), 'no misdraw check starts');
+    assert(/if \(asciiwrapsPhotoBusy\(\) \|\| asciiwrapsPhotoCount\(\) !== asciiwrapsShots\) \{ setTimeout\(checkTerrain, 5000\); return; \}/.test(r), 'one that a photo fell in is dropped');
+    assert(/function asciiwrapsPhotoBusy\(\)/.test(r) && /function asciiwrapsPhotoCount\(\)/.test(r), 'hoisted helpers (checkTerrain comes first in the file)');
+    // No two patches edit the same text (as scripts/builtin-mods-tests.js checks against the live client).
+    const ft = patchList.filter(x => x.file === c.file);
+    for (const [p, q] of [[c, ft], ...ft.map(f => [f, [c]])]) for (const e of p.edits) for (const o of q) for (const t of o.edits.map(x => x.replace)) assert(!t.includes(e.find), `${p.id}'s find is in ${o.id}'s replacement`);
   });
   function cameraPure() {
-    const a = src.indexOf('// <cameraPure>'), b = src.indexOf('// </cameraPure>');
-    assert(a > 0 && b > a, 'page.js has the cameraPure block');
-    return new Function(src.slice(a, b) + '\nreturn { cameraScale, cameraStep, torchGlyphCells, keyName, CAM_SCALES, CAM_DEFAULT };')();
+    const a = camSrc.indexOf('// <cameraPure>'), b = camSrc.indexOf('// </cameraPure>');
+    assert(a > 0 && b > a, 'screenshot-camera page.js has the cameraPure block');
+    return new Function(camSrc.slice(a, b) + '\nreturn { cameraScale, cameraStep, keyName, storedScale, CAM_SCALES, CAM_DEFAULT, CAM_SCALE_KEY, CAM_SCALE_OLD,' +
+      ' zoomStep, camKeyAction, camOverride, CAM_ZOOM_MIN, CAM_ZOOM_MAX, CAM_ZOOM_STEP };')();
+  }
+  // far-terrain's half of the photo contract (the block between "// <glyphScale>" and "// </glyphScale>").
+  function glyphScale() {
+    const a = src.indexOf('// <glyphScale>'), b = src.indexOf('// </glyphScale>');
+    assert(a > 0 && b > a, 'far-terrain page.js has the glyphScale block');
+    return new Function(src.slice(a, b) + '\nreturn { camGlyph, torchGlyphCells };')();
+  }
+  // The camera's half (the block between "// <farLink>" and "// </farLink>").
+  function farLinkOf() {
+    const a = camSrc.indexOf('// <farLink>'), b = camSrc.indexOf('// </farLink>');
+    assert(a > 0 && b > a, 'screenshot-camera page.js has the farLink block');
+    return new Function(camSrc.slice(a, b) + '\nreturn farLink;')();
   }
   test('camera scale: the chosen one, capped by texture, renderbuffer, viewport and pixel limits; steps within 1 to 4', () => {
     const C = cameraPure(), big = { maxTexture: 16384, maxRenderbuffer: 16384, maxViewport: [32767, 32767] };
@@ -365,8 +427,64 @@ function run() {
     assert(C.cameraStep(2, 1) === 3 && C.cameraStep(4, 1) === 4 && C.cameraStep(1, -1) === 1 && C.cameraStep(3, -1) === 2, 'steps');
     assert(C.keyName('Space') === 'Space' && C.keyName('Minus') === '-' && C.keyName('Equal') === '=' && C.keyName('BracketLeft') === '[' && C.keyName('BracketRight') === ']' && C.keyName('KeyP') === 'P' && C.keyName('') === 'unbound', 'key names');
   });
-  test('camera: torch glyph cells keep the strongest of each G x G block, ragged edges included', () => {
-    const C = cameraPure(), cw = 7, ch = 5, cells = new Uint8Array(cw * ch);
+  test('camera zoom (1.1.0): steps of 1.25 on its grid, 1x always on the way, 0.25 to 4, never past the ends', () => {
+    const C = cameraPure();
+    assert(C.CAM_ZOOM_MIN === 0.25 && C.CAM_ZOOM_MAX === 4 && C.CAM_ZOOM_STEP === 1.25, 'limits');
+    assert(C.zoomStep(1, 1) === 1.25 && C.zoomStep(1, -1) === 0.8 && C.zoomStep(1.25, -1) === 1 && C.zoomStep(0.8, 1) === 1, 'one step each way and back to exactly 1');
+    let z = 1;
+    for (let i = 0; i < 20; i++) z = C.zoomStep(z, 1);
+    assert(z === 4, 'in: stops at 4 (' + z + ')');
+    for (let i = 0; i < 40; i++) z = C.zoomStep(z, -1);
+    assert(z === 0.25, 'out: stops at 0.25 (' + z + ')');
+    for (let i = 0; i < 7; i++) z = C.zoomStep(z, 1);
+    assert(Math.abs(z - Math.pow(1.25, Math.round(Math.log(z) / Math.log(1.25)))) < 1e-12, 'on the grid');
+    for (const bad of [0, -1, NaN, undefined, 'x']) assert(C.zoomStep(bad, 0) === 1, 'bad zoom: 1');
+    for (const v of [0.25, 0.3, 1, 2, 3.9, 4]) for (const d of [-1, 1]) { const n = C.zoomStep(v, d); assert(n >= 0.25 && n <= 4 && (d > 0 ? n >= v - 1e-12 : n <= v + 1e-12), 'monotone ' + v + ' ' + d); }
+  });
+  test('camera keys (1.2.0): F7 held in any camera mode; the rest are the camera\'s only while it is up, whatever else uses them; no zoom in freecam', () => {
+    const C = cameraPure();
+    const b = { camera: 'F7', shot: 'Space', bigger: 'BracketRight', smaller: 'BracketLeft', zoomIn: 'Equal', zoomOut: 'Minus' };
+    // Up: every key of the camera's, world controls or not.
+    const up = { F7: 'hold', Space: 'shot', BracketRight: 'bigger', BracketLeft: 'smaller', Equal: 'in', Minus: 'out', NumpadAdd: 'in', NumpadSubtract: 'out', KeyW: '', Escape: '', Tab: '', F8: '' };
+    for (const [code, act] of Object.entries(up)) assert(C.camKeyAction(code, b, true) === act, 'up: ' + code + ' -> ' + C.camKeyAction(code, b, true));
+    // Down (telescope, free camera or play): only the toggle; nothing else is overridden.
+    for (const code of Object.keys(up)) assert(C.camKeyAction(code, b, false) === (code === 'F7' ? 'hold' : ''), 'down: ' + code);
+    // Up in the free camera (1.2.0): photo and scale keys the camera's, the zoom keys left to the game and the free camera.
+    for (const [code, act] of Object.entries(up)) assert(C.camKeyAction(code, b, true, true) === (act === 'in' || act === 'out' ? '' : act), 'free: ' + code + ' -> ' + C.camKeyAction(code, b, true, true));
+    assert(C.camOverride(b, true).join(' ') === 'Space BracketRight BracketLeft', 'free: override ' + C.camOverride(b, true).join(' '));
+    assert(C.camKeyAction('', b, true) === '' && C.camKeyAction(undefined, b, true) === '', 'no code');
+    // Rebound: the rows' keys win over the numpad's defaults.
+    const r = { ...b, shot: 'NumpadAdd', zoomIn: 'KeyI' };
+    assert(C.camKeyAction('NumpadAdd', r, true) === 'shot' && C.camKeyAction('KeyI', r, true) === 'in' && C.camKeyAction('Equal', r, true) === '', 'rebound');
+    // The keys the app's preload keeps from the game while the camera is up: never the toggle, Esc or Tab.
+    assert(C.camOverride(b).join(' ') === 'Space BracketRight BracketLeft Equal Minus NumpadAdd NumpadSubtract', 'override ' + C.camOverride(b).join(' '));
+    assert(!C.camOverride({ ...b, shot: 'Escape', zoomIn: 'F7', zoomOut: '' }).some(k => ['Escape', 'F7', ''].includes(k)), 'not Esc, the toggle or unbound');
+    assert(!C.camOverride({ ...b, shot: 'a b' }).includes('a b'), 'plain codes only');
+    assert(C.keyName('Equal') === '=' && C.keyName('Minus') === '-', 'hint names');
+  });
+  test('camera keys reach the camera first (1.1.0): the app\'s preload keeps the listed keys from the game and hands them back', () => {
+    const pre = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
+    assert(/getAttribute\('data-asciiwraps-camera-keys'\)/.test(pre) && /new Event\('asciiwraps-camera-key'\)/.test(pre), 'preload gate');
+    assert(/if \(event\.ctrlKey \|\| event\.altKey \|\| event\.metaKey \|\| !event\.isTrusted\) return;/.test(pre), 'no Ctrl, Alt or Meta; trusted presses only');
+    assert(/input,select,textarea/.test(pre) && /\/\^\[A-Za-z0-9\]\{1,24\}\$\//.test(pre), 'not in text fields; plain codes only');
+    // The gate is listed only while the camera is up (shown) and cleared when the mod stops.
+    assert(/camGate\(cam\.up\);/.test(camSrc) && /function stop\(\) \{\s*cam\.stopped = true; cam\.up = false;\s*camGate\(false\);/.test(camSrc), 'page side');
+    assert(/key: 'Equal', context: true/.test(camSrc) && /key: 'Minus', context: true/.test(camSrc), 'zoom rows: = and -, context rows');
+    assert(/register\(CAM_ROWS\.camera, \{ title: 'Camera \(hold; screenshot camera\)', key: 'F7', down: \(\) => camHold\(true\), up: \(\) => camHold\(false\) \}\)/.test(camSrc) && /camera: 'asciiwrapsCamera'/.test(camSrc), 'F7 held (1.2.0), same row id');
+    assert(!/camToggle/.test(camSrc), 'no toggle left');
+  });
+  test('camera scale kept: its own key first, else the one far-terrain 1.9.x kept (moved once), else 2x', () => {
+    const C = cameraPure(), at = o => k => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
+    assert(C.CAM_SCALE_OLD === 'asciiwraps.farTerrain.cameraScale' && C.CAM_SCALE_KEY === 'asciiwraps.screenshotCamera.scale', 'the keys');
+    const j = v => JSON.stringify(v);
+    assert(j(C.storedScale(at({}))) === j({ scale: 2, migrate: false }), 'nothing kept: 2x');
+    assert(j(C.storedScale(at({ [C.CAM_SCALE_OLD]: '4' }))) === j({ scale: 4, migrate: true }), 'far-terrain 1.9.x kept 4x: kept, moved');
+    assert(j(C.storedScale(at({ [C.CAM_SCALE_KEY]: '3', [C.CAM_SCALE_OLD]: '4' }))) === j({ scale: 3, migrate: false }), 'its own key wins');
+    assert(j(C.storedScale(at({ [C.CAM_SCALE_KEY]: '9', [C.CAM_SCALE_OLD]: 'x' }))) === j({ scale: 2, migrate: false }), 'odd values: 2x');
+    assert(/localStorage\.setItem\(CAM_SCALE_KEY, String\(s\.scale\)\); localStorage\.removeItem\(CAM_SCALE_OLD\);/.test(camSrc), 'page.js moves it');
+  });
+  test('camera: torch glyph cells keep the strongest of each G x G block, ragged edges included (far-terrain)', () => {
+    const C = glyphScale(), cw = 7, ch = 5, cells = new Uint8Array(cw * ch);
     cells[0] = 10; cells[1] = 200; cells[cw + 1] = 50;   // block (0, 0): 200
     cells[2 * cw + 6] = 90;                               // block (3, 1) at G 2: the ragged last column
     cells[4 * cw + 4] = 30;                               // block (2, 2): the ragged last row
@@ -385,7 +503,43 @@ function run() {
     assert(/float G=max\(awT\.z,1\.0\);vec2 lS=ls,cS=cell,rS=r;vec3 dsS=ds;float eS=e,amS=am;\n if\(G>1\.5\)\{/.test(glsl), 'stars: fine values unless G > 1');
     assert(/\*lS\)!=cS\)continue;/.test(glsl) && /awMet\.xy\*lS,b=awMet\.zw\*lS,c=cS\+\.5/.test(glsl), 'stars and the shooting star placed in glyph cells');
     assert(/float G=max\(awTor\.z,1\.0\);vec2 lS=ls\/G,n=ceil\(lS-\.001\);/.test(glsl) && /texture2D\(awTorch,\(cell\+\.5\)\/n\)/.test(glsl), 'torches in glyph cells');
-    assert(/awT: \[secs % 600, SKY_N, cam\.glyph > 1 \? cam\.glyph : 1, veil\]/.test(src) && /return \[1, \(Date\.now\(\) \/ 1000\) % 600, G, 0\];/.test(src), 'page.js sends G (1 in play)');
+    assert(/awT: \[secs % 600, SKY_N, camGlyph\(window\), veil\]/.test(src) && /const G = camGlyph\(window\);/.test(src) && /return \[1, \(Date\.now\(\) \/ 1000\) % 600, G, 0\];/.test(src), 'page.js sends G from the camera (1 in play)');
+    assert(!/\bcam\.(glyph|lw|lh)\b/.test(src), 'no camera state left in far-terrain');
+  });
+  // The contract between the two page scripts (CAMERA.md, With far-terrain): neither needs the other.
+  test('photo contract, far-terrain side: no camera, glyph scale 1 (as in play); a camera\'s scale is honoured', () => {
+    const { camGlyph } = glyphScale();
+    assert(camGlyph({}) === 1 && camGlyph(undefined) === 1 && camGlyph(null) === 1, 'no camera: 1');
+    for (const G of [2, 3, 4]) assert(camGlyph({ __asciiwrapsCameraGlyph: G }) === G, 'camera at ' + G);
+    for (const bad of [1, 0, -2, 5, 2.5, '3', NaN, Infinity, {}, true]) assert(camGlyph({ __asciiwrapsCameraGlyph: bad }) === 1, 'odd value ' + String(bad) + ': 1');
+    // What the camera sets is what far-terrain reads.
+    assert(/window\.__asciiwrapsCameraGlyph = G;/.test(camSrc) && /delete window\.__asciiwrapsCameraGlyph;/.test(camSrc), 'the camera sets the scale and deletes it after');
+    assert(/const g = w \? w\.__asciiwrapsCameraGlyph : undefined;/.test(src), 'far-terrain reads the same name');
+    // The camera's scales are the ones far-terrain honours.
+    const C = cameraPure();
+    assert(C.CAM_SCALES.filter(s => s > 1).every(s => camGlyph({ __asciiwrapsCameraGlyph: s }) === s), 'every camera scale above 1');
+    // The camera publishes its scale only while raised and puts it back to 1 in the restore.
+    assert(/setGlyph\(F\); raised = true;/.test(camSrc) && /setGlyph\(1\);/.test(camSrc), 'raised, then restored');
+  });
+  test('photo contract, camera side: no far-terrain, nothing to wait for; with it, its answers', () => {
+    const farLink = farLinkOf();
+    for (const ft of [undefined, null, {}, { photo: null }, { photo: { loading: 1 } }, { draw() {} }]) {
+      const l = farLink(ft);
+      assert(l.loading() === null && l.begin().far === false && l.ready({ far: true }, true) === true, 'absent: ' + JSON.stringify(ft));
+      l.redraw();
+    }
+    const calls = [];
+    const ft = { photo: { loading: () => ({ done: 3, chunks: 9 }), begin: () => ({ far: true, torches: 4 }), ready: (b, r) => { calls.push([b, r]); return false; }, redraw: () => calls.push('redraw') } };
+    const l = farLink(ft);
+    assert(JSON.stringify(l.loading()) === '{"done":3,"chunks":9}' && l.begin().far === true && l.begin().torches === 4, 'loading and begin');
+    assert(l.ready('b', true) === false && calls[0][0] === 'b' && calls[0][1] === true, 'ready passed through');
+    l.redraw(); assert(calls.includes('redraw'), 'redraw');
+    const thrower = farLink({ photo: { loading() { throw 1; }, begin() { throw 1; }, ready() { throw 1; }, redraw() { throw 1; } } });
+    assert(thrower.loading() === null && thrower.begin().far === false && thrower.ready({}, true) === true, 'a failing far-terrain does not stop a photo');
+    thrower.redraw();
+    // far-terrain publishes it under that name, with those four.
+    assert(/photo,\n/.test(src) && /const photo = \{/.test(src) && ['loading()', 'begin()', 'ready(b, raised)', 'redraw()'].every(n => src.includes('    ' + n + ' {')), 'far-terrain api.photo');
+    assert(/farLink\(window\.__asciiwrapsFarTerrain\)/.test(camSrc), 'the camera reads window.__asciiwrapsFarTerrain');
   });
   test('photo channel: whole 8-bit RGB(A) PNGs only, within limits; a stamped name with nothing personal; never overwritten', () => {
     const P = require('../src/photo-save.js'), zlib = require('zlib'), os = require('os');
@@ -416,6 +570,85 @@ function run() {
     // Never overwritten: writePhoto writes with flag wx and takes the next name (_2, _3, ...) when one is taken.
     const ws = P.writePhoto.toString();
     assert(/flag: 'wx'/.test(ws) && /EEXIST/.test(ws) && /photoName\(now, n\)/.test(ws), 'wx and the next name');
+  });
+  // The free camera (far-terrain 2.1.0). Freecam in the client at hand (11 Dec 2026) is camera-lab's free mode (2):
+  // it moves, turns all the way round and tilts; its limits are not in the scripts, so the far land's camera has
+  // to hold for every yaw, every pitch up to straight up and down, and anywhere the camera flies to.
+  const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'builtin-mods', 'far-terrain', 'page.js'), 'utf8');
+  const blockOf = (tag, names) => {
+    const a = pageSrc.indexOf('// <' + tag + '>'), b = pageSrc.indexOf('// </' + tag + '>');
+    assert(a > 0 && b > a, 'page.js has the ' + tag + ' block');
+    return new Function(pageSrc.slice(a, b) + '\nreturn { ' + names + ' };')();
+  };
+  test('free camera: drawn in the telescope and in freecam (camera-lab akCameraInspect, mask hidden), never in play', () => {
+    const { viewKind } = blockOf('viewKind', 'viewKind');
+    assert(viewKind(true, true) === 'telescope' && viewKind(true, false) === 'telescope', 'mask shown: telescope');
+    assert(viewKind(false, true) === 'free', 'inspect, no mask: free camera');
+    assert(viewKind(false, false) === '' && viewKind(false, undefined) === '' && viewKind(false, 1) === '', 'play: nothing');
+    // camera-lab sets the flag for every mode; the patches treat it as the telescope; draw() looks the eye up per view.
+    assert(/window\.akCameraInspect/.test(pageSrc) && /calibrateFree\(/.test(pageSrc) && /kind === 'free'/.test(pageSrc), 'page wiring');
+    const P = require(path.join(__dirname, '..', 'builtin-mods', 'far-terrain', 'patches.src.js'));
+    const text = JSON.stringify(P);
+    assert((text.match(/akCameraInspect === true\) return true/g) || []).length === 2, 'trial and parity checks both see freecam');
+  });
+  test('free camera: model rows for every yaw, pitch to +-89 and anywhere; ground points round-trip; past the limit none', () => {
+    const { backProject } = blockOf('backProject', 'backProject');
+    const s = SEEN[0];
+    let n = 0;
+    for (const at of [[0, 0], [-327, -647], [2400, -1800], [-5200, 4100]]) {
+      for (let yaw = 0; yaw < 360; yaw += 15) for (const pitch of [-89, -60, -30, -5, 0, 5, 30, 60, 80, 85, 89]) {
+        const cam = [2, pitch, at[0], at[1], 4237, yaw, 0.63], pose = { x: at[0], y: at[1], z: 4109 };
+        assert(C.modelRows(s.h, s.ofs[0], s.ofs[1], 116, pose, cam, C.LENS, C.FOCAL, 89.5) !== null || Math.abs(pitch) >= 89.5, 'rows ' + [yaw, pitch]);
+        const p = C.modelRows(s.h, s.ofs[0], s.ofs[1], 116, pose, cam, C.LENS, C.FOCAL, 89.5);
+        assert([...p.P0, ...p.P1, ...p.D, ...p.E].every(Number.isFinite), 'finite ' + [yaw, pitch]);
+        // Ground points ahead (and to either side) back-project to themselves.
+        const fw = p.fwd;
+        for (const [ahead, side, z] of [[600, 0, 4000], [5000, -1200, 3800], [40000, 9000, 4500]]) {
+          const x = p.E[0] + fw[0] * ahead + fw[1] * side, y = p.E[1] + fw[1] * ahead - fw[0] * side;
+          const [X, Y, d] = project(p, s.ofs, x, y, z);
+          assert(d > 0, 'ahead is in front ' + [yaw, pitch, ahead]);
+          const q = backProject(p, X, Y, z, s.ofs[0], s.ofs[1]);
+          assert(Math.hypot(q[0] - x, q[1] - y) < 1e-6 * ahead + 1e-3, 'round trip ' + [yaw, pitch, ahead] + ' ' + q);
+          n++;
+        }
+      }
+    }
+    assert(n === 4 * 24 * 11 * 3, 'sweep ' + n);
+    // The telescope keeps its measured limit (80); the free camera stops short of exactly straight up or down.
+    const cam = p => [2, p, 0, 0, 4237, 0, 0.63];
+    assert(C.modelRows(s.h, 178, 107, 116, s.pose, cam(85)) === null, 'telescope: 85 none');
+    assert(C.modelRows(s.h, 178, 107, 116, s.pose, cam(90), C.LENS, C.FOCAL, 89.5) === null, 'free: 90 none (nothing drawn, never wrong)');
+  });
+  test('free camera: the sectors in view follow any yaw all the way round, wrapping at south; never none', () => {
+    const { bandSpans } = blockOf('bandSpans', 'bandSpans');
+    const n = 64, step = 2 * Math.PI / n;
+    for (let deg = -360; deg <= 360; deg += 5) {
+      const ac = Math.atan2(Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180));
+      for (const [half, rE, dmin] of [[0.3, 100, 6000], [0.6, 3000, 20000], [1.2, 200, 3000], [0.1, 0, 90000]]) {
+        const spans = bandSpans(ac, half, rE, dmin, n);
+        assert(spans.length >= 1 && spans.every(([a, b]) => a >= 0 && b < n && a <= b), 'valid spans ' + [deg, half]);
+        const covered = new Set();
+        for (const [a, b] of spans) for (let i = a; i <= b; i++) covered.add(i);
+        // Every bearing within half (+ margin) of the centre is in a covered sector.
+        for (let t = -half; t <= half; t += half / 8) {
+          let b = ac + t; b = Math.atan2(Math.sin(b), Math.cos(b));
+          assert(covered.has(Math.min(n - 1, Math.floor((b + Math.PI) / step))), 'bearing in view covered ' + [deg, half, t]);
+        }
+      }
+    }
+    assert(JSON.stringify(bandSpans(0, 3, 0, 5000, n)) === JSON.stringify([[0, n - 1]]), 'wide: all');
+  });
+  test('free camera: the sky\'s camera round-trips for every yaw and steep pitches up and down', () => {
+    const K = blockOf('sky', 'skyView, skyRay, skyProject');
+    for (let yaw = 0; yaw < 360; yaw += 30) for (const pitch of [-89, -70, -45, 0, 45, 70, 86, 89]) {
+      const v = K.skyView([2, pitch, 0, 0, 0, yaw, 0.63], 28 / 15, 16 / 9);
+      assert(v && Number.isFinite(v.sp) && v.cp > 0, 'view ' + [yaw, pitch]);
+      for (const [u, w] of [[0.5, 0.5], [0.1, 0.9], [0.9, 0.2]]) {
+        const d = K.skyRay(v, u, w), q = K.skyProject(v, d);
+        assert(d.every(Number.isFinite) && Math.abs(Math.hypot(...d) - 1) < 1e-9, 'ray ' + [yaw, pitch, u, w]);
+        assert(q && Math.abs(q[0] - u) < 1e-6 && Math.abs(q[1] - w) < 1e-6, 'round trip ' + [yaw, pitch, u, w]);
+      }
+    }
   });
   return results;
 }

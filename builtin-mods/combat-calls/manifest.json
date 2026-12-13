@@ -2,13 +2,12 @@
   "format": 2,
   "id": "combat-calls",
   "name": "Optimization Mod #15",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Cheaper per-frame creature and collider calls.",
   "details": "Creatures are placed with direct engine calls, and the collider list is rebuilt only when something moved, came or went; the saving grows with creatures and players nearby. Evidence: checked in the game's code and engine; the saving is an estimate. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "combatCalls",
   "patches": "patches.json"
 }

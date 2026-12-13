@@ -1,0 +1,16 @@
+{
+  "format": 2,
+  "id": "screenshot-camera",
+  "name": "Screenshot camera",
+  "version": "1.2.0",
+  "author": "asciiwraps",
+  "type": "Interface",
+  "description": "Take large, sharp screenshots of the world without the HUD, through a camera view on its own key.",
+  "details": "Hold F7 for the camera: the telescope's view across the whole window, with small corner marks; let go to put it away. Held while you look through the telescope, it clears the telescope's ring; held in freecam, it hides freecam's key list and the HUD and lets you keep flying. - and = zoom out and in (also the number pad's - and +), except in freecam, which keeps its own zoom. Press Space to take a photo at 1x to 4x the screen's detail: more glyphs and more pixels, the same view ([ and ] change the size; 2x at first, and lower if your graphics card cannot hold it). While the camera is up these keys are the camera's, even if something else uses them; Esc puts it away. The HUD, names, chat and the camera's own marks are never in the photo. Photos are saved as PNG files in Pictures\\Asciilands. All six keys can be changed in Settings > Controls. With the Far terrain mod on, photos also show the far land, towns and the night sky. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "experimental": true,
+  "offKey": "screenshotCamera",
+  "patches": "patches.json",
+  "page": "page.js",
+  "pageOff": "window.__asciiwrapsScreenshotCamera && window.__asciiwrapsScreenshotCamera.stop();"
+}

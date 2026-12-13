@@ -14,7 +14,8 @@
     "leak-check": "node scripts/leak-check.js",
     "leak-check:repo": "node scripts/leak-check.js --repo",
     "sign-mod": "node scripts/sign-mod.js",
-    "sign-builtin-mods": "node scripts/build-builtin-mods.js --sign"
+    "sign-builtin-mods": "node scripts/build-builtin-mods.js --sign",
+    "build-index": "node scripts/build-index.js"
   },
   "dependencies": {
     "css-tree": "3.2.1"

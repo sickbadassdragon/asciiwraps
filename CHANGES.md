@@ -16,20 +16,34 @@ The Experimental mods, on by default like every bundled mod, are in [CHANGESEXPE
 Configure lists the optimizations by number, with a short description and details under the arrow.
 The numbers, by id: #1 `interior-view`, #2 `lake-mesh-memo`, #3 `effect-overlay`, #4
 `ground-wear`, #5 `region-crossing`, #6 `game-menu`, #7 `mesh-cache`, #8 `hud-updates`, #9
-`character-uploads`, #10 `forge-screen`, #11 `discovery-sync`, #12 `readback-copy`, #13
-`instant-panels`, #14 `pose-calls`, #15 `combat-calls`, #16 `structure-updates`, #17
-`world-effects`, #18 `lazy-state`, #19 `paint-containment`, #20 `region-edge-guide`, #21
+(retired), #10 `forge-screen`, #11 (retired), #12 `readback-copy`, #13
+`instant-panels`, #14 `pose-calls`, #15 `combat-calls`, #16 (retired), #17
+`world-effects`, #18 (retired), #19 `paint-containment`, #20 `region-edge-guide`, #21
 `gc-savings`, #22 `auto-half-resolution`, #23 `preset-density` (the last two draw fewer pixels).
+
+Retired: #9 `character-uploads`, #16 `structure-updates` and #18 `lazy-state` are no longer
+bundled. The game took them in as of client build 4b156bd0c5b3 (13 Dec 2026): it compares
+structures with its own `sameAsJson`, `publishBrowserlandsState` makes the state copy only when it
+is read, and `character-renderer.js` uploads a character's art and mask only when their bytes
+changed. #11 `discovery-sync` is no longer bundled either: the game added the same skip itself on
+8 Dec 2026 (`worldDiscoverySyncUnchanged()` in `game_web_app.js` `syncIdentityToWS`, which skips
+the discovery sync while nothing it reads changed). Parts of two others went the same way (checked
+against the client served on 10 Dec 2026, as on main): `forge-screen` keeps only "forge-portrait"
+(the game now calls the forge's tick once a frame, and R and F no longer look at the stored tick, so
+"forge-clock" and "forge-keys" are gone), and `game-menu`'s "menu-refresh" keeps only the cursor
+hint (the game rebuilds the Use and Rest buttons only when they change). Their numbers are not
+reused, and the other mods keep theirs.
 
 Ground rules for every change:
 
 - No message to the game's server is made up, altered or automated by the app: everything sent is
   something the player did, in the game's own format, through the game's own code, and the server
   still decides. The few places where a player's input reaches the server differently from the
-  served client are named in their sections: forge presses the client wrongly held back now go
-  through (`forge-clock`, `forge-keys`), and clicks on an instant panel's placeholder wait for the
+  served client are named in their sections: clicks on an instant panel's placeholder wait for the
   real panel. The frame-rate limit never goes below 20 frames a second, because the game's loop
-  also sends the player's position. Script mods, which the player installs and turns on, are given
+  also sends the player's position. One field of one message is changed on purpose: the user
+  agent in the report `/fpsreport` sends ends in "Asciiwraps/<version>", so reports from this app
+  can be told apart ([The /fpsreport user agent](#the-fpsreport-user-agent)). Script mods, which the player installs and turns on, are given
   no way to call the game's code or reach its servers; what they could still do through the page
   they share with the game is under [Script mods](#script-mods).
 - No game state is changed. The one game setting the app writes is the player's own video settings
@@ -39,13 +53,12 @@ Ground rules for every change:
   target by exact text. If the text is not there (the game changed), the edit is skipped as a whole,
   with one console note, and the game's code runs as served.
 - Each part can be switched off, except the GPU and background-throttling settings in
-  [App and Chromium settings](#app-and-chromium-settings), which are always set, and the built-in
-  Google sign-in there. Script mods are off until the player installs one and turns it on. The
+  [App and Chromium settings](#app-and-chromium-settings), which are always set, the built-in
+  Google sign-in there, and [the /fpsreport user agent](#the-fpsreport-user-agent). Script mods are off until the player installs one and turns it on. The
   performance edits also check
   `window.__asciilandsPerfOff` at run time (each mod its own keys); when its mod is turned off they
-  run the game's own code at once, without a reload. Two have no key: structure-updates (its
-  comparison gives the game's own answer; the edit goes at the next reload) and instant-panels
-  (its page part stops at once, and the hooks then do nothing).
+  run the game's own code at once, without a reload. One has no key: instant-panels (its page
+  part stops at once, and the hooks then do nothing).
 - An optimization must not change how many pixels or samples are drawn: no lower resolution, glyph
   density or level of detail. Players pick many pixels because it looks nice; an optimization
   takes frame time away in ways that are not seen. Entries that do or recommend fewer pixels say
@@ -92,7 +105,7 @@ The rest is under [Found but not changed](#found-but-not-changed-suggestions-for
 Contents: [In short](#in-short) · [Game performance patches](#game-performance-patches) ·
 [Open panels instantly](#open-panels-instantly) · [App and Chromium settings](#app-and-chromium-settings) ·
 [Themes and mods](#themes-and-mods) · [Launcher and data location](#launcher-and-data-location) ·
-[Recommended settings](#recommended-settings) · [Script mods](#script-mods) · [Measurements](#measurements) ·
+[Recommended settings](#recommended-settings) · [Script mods](#script-mods) · [Mod index](#mod-index) · [Measurements](#measurements) ·
 [Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself)
 
 ## Game performance patches
@@ -101,15 +114,6 @@ Each is a bundled mod (Configure, Game Optimization), on by default. Turning one
 parts at once; its script edits fall back to the game's code at once and are gone after a reload.
 An old **Game performance patches** switch that was off turns them off when they are first put in
 the mods folder.
-
-### Structure comparison (`game_web_app.js`) (mod: structure-updates)
-
-- **What:** for each structure in a state message the client compared the old and new copy with
-  `JSON.stringify(previousStructure) !== JSON.stringify(st)`. That one expression is replaced by a
-  structural comparison (`window.__asciilandsSameJson`, appended to the same script). It says
-  "same" only when both objects would give exactly the same JSON (same keys in the same order, same
-  values); anything unusual counts as "different", which is what the game did anyway.
-- **Why:** two full serialisations per structure per message in a large town.
 
 ### HUD overlay, part 1: setters called with the same values (`index.js`, `Module.hudOverlay`) (mod: hud-updates)
 
@@ -226,19 +230,13 @@ Runtime switch: `__asciilandsPerfOff.menuClose`.
 
 ### Timers that rewrite the same DOM
 
-- **`game-menu.js` `refresh()` (every 150 ms; mod: game-menu, "menu-refresh", off key `timers`):** the Use button (`use.replaceChildren()` and its
-  `<kbd>`), the Rest button (`rest.replaceChildren()` and its parts) and `#cursor-instruction`
-  (`innerHTML`) were rebuilt every time. They are rebuilt only when what they show changes: the
-  target, its label and hold progress; resting or not and its numbers; the pointer lock state. Titles
-  and everything else are still written as before.
+- **`game-menu.js` `refresh()` (every 150 ms; mod: game-menu, "menu-refresh", off key `timers`):**
+  `#cursor-instruction` (`innerHTML`) was written again every time. It is written only when the
+  pointer lock state changes. Everything else is written as before. (The game itself now rebuilds
+  the Use and Rest buttons only when what they show changes, so that part of this patch is gone.)
 - **`zone-boundary.js` `draw()` (every frame near a region edge; mod: region-edge-guide, "zone-rect", off key `zoneRect`):**
   `const rect=canvas.getBoundingClientRect();` uses `root.akCanvasRect()` instead, the game's own
   cached rect (it is reset by a ResizeObserver and on resize).
-- **`game_web_app.js` `publishBrowserlandsState()` (mod: lazy-state):** each state change builds a payload holding a
-  full copy of the state (from `Browserlands.state`) and publishes it to about 26 listeners. None of
-  them reads that copy from the message; each asks `Browserlands.state` for what it needs. The copy
-  is now made the first time something reads that property (a getter, defined in the same key
-  order), and not at all if nothing does.
 - **Not changed:** `combat.js` `render()` calls `labels.replaceChildren()` every 50 ms. Without
   combat labels that is already a no-op; with them, labels follow moving actors every frame and the
   loot pops measure them mid-render, so a change check would mean rewriting the function.
@@ -288,29 +286,6 @@ Runtime switch: `__asciilandsPerfOff.groundWearDiff`.
   messages while the trail fades, a map reload, a crossing, the trail fading out) makes the same 117
   engine calls, call for call, with the same cells, as the game's code. See
   [Measurements](#walking-crossings-and-the-menu-offline).
-
-### Discovered regions on every position update (`game_web_app.js` `syncIdentityToWS`, "discovery-cache") (mod: discovery-sync)
-
-Runtime switch: `__asciilandsPerfOff.discoveryCache`.
-
-- **What:** `syncIdentityToWS()` runs before every position update the engine sends (every frame).
-  Its world-discovery block read the discovered-regions list from `localStorage`, merged it with the
-  server's copy, marked the current region and its neighbours, and wrote it back. That block is
-  skipped while everything it reads is the same as right after it last ran: the world graph (the
-  object, its node list and its length), the state object and its `worldDiscovery`, the discovery
-  object it made (and its `zones`), the storage key, the current region, the neighbour list (the
-  array and its length), and the stored text itself (read from `localStorage` each time and
-  compared as a string). Run again with those the same, the block gives an equal list, redraws
-  nothing and writes the text that is already stored.
-- **Why:** 0.35-0.4 ms a frame in the world.
-- **Checked offline:** the game's own discovery functions (extracted from the client) with the
-  original and the patched `syncIdentityToWS`, through 19 kinds of change (new neighbour list, region
-  change, a server discovery payload, another tab writing the stored list, the list cleared, a state
-  shape pass, a region marked elsewhere, a new state object, profile and session changes, the graph
-  reloaded, a node pushed into the graph, the graph gone and back, a neighbour pushed in place):
-  after each of 76 calls the discovery object, the state, the stored text, map redraws and the
-  minimap revision are identical. 78 storage writes became 24; each one skipped wrote the value
-  already stored (which changes nothing and fires no `storage` event).
 
 ### Crossing into a region: the first structure push (`game_web_app.js`, "travel-push") (mod: region-crossing)
 
@@ -404,56 +379,6 @@ Runtime switch: `__asciilandsPerfOff.minimapDefer`.
 - **Checked offline:** deferred once, joined by later asks in the same frame, cancelled when hidden,
   `show` read again in the frame, at once inside the throttle, when nothing changed, and when
   switched off.
-
-### The forge screen's tick (`browserlands/react-shell.js`, "forge-clock") (mod: forge-screen)
-
-Runtime switch: `__asciilandsPerfOff.forgeClock`.
-
-- **What:** the forge screen (smithing) keeps the current 250 ms tick in React state, updated by
-  `setInterval(mt, 100)`. Its Heat and Cool buttons, the buttons of the hardening steps, and the R
-  and F keys are gated on that state (`et`): while it says the tick of the last action has not
-  passed, the buttons are disabled and the keys do nothing. The state can be up to 100 ms old, so
-  for up to 100 ms after every new tick a press was dropped by the page itself, although the
-  game's own check before sending (`ht()`, with a fresh `mt()`) and the server would have taken
-  it. The patch also calls the game's own `mt()` once a frame while that timer runs (the timer
-  stays), so the state is at most a frame old. `mt()` works out the tick and cools the piece to it;
-  the game calls it again on every action anyway.
-- **What changes on the wire:** presses that the served client dropped (its gate read a tick up to
-  100 ms old) now reach the game's own send path, `ht()`, which decides as it always did. The
-  message is the game's own: same contents, same `seen_tick` (taken by `ht()` from `mt()` at the
-  press, as before), same revision; the one-request-in-flight rule and the queue of three are
-  unchanged. Nothing is sent that the player did not press, nothing is sent sooner than the game's
-  own check allows, and the server still decides.
-- **Why:** losing a heat or cool press just after a tick began is easy to do when working fast
-  (one action per tick on iron, steel, blacksteel, star iron and jadesteel).
-- **Measured offline** (the game's own forge component in a harness with a simulated server; see
-  [the forge screen, offline](#the-forge-screen-offline)): heat and cool presses 5-90 ms after a new
-  tick, following an action in the tick before: 23 of 48 sent by the served code, 48 of 48 with the
-  patch, every one accepted. With the switch off the patched script behaves as served (30 of 48).
-- **Checked offline:** a fixed script of 37 inputs (keys, clicks on Heat, Cool and the anvil,
-  strength and direction changes, and two inputs in one tick, of which the game refuses the
-  second), each at the same tick and time into the tick: the served code and the patched code send
-  the same 24 messages, field for field (kind, revision, `seen_tick`, command, the same payload
-  keys), and draw the same screen.
-
-### Heat and cool keys at the forge (`browserlands/react-shell.js`, "forge-keys") (mod: forge-screen)
-
-Runtime switch: `__asciilandsPerfOff.forgeKeys`.
-
-- **What:** with the tick above updated once a frame, a key pressed in the first few milliseconds
-  of a tick can still meet the state of the frame before. When that state refuses R (heat) or F
-  (cool), the patch asks the same question with the tick as it is now: the same check the game makes
-  in `ht()` before it sends (`z || n >= ve || !!t && !ue || Ge && n < x.current.next`, with
-  `n = mt()`). The key is refused only when both say so. Buttons need nothing: a disabled button
-  takes no click, and the clock above re-enables it within a frame.
-- **What changes on the wire:** as for the tick above: an R or F press that the served client would
-  have dropped (its gate read an old tick) reaches the game's own `ht()`, which builds and sends the
-  game's own message or refuses it. Message contents, the one-in-flight rule, the queue and
-  `seen_tick` are unchanged; nothing is sent that the player did not press, and the server still
-  decides.
-- **Measured offline:** R or F 0-35 ms after a new tick, following a strike in the tick before (64
-  presses): served code 0 sent, the tick above alone 60, with this part 64; all accepted, every
-  `seen_tick` the tick the key was pressed in.
 
 ### The forge portrait (`browserlands/react-shell.js`, "forge-portrait") (mod: forge-screen)
 
@@ -683,6 +608,12 @@ installs an `.asciimod` file and turns it on. Format and API for mod authors: [d
     while the region panel is shown), which writes it to a `data-position-readout` attribute on
     `<html>`; the mod reads that attribute. Nobody else's position, and nothing else of the game's
     state: no inventory, chat, messages or map data.
+  - **More of what is on screen** (13 Dec 2026): the world time and day period the game's clock
+    shows, the camera view (play, telescope, free camera), whether the game shows the interior
+    view (indoors), whether its menu is open, and the window size. No health, inventory or stats.
+  - **Its own storage** (`asciiwraps.storage`, every mod, signed or not): JSON values in
+    `userData\mod-storage\<id>.json`, 256 KB per mod, writes coalesced to once a second, deleted
+    with the mod.
   - **A panel:** an element with a closed shadow root, for its own display over the game.
   - **A worker** (optional), with the same restrictions.
   - **Network**, for Verified mods only, through the broker below.
@@ -724,6 +655,10 @@ installs an `.asciimod` file and turns it on. Format and API for mod authors: [d
   turns on **Allow unsigned mods** and then approves the mod itself, with a warning; they never
   get network access. Turning any mod on shows what it can do and asks. The approval is tied to the
   hash of the exact files, so any change to a mod means asking again.
+- **Developer mode** (13 Dec 2026; Recommended settings): each PC has its own signing key, made on
+  the first start (Configure > Developer > **Copy signing key**, after a warning). A mod signed
+  with it shows **Signed on this device** and runs like a Verified mod, but only on that PC and only
+  while Developer mode is on; bundled mods and the mod index still accept only the official key.
 - **The developer's rule** (no AFK resource automation, no glitches that harm the economy): the
   API gives a mod nothing to act with. It has no input, no game functions, no game messages and no
   route to the game's servers, and it sees nothing the player can't see on screen, apart from
@@ -741,6 +676,54 @@ installs an `.asciimod` file and turns it on. Format and API for mod authors: [d
   the mod "could click or type in the game for you". If the game wants a firm line against
   synthetic input, checking `event.isTrusted` in its input handlers would stop that part (not an
   injected script).
+
+## Mod index
+
+Configure: **Browse mods** and **Browse themes/soundpacks** (what the index offers that is not installed), and **Settings** (with **Auto update optimizations**, **Auto update mods** and **Auto update themes and sound packs**, all on by default, and **Allow unsigned mods**). Format and
+the maintainer's workflow: [docs/mod-index.md](docs/mod-index.md). Nothing here touches the game
+or its servers.
+
+- **What:** at each launch the app fetches two files from this repository on GitHub
+  (`raw.githubusercontent.com/sickbadassdragon/asciiwraps/modloader/index/`): `mods.json`, the mods it
+  can download (id, name, version, type, `autoDownload`, package address, sha256, size), and
+  `removed.json`, the ids that were taken away. Packages are GitHub Release assets of the same
+  repository.
+- **Removed mods:** an id in `removed.json` is uninstalled, never runs, and is refused by every
+  install path (the index, Add files..., drag and drop, the bundled mods). The launcher names the
+  mod and the reason. This applies whatever the setting says.
+- **Auto-update:** on, every optimization mod (`autoDownload`) that is missing is downloaded, and
+  every installed index mod (the bundled ones too) is updated when the index lists a newer version.
+  Off, nothing is downloaded on its own. Mods without `autoDownload` (far-terrain, screenshot-camera) are downloaded
+  only with **Download** under Browse mods, and then update like the rest. A mod switched off
+  stays off after an update; a mod the player deleted is not downloaded again on its own.
+- **Release:** only the "Game Optimization" mods and the system mods (`asciiwraps-report`, below)
+  are bundled in the release download (`scripts/build.js` leaves the others out and checks the
+  archive); far-terrain and screenshot-camera come from the index. System mods are never in the
+  index, and the index never removes or replaces one.
+- **Why it is safe to trust:** both files carry an Ed25519 signature by the mods' key over their
+  exact bytes, and a sequence number that only goes up; the app refuses a file that does not verify
+  or whose sequence is lower than one it accepted (an old copy served again). An unverified
+  `removed.json` is ignored, so nothing is removed on unsigned data. Downloads go only over https
+  to GitHub's hosts (each redirect checked), must match the signed size and sha256, and the mod's
+  own `signature.txt` must verify before it is installed (into a temporary folder first). Requests
+  send no cookies and nothing about the player. Offline, or when GitHub does not answer within 8 s,
+  the app starts with what is installed and the last good copies (`userData\mod-index\`) and tries
+  again at the next launch.
+
+## The /fpsreport user agent
+
+- **What:** the report a player sends by typing `/fpsreport` now has `ua` set to the browser's user
+  agent followed by ` Asciiwraps/<app version>` (just ` Asciiwraps` if the version is not there), so
+  the game's developer can tell which reports came from this app. (mod: asciiwraps-report, patch
+  "fps-report-ua" in `browserlands/render-telemetry.js` `fpsReport()`)
+- **Only that:** `navigator.userAgent` itself, the other fields of the report, the once-a-minute
+  frame-rate telemetry and every request the browser makes are unchanged. The version comes from
+  the game window's preload (`src/preload.js`), which puts the app's version on the game page as
+  the read-only string `window.__asciiwrapsVersion`; it opens nothing else.
+- **A system mod:** it is part of the app, not something to configure. It is not in the mod list
+  or Configure's counts, is always on (also with **Mods > Enable mods** off), cannot be switched off
+  or deleted (it is put back at the next start), and the mod index never removes it. It is
+  documented here and in [docs/script-mod-format.md](docs/script-mod-format.md#system-mods) instead.
 
 ## Measurements
 
@@ -806,7 +789,7 @@ The game's code against the patched code, in Node with the game's own functions:
 | --- | --- | --- | --- |
 | ground-wear-diff | `sync()` a frame while walking, 40,000 worn cells | 9.53 ms (p95 13.1) | 0.042 ms (p95 0.058) |
 | ground-wear-diff | `sync()` a frame while a trail fades out | 8.61 ms (p95 11.1) | 0.017 ms (p95 0.019) |
-| discovery-cache | `syncIdentityToWS()` a call, 3,000-region graph, 1,500 stored | 3.57 ms | 0.005 ms |
+| discovery-cache (retired: the game does this itself since 8 Dec 2026) | `syncIdentityToWS()` a call, 3,000-region graph, 1,500 stored | 3.57 ms | 0.005 ms |
 | travel-push | the `travel_result` task, 6,000 structures and 1,500 nodes, engine calls stubbed | 91.8 ms | 6.3 ms |
 | travel-push | engine pushes in a crossing (300 structures, 120 nodes, deltas) | 902 structures, 343 nodes | 611, 223 |
 | ground-wear-slices | arrival with 40,000 cells at the traced 4.6 µs a cell | one 174 ms block | 9.4 ms at most a frame, over 19 frames |
@@ -854,7 +837,9 @@ The game's own forge component (`react-shell.js`, the served text and the patche
 patches it) in an Electron harness, with the game's stylesheets, a host that behaves like the
 game's Workshop (one request in flight, a fresh commission every render, a 600 ms re-render) and a
 simulated server (revision check, one action per 250 ms tick for steel, 80 ms round trip). Real
-key and mouse input. Steel sword commission. Not yet measured in the world.
+key and mouse input. Steel sword commission. Not yet measured in the world. "forge-clock" and
+"forge-keys" are retired (the game now makes both changes itself); the rows on presses are kept as
+measured then.
 
 | | Served | Patched |
 | --- | --- | --- |
@@ -908,8 +893,9 @@ as they are:
   standing on a built floor or dock), and the position it sends could change. Inside the game, the
   reapply could skip pieces whose row has not changed since the last push, or the native load could
   keep them.
-- **Full state copies after ordinary actions:** `publishBrowserlandsState` copies the whole state for
-  about 26 subscribers (made lazy here, but most callers could pass only what changed).
+- **State messages after ordinary actions:** `publishBrowserlandsState` tells about 26 subscribers
+  about every state change. The game now makes the state copy only when one reads it (as of client
+  build 4b156bd0c5b3), but most callers could still pass only what changed.
 - **Synchronous `gl.readPixels` every frame** for the mesh readback, which stalls the CPU until the
   GPU has finished; an async readback (PBO + fence) or reading every few frames would avoid it.
   Looking at buildings it was about 16 % of the engine's render function in a CPU profile.
@@ -940,5 +926,3 @@ as they are:
 - **Building pieces in view cost per-frame engine work.** Looking at a group of buildings takes
   120 fps down to 15-25 fps, mostly in the engine's "post" phase (see
   [Looking at buildings](#looking-at-buildings-in-the-world-9-dec-2026)). Under investigation.
-- **The forge gates its buttons on a tick up to 100 ms old** (see "forge-clock" above); gating on a
-  fresh `mt()`, as `ht()` already does, would make the two patches above unnecessary.

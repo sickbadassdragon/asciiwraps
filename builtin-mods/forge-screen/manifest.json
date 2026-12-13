@@ -2,16 +2,12 @@
   "format": 2,
   "id": "forge-screen",
   "name": "Optimization Mod #10",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "asciiwraps",
   "type": "Game Optimization",
-  "description": "Forge: Heat, Cool, R and F are no longer dropped just after a new tick, and the piece is redrawn in place.",
-  "details": "Presses the screen wrongly held back now reach the game's own send code, and the server still decides; nothing is sent that you did not press. Style work while forging fell by about 31% (offline).",
+  "description": "Forge: the piece is redrawn in place instead of being parsed again on every heat change.",
+  "details": "Style work while forging fell by about 31% (offline). The game now keeps its forge tick current and checks R and F against it by itself, so the fixes for dropped Heat, Cool, R and F presses are gone. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "offKey": [
-    "forgeClock",
-    "forgeKeys",
-    "forgePortrait"
-  ],
+  "offKey": "forgePortrait",
   "patches": "patches.json"
 }

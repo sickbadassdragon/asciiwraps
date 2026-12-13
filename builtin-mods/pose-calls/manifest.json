@@ -2,13 +2,12 @@
   "format": 2,
   "id": "pose-calls",
   "name": "Optimization Mod #14",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Cheaper handling of other players' poses and of your own.",
   "details": "Calls the engine directly and reuses the last pose text when nothing changed; estimated 1 to 3% of a CPU core in crowded places. Evidence: checked in the game's code; the saving is an estimate. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "poseCalls",
   "patches": "patches.json"
 }

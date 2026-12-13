@@ -2,13 +2,12 @@
   "format": 2,
   "id": "mesh-cache",
   "name": "Optimization Mod #7",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Built meshes are kept for a minute instead of a few seconds.",
   "details": "Turning around in a town no longer rebuilds about 100 meshes at once, a hitch of about 5 to 25 ms; it uses a little more graphics memory. Evidence: checked in the game's code; rebuild times measured offline. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "meshCache",
   "patches": "patches.json"
 }

@@ -3,70 +3,15 @@
    writes it; never edit patches.json by hand).
 
    browserlands/react-shell.js, the forge screen (smithing):
-   "forge-clock"    the screen's own tick function, which its 100 ms timer
-                    calls, is also called once a frame. The Heat and Cool
-                    buttons were left disabled for up to 100 ms after each new
-                    250 ms tick (clicks on them were lost); they now open within
-                    a frame. offKey "forgeClock".
-   "forge-keys"     the R (heat) and F (cool) keys, refused by that same
-                    possibly stale tick, look at the current tick (the same
-                    check the game makes before sending) instead. The message
-                    sent is the game's own, built by its own code.
-                    offKey "forgeKeys".
    "forge-portrait" the drawing of the piece is brought to the new markup in
                     place, node by node, instead of being parsed again. Same
                     markup. offKey "forgePortrait".
 
-   Moved word for word from src/game-patches.js (FC_*, FORGE_CLOCK, FK_*, FP_*, FORGE_PORTRAIT). */
-const { OFF, lines } = require('../patch-helpers.js');
+   "forge-clock" and "forge-keys" were here until the game made both changes
+   itself (the tick is called once a frame, and R and F no longer look at the
+   stored tick). */
 
 // ---------------------------------------------------------------- react-shell.js, the forge screen
-// The forge screen keeps the current 250 ms tick in its state, updated by
-//     let e=setInterval(mt,100);return()=>clearInterval(e)
-// and disables Heat, Cool and the hardening steps' buttons (and ignores R and F) while that
-// state says the tick of the last action has not passed. The state can be up
-// to 100 ms old, so a click just after a new tick began was lost, although
-// the game's own check before sending (in ht(), with a fresh mt()) and the
-// server would take it. mt() is the game's own: it works out the tick and
-// cools the piece to it, and is called again by every action anyway.
-const FC_FIND = 'let e=setInterval(mt,100);return()=>clearInterval(e)';
-const FC_REPLACE = 'let e=setInterval(mt,100),asciilandsClock=window.__asciilandsForgeClock?.(mt);return()=>{clearInterval(e);asciilandsClock?.()}';
-const FORGE_CLOCK = `
-;(function () {
-  'use strict';
-  // asciiwraps "forge-clock": see game-patches.js. Calls the forge's own tick
-  // function once a frame while the forge screen's timer runs; the returned
-  // function stops it. Switched off, the frames pass without a call.
-  var off = function () { var o = globalThis.__asciilandsPerfOff; return !!(o && (o.all || o.forgeClock)); };
-  var stats = { started: 0, calls: 0 };
-  window.__asciilandsForgeClock = function (tick) {
-    if (typeof tick !== 'function' || typeof requestAnimationFrame !== 'function') return null;
-    var raf = 0, live = true;
-    var step = function () {
-      if (!live) return;
-      raf = requestAnimationFrame(step);
-      if (off()) return;
-      stats.calls++;
-      try { tick(); } catch (e) {}      // the game's own timer still calls it and reports
-    };
-    stats.started++;
-    raf = requestAnimationFrame(step);
-    return function () { live = false; cancelAnimationFrame(raf); };
-  };
-  window.__asciilandsForgeClock.stats = stats;
-})();
-`;
-
-// "forge-keys": the same state also gates R and F. Next to it, the same
-// check with the tick as it is now (the one ht() makes before it sends);
-// R and F are refused only when both say so. In file order.
-const FK_GATE_FIND = 'et=z||$e||!!t&&!ue||Ge&&S<x.current.next,';
-const FK_GATE_REPLACE = FK_GATE_FIND + 'asciilandsGate=()=>{let n=mt();return z||n>=ve||!!t&&!ue||Ge&&n<x.current.next},';
-const FK_HEAT_FIND = 'if(et||!ht([`h`]))return;';
-const FK_HEAT_REPLACE = `if(et&&(${OFF('forgeKeys')}||asciilandsGate())||!ht([\`h\`]))return;`;
-const FK_COOL_FIND = 'if(et||!b.current.heat||!ht([`c`]))return;';
-const FK_COOL_REPLACE = `if(et&&(${OFF('forgeKeys')}||asciilandsGate())||!b.current.heat||!ht([\`c\`]))return;`;
-
 // "forge-portrait": the piece's drawing is BrowserlandsForgedBlades.portraitSVG()
 // set with dangerouslySetInnerHTML. Every heat change recolours every cell, so
 // React set new HTML (about 900 SVG nodes) many times a second while working.
@@ -136,16 +81,5 @@ const FORGE_PORTRAIT = `
 
 const FILE = 'browserlands/react-shell.js';
 module.exports = [
-  { id: 'forge-clock', file: FILE, edits: [{ find: FC_FIND, replace: FC_REPLACE }], append: FORGE_CLOCK },
-  {
-    id: 'forge-keys',
-    file: FILE,
-    // In file order.
-    edits: [
-      { find: FK_GATE_FIND, replace: FK_GATE_REPLACE },
-      { find: FK_HEAT_FIND, replace: FK_HEAT_REPLACE },
-      { find: FK_COOL_FIND, replace: FK_COOL_REPLACE },
-    ],
-  },
   { id: 'forge-portrait', file: FILE, edits: [{ find: FP_FIND, replace: FP_REPLACE }], append: FORGE_PORTRAIT },
 ];

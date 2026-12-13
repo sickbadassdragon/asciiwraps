@@ -1,7 +1,6 @@
 'use strict';
 /* far-terrain: the source of patches.json (node scripts/build-builtin-mods.js
-   writes it; never edit patches.json by hand). Experimental. offKey
-   "farTerrain".
+   writes it; never edit patches.json by hand). offKey "farTerrain".
 
    "far-terrain-pass" (browserlands/gpu-renderer.js pass()): after the
    buildings and trees of a mesh pass are drawn, and before the readback, the
@@ -58,24 +57,23 @@
    far-terrain drew into (stats.drawnAt) is dropped and tried again. Frames
    without the far land are checked as before. Off: the game's own check.
 
-   1.9.0, the camera (CAMERA.md): both checks above also treat a photo being
-   taken (window.__asciiwrapsCameraBusy, set by page.js only from raising the
-   density to putting it back) as the telescope: those frames start no trial,
-   count in none, and no misdraw check starts or reads during them. The camera
-   itself is the telescope's mode with a rectangular view, so the mask
-   element is shown in it and everything keyed on it (the far land, trial,
-   parity, sky, torches) treats it as the telescope.
+   The free camera (2.1.0): far-terrain draws in the game's free camera too
+   (page.js viewKind: camera-lab's window.akCameraInspect with the telescope's
+   mask hidden), so both checks above treat it as the telescope: its frames
+   start no trial and count in none, and no misdraw check starts in it.
 
-   "far-terrain-camera" (browserlands/camera-lab.js; 1.9.0): the camera, a
-   second tool beside the telescope. camera(on) does what scout(on) does (the
-   telescope's mode 1: the engine's scout camera, pointer capture, the HUD
-   hidden) with a flag that draws the mask as four corner marks over a clear
-   window instead of the oval; the telescope's key release leaves it alone
-   and the camera's leaves the telescope alone. In the camera, page.js gets
-   first look at a key (its photo and scale keys, bound on the Controls
-   page); hold(true) while a photo is taken makes a reset (key up, Esc, blur)
-   wait until hold(false), or 20 s at most. Off: camera() does nothing and
-   the telescope is the game's own. */
+   Photos (1.9.0; since 2.0.0 the separate Screenshot camera mod,
+   builtin-mods/screenshot-camera): both checks above also treat a photo being
+   taken (window.__asciiwrapsCameraBusy, set by that mod's page.js only from
+   raising the density to putting it back; never set without it) as the
+   telescope: those frames start no trial, count in none, and no misdraw check
+   starts or reads during them. That mod's own "screenshot-camera-checks"
+   does the same for a photo with this mod off or not installed; with both,
+   either is enough. The camera is the telescope's mode with a rectangular
+   view (its patch "screenshot-camera-view" on camera-lab.js, until 2.0.0
+   this mod's "far-terrain-camera"), so the mask element is shown in it and
+   everything keyed on it here (the far land, trial, parity, sky, torches)
+   treats it as the telescope. */
 const { OFF, lines } = require('../patch-helpers.js');
 
 const FT_FIND = lines(
@@ -110,10 +108,12 @@ const DONE_FIND = lines(
 );
 const DONE_REPLACE = lines(
   "  // asciiwraps far-terrain: telescope (and camera) frames start no slow-readback trial and count in none (the far land",
-  '  // needs the pass); nor do the frames of a photo being taken (1.9.0).',
+  '  // needs the pass); nor do the frames of a photo being taken (the Screenshot camera mod).',
   '  function asciiwrapsTelescope() {',
   `    if (typeof document === 'undefined' || ${OFF('farTerrain')}) return false;`,
   "    if (typeof window !== 'undefined' && window.__asciiwrapsCameraBusy === true) return true;",
+  "    // 2.1.0: the free camera (camera-lab sets akCameraInspect for any of its modes) draws the far land too.",
+  "    if (typeof window !== 'undefined' && window.akCameraInspect === true) return true;",
   "    const m = document.getElementById('camera-telescope-mask');",
   '    return !!m && m.hidden === false;',
   '  }',
@@ -148,6 +148,8 @@ const PARITY_REPLACE = lines(
   '    if (window.__asciiwrapsCameraBusy === true) return true;',
   '    const ft = window.__asciiwrapsFarTerrain;',
   '    if (ft && ft.stats && ft.stats.drawnAt >= since) return true;',
+  "    // 2.1.0: the free camera (camera-lab sets akCameraInspect for any of its modes) draws the far land too.",
+  "    if (typeof window !== 'undefined' && window.akCameraInspect === true) return true;",
   "    const m = document.getElementById('camera-telescope-mask');",
   '    return !!m && m.hidden === false;',
   '  }',
@@ -183,7 +185,7 @@ const SKY_GLSL = [
   // The night colour by elevation (radians): the horizon colour, the airglow by 2.5 degrees, toward the zenith colour above.
   'vec3 awBase(float e){float d=max(degrees(e),0.0);return mix(mix(awHor,awGlow,smoothstep(0.0,2.5,d)),awTop,1.0-exp(-max(d-2.0,0.0)/7.0));}',
   'float awInk(float code,vec2 r){return snowReady?texture2D(snowFont,(vec2(mod(code,16.0),floor(code/16.0))+r)/16.0).r:step(length(r-.5),.2);}',
-  // A glyph drawn over G x G cells (1.9.0, a dense photo; CAMERA.md): the 12 x 12 font (192 x 192, nearest) read with
+  // A glyph drawn over G x G cells (1.9.0, a dense photo of the Screenshot camera mod; its CAMERA.md): the 12 x 12 font (192 x 192, nearest) read with
   // bilinear taps and a soft threshold, so a scaled '*' has smooth edges, not 3-pixel steps. G 1: awInk itself.
   'float awInkG(float code,vec2 r,float G){if(G<1.5||!snowReady)return awInk(code,r);',
   ' vec2 t=clamp(r*12.0-.5,vec2(0.0),vec2(11.0)),i=floor(t),f=t-i,j=min(i+1.0,vec2(11.0)),o=vec2(mod(code,16.0),floor(code/16.0))*12.0;',
@@ -199,7 +201,7 @@ const SKY_GLSL = [
   ' return (vec3(.10,.95,.42)*g+vec3(.62,.14,.50)*red)*rays*w*(.8+.2*sin(t*.31+az*3.0))*.42;}',
   // The night sky of a pixel p of a sky cell (ls: the light map's cells; shade: the engine's glyph there). 1.9.0: the
   // stars and the shooting star are placed in glyph cells of G x G light-map cells (awT.z; 1 but while a dense photo is
-  // taken at G times the density: CAMERA.md), so a photo keeps the sky's star count and glyph size as seen in play; the
+  // taken at G times the density by the Screenshot camera mod: page.js camGlyph), so a photo keeps the sky's star count and glyph size as seen in play; the
   // colour, Milky Way and aurora stay per light-map cell (finer in a dense photo). G 1: the same values as before.
   'vec3 awNight(vec2 p,vec2 ls,float shade){',
   ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;vec3 dw=awRay((cell+.5)/ls),ds=awRot*dw;float e=asin(clamp(dw.z,-1.0,1.0));',
@@ -298,73 +300,6 @@ const SKY_DRAW_REPLACE = lines(
   SKY_DRAW_FIND,
 );
 
-// "far-terrain-camera" (browserlands/camera-lab.js; 1.9.0, CAMERA.md): the camera, the telescope's mode with a
-// rectangular view. The mask's text cell (x, y) of cols x rows in the camera: [class, character]. Four corner marks one
-// cell in from the window's edges ('+' at the corner, arms of '-' and '|' about 5 % of the width and 7 % of the height),
-// everything else clear: the view is the whole window, the same rectangle the photo saves. Exported for the tests.
-const CORNER = String.raw`(x,y,cols,rows)=>{
-    const dx=x<cols/2?x:cols-1-x,dy=y<rows/2?y:rows-1-y,ax=Math.max(3,Math.round(cols*.05)),ay=Math.max(2,Math.round(rows*.07));
-    if(dx===1&&dy===1)return['scope-rim','+'];
-    if(dy===1&&dx>1&&dx<=ax)return['scope-rim','-'];
-    if(dx===1&&dy>1&&dy<=ay)return['scope-rim','|'];
-    return['scope-clear',' '];
-  }`;
-const CAM_STATE_FIND = "  let mode=0, tilt=30, tiltChosen=false, panel, mask, cleanPhoto=true, cleanPlay=false, held=new Set(), dragging=false, last=0, zone='';";
-const CAM_STATE_REPLACE = lines(
-  CAM_STATE_FIND,
-  '  // asciiwraps far-terrain (1.9.0): the camera is the telescope (mode 1) with a rectangular view (corner marks, not the',
-  "  // oval). Drawn: the shape the mask has now. Hold: when a photo began (0: none); a reset waits for it (20 s at most).",
-  '  let asciiwrapsRect=false,asciiwrapsDrawn=false,asciiwrapsHold=0,asciiwrapsPending=false;',
-  `  const asciiwrapsCorner=${CORNER};`,
-);
-const CAM_FRAME_FIND = lines(
-  '  function frame(){',
-  '    if(!mask)return;',
-);
-const CAM_FRAME_REPLACE = lines(
-  CAM_FRAME_FIND,
-  '    asciiwrapsDrawn=asciiwrapsRect;',
-);
-const CAM_CELL_FIND = '        const radius=Math.hypot((x+.5-cols/2)/(cols*.49),(y+.5-rows/2)/(rows*.49));';
-const CAM_CELL_REPLACE = lines(
-  '        if(asciiwrapsRect){const c=asciiwrapsCorner(x,y,cols,rows);if(c[0]!==previous){flush();previous=c[0];}run+=c[1];continue;}',
-  CAM_CELL_FIND,
-);
-const CAM_SHOW_FIND = '    if(mask)mask.hidden=mode!==1;';
-const CAM_SHOW_REPLACE = lines(
-  CAM_SHOW_FIND,
-  "    // asciiwraps far-terrain: the camera's hint (page.js) shows with its view.",
-  `    if(window.__asciiwrapsCamera&&!${OFF('farTerrain')})try{window.__asciiwrapsCamera.shown(mode===1&&asciiwrapsRect);}catch{}`,
-);
-const CAM_MODE_FIND = '    mode=next;window.akCameraInspect=!!mode;';
-const CAM_MODE_REPLACE = lines(
-  "    // asciiwraps far-terrain: the rectangle only while the camera is up; the mask redrawn when the shape changes.",
-  '    if(!next)asciiwrapsRect=false;',
-  '    if(next===1&&asciiwrapsDrawn!==asciiwrapsRect)frame();',
-  CAM_MODE_FIND,
-);
-const CAM_RESET_FIND = '  function reset() {if(mode)setMode(0);}';
-const CAM_RESET_REPLACE = '  function reset() {if(mode&&asciiwrapsHold&&performance.now()-asciiwrapsHold<20000){asciiwrapsPending=true;return;}if(mode)setMode(0);}';
-const CAM_UP_FIND = "    if(mode===1&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}";
-const CAM_UP_REPLACE = "    if(mode===1&&!asciiwrapsRect&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}";
-const CAM_KEY_FIND = lines(
-  '    if(mode){held.add(e.code);stopEvent(e);}',
-  '  },true);',
-);
-const CAM_KEY_REPLACE = lines(
-  "    // asciiwraps far-terrain: in the camera, its own keys (photo, scale; page.js reads their Controls bindings).",
-  `    if(mode===1&&asciiwrapsRect&&window.__asciiwrapsCamera&&!${OFF('farTerrain')}){let k=false;try{k=window.__asciiwrapsCamera.key(e);}catch{}if(k){stopEvent(e);return;}}`,
-  CAM_KEY_FIND,
-);
-const CAM_API_FIND = '    scout(on){if(on&&ready()&&!mode){setMode(1);captureScoutPointer();}else if(!on&&mode===1)reset();},';
-const CAM_API_REPLACE = lines(
-  '    scout(on){if(on&&ready()&&!mode){setMode(1);captureScoutPointer();}else if(!on&&mode===1&&!asciiwrapsRect)reset();},',
-  '    // asciiwraps far-terrain (1.9.0): the camera, as scout() with the rectangle; hold(true) while a photo is taken.',
-  `    camera(on){if(${OFF('farTerrain')})return;if(on&&ready()&&!mode){asciiwrapsRect=true;setMode(1);if(mode!==1)asciiwrapsRect=false;else captureScoutPointer();}else if(!on&&mode===1&&asciiwrapsRect)reset();},`,
-  '    cameraUp:()=>mode===1&&asciiwrapsRect,',
-  '    hold(on){asciiwrapsHold=on?performance.now()||1:0;if(!on&&asciiwrapsPending){asciiwrapsPending=false;reset();}},',
-);
-
 module.exports = [
   { id: 'far-terrain-pass', file: 'browserlands/gpu-renderer.js', edits: [{ find: FT_FIND, replace: FT_REPLACE }] },
   { id: 'far-terrain-still', file: 'browserlands/gpu-renderer.js', edits: [{ find: STILL_FIND, replace: STILL_REPLACE }] },
@@ -372,10 +307,4 @@ module.exports = [
   { id: 'far-terrain-parity', file: 'browserlands/gpu-renderer.js', edits: [{ find: PARITY_FIND, replace: PARITY_REPLACE }, { find: PARITY_READ_FIND, replace: PARITY_READ_REPLACE }] },
   { id: 'far-terrain-sky', file: 'browserlands/scene-effects.js', edits: [{ find: SKY_FIND, replace: SKY_REPLACE }, { find: SKY_PROG_FIND, replace: SKY_PROG_REPLACE },
     { find: SKY_LOC_FIND, replace: SKY_LOC_REPLACE }, { find: SKY_DRAW_FIND, replace: SKY_DRAW_REPLACE }] },
-  { id: 'far-terrain-camera', file: 'browserlands/camera-lab.js', edits: [{ find: CAM_STATE_FIND, replace: CAM_STATE_REPLACE },
-    { find: CAM_FRAME_FIND, replace: CAM_FRAME_REPLACE }, { find: CAM_CELL_FIND, replace: CAM_CELL_REPLACE }, { find: CAM_SHOW_FIND, replace: CAM_SHOW_REPLACE },
-    { find: CAM_MODE_FIND, replace: CAM_MODE_REPLACE }, { find: CAM_RESET_FIND, replace: CAM_RESET_REPLACE }, { find: CAM_UP_FIND, replace: CAM_UP_REPLACE },
-    { find: CAM_KEY_FIND, replace: CAM_KEY_REPLACE }, { find: CAM_API_FIND, replace: CAM_API_REPLACE }] },
 ];
-// For scripts/far-terrain-tests.js (not part of patches.json): the camera's mask cell.
-Object.defineProperty(module.exports, 'CORNER', { value: CORNER, enumerable: false });

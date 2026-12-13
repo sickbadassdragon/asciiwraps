@@ -22,11 +22,18 @@
    folder; the ones shipped with the app (builtin-mods\, the game
    optimizations) are put there at every start before the launcher shows.
    Only Verified mods may change the game's code (patches, page, css).
+   The mod index (mod-index.js, docs/mod-index.md): at each launch the app
+   fetches two signed lists from the GitHub repository, the mods it can
+   download and the mods that were removed. Removed mods are uninstalled and
+   blocked; with "Auto update optimizations" on (the default) the
+   optimization mods are downloaded when missing and kept up to date, and
+   with "Auto update mods" on (the default) the other index mods the player
+   downloaded are updated. Offline, it starts with what is installed.
    The app starts with the launcher (launcher/): Play, Configure themes and
    mods, Recommended settings (recommend.js: the game's own video settings,
    written only when the player presses Apply) and Uninstall. The Configure
    screen is also reachable from the game (Mods > Configure themes and mods). */
-const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, clipboard, safeStorage } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -46,6 +53,7 @@ require('./migrate.js').run();
 const mods = require('./mods.js');
 const installer = require('./pack-install.js');
 const scriptmods = require('./scriptmods.js');
+const modIndexLib = require('./mod-index.js');
 const broker = require('./mod-broker.js');
 const recommend = require('./recommend.js');
 const uninstall = require('./uninstall.js');
@@ -109,6 +117,10 @@ const defaults = {
   instantPanels: true,
   jsNursery: null,            // larger young-generation heap; decided once on the first start (see below)
   soundPack: null,            // Mods > Sound pack: a pack's folder name in sounds\, or null for none
+  autoUpdateLooks: true,      // Configure: "Auto update themes and sound packs": update the ones installed when the index lists a newer version
+  autoUpdateOptimizations: true, // Configure: "Auto update optimizations": download and update the index's autoDownload mods (mod-index.js)
+  autoUpdateMods: true,       // Configure: "Auto update mods": update the other index mods the player downloaded; removals apply either way
+  developerMode: false,       // Recommended settings: "Developer mode": trusts this PC's own signing key (device-key.js) and shows Configure > Developer
 };
 const valid = {
   frameCap: v => v === 'default' || v === 'unlimited' || (typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) && Number(v) > 0),
@@ -364,8 +376,9 @@ function createMainWindow() {
       // dropped files (see watchDrops).
       preload: path.join(__dirname, 'preload.js'),
       // and the installed script mods' ids and worlds (scriptmods.js), for
-      // their bridges.
-      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(','), scriptmods.preloadArgument()],
+      // their bridges, and the app's version (window.__asciiwrapsVersion on
+      // the game page, which the asciiwraps-report system mod puts in /fpsreport).
+      additionalArguments: ['--asciiwraps-shortcuts=' + shortcutKeys().join(','), scriptmods.preloadArgument(), '--asciiwraps-version=' + app.getVersion()],
     },
   });
   if (QUIET) mainWindow.webContents.setAudioMuted(true);
@@ -424,18 +437,22 @@ function createMainWindow() {
 const LAUNCHER_PAGE = path.join(__dirname, 'launcher', 'launcher.html');
 const LAUNCHER_URL = pathToFileURL(LAUNCHER_PAGE).href.toLowerCase();
 let launcherWindow = null;
+let modIndex = null;                // mod-index.js, made at start
+let deviceKey = null;               // device-key.js: this PC's own mod signing key, made at start
 let configureWindow = null;
+let launcherNarrowBounds = null;   // the launcher's size before Configure widened it
 
 function createLauncherWindow(mode) {
   const configure = mode === 'configure';
   const win = new BrowserWindow({
-    width: configure ? 900 : 760,
+    // The launcher is a narrow column: the picture above a stack of buttons.
+    width: configure ? 900 : 520,
     height: configure ? 760 : 540,
-    minWidth: 600,
+    minWidth: configure ? 600 : 440,
     minHeight: 460,
     show: false,
     backgroundColor: '#d4d0c8',
-    title: configure ? 'Configure themes and mods' : 'Asciilands Desktop',
+    title: configure ? 'Configure themes and mods' : 'Asciiwraps',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -457,7 +474,7 @@ function createLauncherWindow(mode) {
   contents.on('will-attach-webview', block);
   win.once('ready-to-show', () => showWindow(win));
   win.on('closed', () => {
-    if (launcherWindow === win) launcherWindow = null;
+    if (launcherWindow === win) { launcherWindow = null; launcherNarrowBounds = null; }
     if (configureWindow === win) configureWindow = null;
   });
   win.loadFile(LAUNCHER_PAGE, { query: { window: configure ? 'configure' : 'launcher' } });
@@ -502,10 +519,21 @@ function launcherState(win) {
     version,
     gameOpen: !!liveWindow(mainWindow),
     modsEnabled: settings.mods,
-    themes: { active: themes.active || null, list: themes.list.map(t => ({ id: t.id, name: t.name })) },
-    packs: { active: packs.active || null, chosen: packs.chosen || null, list: packs.list.map(p => ({ id: p.id, name: p.name })) },
+    themes: { active: themes.active || null, list: themes.list.map(t => ({ id: t.id, name: t.name, version: t.version, author: t.author })) },
+    packs: { active: packs.active || null, chosen: packs.chosen || null, list: packs.list.map(p => ({ id: p.id, name: p.name, version: p.version, author: p.author })) },
     scriptMods: scriptmods.list(),
     allowUnsigned: scriptmods.getAllowUnsigned(),
+    developerMode: settings.developerMode,
+    // Only whether there is a key and whether it is encrypted: nothing of the key itself is
+    // ever shown in the launcher, not even a fingerprint (a screen share could catch it).
+    deviceKey: settings.developerMode && deviceKey ? (({ exists, encrypted }) => ({ exists, encrypted }))(deviceKey.info()) : null,
+    modIndex: modIndex ? {
+      autoUpdate: { optimizations: settings.autoUpdateOptimizations, mods: settings.autoUpdateMods, looks: settings.autoUpdateLooks },
+      available: modIndex.available(),
+      availableLooks: modIndex.availableLooks(),
+      notices: modIndex.notices(),
+      status: modIndex.status(),
+    } : null,
   };
 }
 
@@ -605,6 +633,37 @@ function registerLauncherIpc() {
     if (id !== null && !(isId(id) && mods.packState().list.some(p => p.id === id))) return { ok: false, error: 'No such sound pack.' };
     return fromLauncher(win, () => chooseSoundPack(id)).then(() => { launcherChanged(); return { ok: true }; });
   });
+  // Configure > Delete for a theme or a sound pack (Original and None have
+  // no Delete). Asked first, like a mod.
+  const confirmDelete = async (win, title, message, detail) => (await box(win, {
+    type: 'warning', title, message, detail, buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+  })).response === 0;
+  handle('removeTheme', async (win, id) => {
+    const theme = isId(id) && mods.themeState().list.find(t => t.id === id);
+    if (!theme) return { ok: false, error: 'No such theme.' };
+    const ok = await confirmDelete(win, 'Theme', `Delete the theme "${theme.name}"?`,
+      (mods.themeState().active === id ? 'It is in use: Original takes over. ' : '')
+      + 'You can install it again from its .theme or .zip file (Add files...).');
+    if (!ok) return { ok: false, cancelled: true };
+    const result = await fromLauncher(win, () => mods.removeTheme(id));
+    Menu.setApplicationMenu(buildMenu());
+    launcherChanged();
+    return result;
+  });
+  handle('removeSoundPack', async (win, id) => {
+    const pack = isId(id) && mods.packState().list.find(p => p.id === id);
+    if (!pack) return { ok: false, error: 'No such sound pack.' };
+    const ok = await confirmDelete(win, 'Sound pack', `Delete the sound pack "${pack.name}"?`,
+      `Its files are deleted from ${path.join(paths.soundsDir, id)}. `
+      + (mods.packState().active === id ? 'It is in use: None takes over. ' : '')
+      + 'You can install it again from its .asciisound or .zip file (Add files...).');
+    if (!ok) return { ok: false, cancelled: true };
+    if (mods.packState().active === id) await fromLauncher(win, () => chooseSoundPack(null));
+    const result = await mods.removePack(id);
+    Menu.setApplicationMenu(buildMenu());
+    launcherChanged();
+    return result;
+  });
   handle('setModEnabled', async (win, id, on) => {
     if (!isId(id)) return { ok: false, error: 'No such mod.' };
     const result = await scriptmods.setEnabled(id, on === true, { confirm: true, parent: win });
@@ -617,12 +676,14 @@ function registerLauncherIpc() {
     const { response } = await box(win, {
       type: 'warning',
       title: 'Mod',
-      message: `Remove the mod "${mod.name}"?`,
+      message: `Delete the mod "${mod.name}"?`,
       detail: `Its files are deleted from ${path.join(paths.modsDir, mod.id)}. `
         + (mod.builtin
           ? 'It came with the app; it is not put back when the app starts again. You can switch it off instead to keep it.'
-          : 'You can install it again from its .asciimod file, and approve it again.'),
-      buttons: ['Remove', 'Cancel'],
+          : mod.fromIndex
+            ? 'It came from the mod index; it is not downloaded again on its own. You can download it again from Browse mods, or switch it off instead to keep it.'
+            : 'You can install it again from its .asciimod file, and approve it again.'),
+      buttons: ['Delete', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
       noLink: true,
@@ -631,6 +692,128 @@ function registerLauncherIpc() {
     return scriptmods.remove(id);
   });
   handle('setAllowUnsigned', (win, on) => scriptmods.setAllowUnsigned(on === true, win));
+  // Developer mode (Recommended settings) and Configure > Developer: this
+  // PC's own signing key (device-key.js). The private key goes only to the
+  // clipboard, from here, after a warning; never to a renderer.
+  const deviceSignedMods = () => scriptmods.list().filter(m => m.signer === 'device' || (m.problem && /signed on this PC/.test(m.problem)));
+  const developerApplies = () => (deviceSignedMods().length && liveWindow(mainWindow) ? 'reload' : 'now');
+  handle('setDeveloperMode', async (win, on) => {
+    if (on !== true) {
+      settings.developerMode = false;
+      saveSettings();
+      scriptmods.setDeveloperMode(false);
+      launcherChanged();
+      return { ok: true, developerMode: false, applies: developerApplies() };
+    }
+    if (settings.developerMode) return { ok: true, developerMode: true, applies: 'now' };
+    const { response } = await box(win, {
+      type: 'warning',
+      title: 'Developer mode',
+      message: 'Turn on Developer mode?',
+      detail: [
+        'Developer mode is for people who make mods. It unlocks:',
+        '',
+        '- a Developer section at the bottom of Configure themes and mods, with this PC\'s own mod signing key;',
+        '- mods signed with that key ("Signed on this device") run on this PC like Verified mods: with the network addresses they list, changing the game\'s code, and without "Allow unsigned mods".',
+        '',
+        'Nobody checks mods signed with that key. They only run on this PC, and only while Developer mode is on: turning it off stops them.',
+      ].join('\n'),
+      buttons: ['Turn on', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response !== 0) return { ok: false, developerMode: false, cancelled: true };
+    settings.developerMode = true;
+    saveSettings();
+    if (deviceKey) { try { deviceKey.ensure(); } catch (err) { console.error('device-key:', err.message); } }
+    scriptmods.setDeveloperMode(true);
+    launcherChanged();
+    return { ok: true, developerMode: true, applies: developerApplies() };
+  });
+  const KEY_RISKS = [
+    'Never share this key. Anyone who has it can make mods that run on this PC with full access:',
+    '',
+    '- read and change the game page;',
+    '- act in the game as you;',
+    '- send data to any address the mod lists;',
+    '- change the game\'s code.',
+    '',
+    'Anyone who asks you for it is trying to take over your game. Mods you sign with it only run on this PC, while Developer mode is on.',
+  ];
+  handle('copySigningKey', async win => {
+    if (!settings.developerMode || !deviceKey) return { ok: false, error: 'Turn on Developer mode first (Recommended settings).' };
+    const { response } = await box(win, {
+      type: 'warning',
+      title: 'Copy signing key',
+      message: 'Copy this PC\'s mod signing key?',
+      detail: [
+        ...KEY_RISKS,
+        '',
+        'Paste it into a file only you can read, sign with it (npm run sign-mod), and do not send that file to anyone. '
+          + 'If it ever gets out, use "Make a new key": every mod signed with the old key stops running.',
+      ].join('\n'),
+      buttons: ['Cancel', 'Copy key'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (response !== 1) return { ok: false, cancelled: true };
+    try { clipboard.writeText(deviceKey.privatePem()); }
+    catch (err) { return { ok: false, error: err.message }; }
+    console.log('device-key: the signing key was copied to the clipboard');
+    return { ok: true };
+  });
+  handle('newSigningKey', async win => {
+    if (!settings.developerMode || !deviceKey) return { ok: false, error: 'Turn on Developer mode first (Recommended settings).' };
+    const signed = scriptmods.list().filter(m => m.signer === 'device');
+    const { response } = await box(win, {
+      type: 'warning',
+      title: 'Make a new key',
+      message: 'Replace this PC\'s mod signing key?',
+      detail: [
+        'A new key is made and the old one is thrown away. Every mod signed with the old key stops running'
+          + (signed.length ? ` (${signed.length} installed: ${signed.map(m => m.name).join(', ')})` : '')
+          + '; sign them again with the new key to use them.',
+        '',
+        'Do this if the old key was shared or may have been seen by anyone else.',
+      ].join('\n'),
+      buttons: ['Make a new key', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response !== 0) return { ok: false, cancelled: true };
+    try { deviceKey.regenerate(); }
+    catch (err) { return { ok: false, error: 'The new key could not be saved: ' + err.message }; }
+    scriptmods.setDeveloperMode(true);
+    launcherChanged();
+    return { ok: true, applies: signed.length && liveWindow(mainWindow) ? 'reload' : 'now' };
+  });
+  // The mod index: the two auto-update settings, and Download for one index mod.
+  // which: 'optimizations' or 'mods', the two auto-update settings.
+  handle('setAutoUpdate', async (win, which, on) => {
+    const key = { optimizations: 'autoUpdateOptimizations', mods: 'autoUpdateMods', looks: 'autoUpdateLooks' }[which] || null;
+    if (!key) return { ok: false, error: 'No such setting.' };
+    settings[key] = on === true;
+    saveSettings();
+    if (settings[key] && modIndex) modIndex.apply().catch(() => {}).finally(launcherChanged);
+    launcherChanged();
+    return { ok: true };
+  });
+  handle('downloadIndexLook', async (win, kind, id) => {
+    if ((kind !== 'theme' && kind !== 'pack') || !isId(id) || !modIndex) return { ok: false, error: 'No such theme or sound pack.' };
+    const result = await modIndex.downloadLook(kind, id);
+    launcherChanged();
+    return result;
+  });
+  handle('downloadIndexMod', async (win, id) => {
+    if (!isId(id) || !modIndex) return { ok: false, error: 'No such mod.' };
+    launcherChanged();
+    const result = await modIndex.download(id);
+    launcherChanged();
+    return result.ok ? { ok: true, applies: liveWindow(mainWindow) ? 'reload' : 'now' } : result;
+  });
   handle('addFiles', async win => { await pickAndInstall(win); launcherChanged(); return { ok: true }; });
   handle('reloadGame', () => {
     if (!liveWindow(mainWindow)) return { ok: false };
@@ -641,6 +824,31 @@ function registerLauncherIpc() {
   });
   handle('restartApp', () => { restart(); return { ok: true }; });
   handle('uninstall', async win => { await uninstall.start(win); return { ok: true }; });
+  // The launcher is a narrow column, but Configure themes and mods needs room
+  // for a mod's name, its tags and its button on one line. Only the launcher
+  // window changes size, and only while that view shows: the home and
+  // Recommended settings views get back the size they had.
+  handle('setView', (win, view) => {
+    if (win !== launcherWindow) return { ok: true };
+    const wide = view === 'configure' || view === 'browse';   // Browse opens from Configure
+    if (wide && !launcherNarrowBounds && !win.isMaximized() && !win.isFullScreen()) {
+      const before = win.getBounds();
+      const area = screen.getDisplayMatching(before).workArea;
+      const width = Math.min(Math.max(before.width, 900), area.width);
+      const height = Math.min(Math.max(before.height, 720), area.height);
+      const x = Math.max(area.x, Math.min(before.x - Math.round((width - before.width) / 2), area.x + area.width - width));
+      const y = Math.max(area.y, Math.min(before.y - Math.round((height - before.height) / 2), area.y + area.height - height));
+      launcherNarrowBounds = before;
+      win.setMinimumSize(600, 460);
+      win.setBounds({ x, y, width, height });
+    } else if (!wide && launcherNarrowBounds) {
+      const back = launcherNarrowBounds;
+      launcherNarrowBounds = null;
+      win.setMinimumSize(440, 460);
+      if (!win.isMaximized() && !win.isFullScreen()) win.setBounds(back);
+    }
+    return { ok: true };
+  });
   handle('proposeSettings', win => proposeSettings(win));
   handle('applySettings', () => applySettings());
   handle('undoSettings', () => undoSettings());
@@ -773,6 +981,7 @@ async function installOne(source, parent = mainWindow) {
       + (exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning', parent);
   }
   for (const w of result.warnings) console.warn(`install: ${plan.kind} ${plan.id}: ${w}`);
+  if (plan.kind === 'theme') mods.unhideTheme(plan.id);   // a bundled theme the player deleted before
   await mods.rescan();
   Menu.setApplicationMenu(buildMenu());
   launcherChanged();
@@ -1164,6 +1373,52 @@ if (!app.requestSingleInstanceLock()) {
     // first time they are put in.
     if (!fs.existsSync(paths.modsDir)) mods.ensureModsDir();
     scriptmods.prepare();
+    // The mod index's cached copies (verified again) first: a removed mod
+    // is not seeded even when it is bundled.
+    modIndex = modIndexLib.create({
+      dir: path.join(paths.userData, 'mod-index'),
+      keys: scriptmods.trustedKeys(),
+      autoUpdate: () => ({ optimizations: settings.autoUpdateOptimizations, mods: settings.autoUpdateMods, looks: settings.autoUpdateLooks }),
+      host: {
+        installed: () => scriptmods.indexInstalled(),
+        declined: id => scriptmods.indexDeclined(id),
+        install: (info, dir) => scriptmods.installFromIndex(info, dir),
+        remove: id => scriptmods.removeForIndex(id),
+        setRemoved: map => scriptmods.setRemoved(map),
+        // Themes and sound packs the player has (bundled themes too; not deleted or hidden ones), by version.
+        installedLooks: () => {
+          const out = {};
+          for (const t of mods.themeState().list) if (t.version) out['theme:' + t.id] = t.version;
+          for (const p of mods.packState().list) if (p.version) out['pack:' + p.id] = p.version;
+          return out;
+        },
+        // An update: the downloaded .theme or .asciisound goes through the same installer as Add files...,
+        // and must hold the theme or pack the index named. An installed copy is replaced in place.
+        installLook: async (entry, file) => {
+          const plan = await installer.inspect(file);
+          if (plan.kind !== entry.kind || plan.id !== entry.id) throw new Error(`the package holds the ${plan.kind} "${plan.id}", not the ${entry.kind} "${entry.id}"`);
+          const folder = plan.kind === 'theme' ? paths.themesInstallDir() : mods.soundsDir;
+          if (plan.kind === 'pack') mods.ensureSoundsDir();
+          await installer.install(plan, folder);
+          if (plan.kind === 'theme') mods.unhideTheme(plan.id);   // a bundled theme the player deleted, downloaded again
+          await mods.rescan();
+          Menu.setApplicationMenu(buildMenu());
+          launcherChanged();
+        },
+      },
+      log: text => console.log(text),
+    });
+    modIndex.loadCached();
+    // This PC's own mod signing key (developer mode): made on the first
+    // start. Trusted by scriptmods only while developer mode is on.
+    try {
+      deviceKey = require('./device-key.js').create({
+        file: path.join(paths.userData, require('./device-key.js').FILE_NAME), safeStorage, log: console,
+      });
+      deviceKey.ensure();
+      scriptmods.setDeviceKey(deviceKey);
+    } catch (err) { console.error('device-key: could not be made or read:', err.message); deviceKey = null; }
+    scriptmods.setDeveloperMode(settings.developerMode);
     scriptmods.seedBuiltins({ legacySettings: { gamePatches: settings.gamePatches, instantPanels: settings.instantPanels } });
     mods.serveThemeAudio();
     mods.init(settings.mods, {
@@ -1175,12 +1430,19 @@ if (!app.requestSingleInstanceLock()) {
     mods.setThemeListener(themeChanged);
     scriptmods.init({ mods, getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null) });
     scriptmods.onChange(() => { Menu.setApplicationMenu(buildMenu()); launcherChanged(); });
+    // Then the index from GitHub, in the background (short timeout; offline
+    // the cached copies and what is installed are used, and the next launch
+    // tries again). Removals apply whatever the setting says.
+    modIndex.refresh().then(result => {
+      if (result.removed.length || result.installed.length) Menu.setApplicationMenu(buildMenu());
+      launcherChanged();
+    });
     // far-terrain's far buildings: the wiki's map feed of the player's realm, fetched and baked here (far-buildings.js),
     // served to the mod's page only (mods.js). Nothing is fetched while far-terrain's game code does not run.
     {
       const farBuildings = require('./far-buildings.js').create({
         dir: path.join(paths.userData, 'far-buildings'),
-        runs: () => scriptmods.gameCodeRuns('far-terrain'),
+        runs: () => scriptmods.officialGameCodeRuns('far-terrain'),
         tiles: () => {
           const index = scriptmods.dataFile('far-terrain', 'tiles', 'index.json');
           return index ? { index, file: name => scriptmods.dataFile('far-terrain', 'tiles', name) } : null;
@@ -1190,10 +1452,12 @@ if (!app.requestSingleInstanceLock()) {
       farBuildings.start();
       app.on('will-quit', () => farBuildings.stop());
     }
-    // far-terrain's camera: its photos (PNG only) into Pictures\Asciilands, from the game page only, while far-terrain's
-    // game code runs (photo-save.js; the page's side is preload.js's window.__asciiwrapsPhoto).
+    // The screenshot-camera mod's photos (PNG only) into Pictures\Asciilands, from the game page only, while
+    // screenshot-camera's game code runs (photo-save.js; the page's side is preload.js's window.__asciiwrapsPhoto).
+    // Only the officially signed screenshot-camera (not one signed on this PC in developer mode).
+    // Until far-terrain 2.0.0 the camera was part of far-terrain, and this was tied to far-terrain.
     require('./photo-save.js').register({
-      app, isGamePage: mods.isGamePage, runs: () => scriptmods.gameCodeRuns('far-terrain'),
+      app, isGamePage: mods.isGamePage, runs: () => scriptmods.officialGameCodeRuns('screenshot-camera'),
       getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
     });
     Menu.setApplicationMenu(buildMenu());

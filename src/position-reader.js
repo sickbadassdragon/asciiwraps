@@ -22,12 +22,24 @@
    without the hidden attribute): the game hides it on the title screen, while
    loading and while its big menu is open. A region crossing also hides the
    line until it is over. Running it again restarts it;
-   window.__positionReader.stop() switches it off. */
+   window.__positionReader.stop() switches it off.
+
+   It also writes data-asciiwraps-view on <html>, for script mods' state
+   feed (scriptmod-runtime.js), with two things the player sees on screen:
+     camera   "play", "telescope" (the game's telescope view, its
+              #camera-telescope-mask shown) or "freecam" (its free camera,
+              window.akCameraInspect set without the telescope mask)
+     indoors  true while the game shows the inside of the building the
+              player is in (its interior view, BrowserlandsInterior's active
+              room; false when the player has the interior view off)
+   looked at 4 times a second and written only when it changes. */
 (() => {
   if (window.__positionReader) { window.__positionReader.start(); return true; }
 
   const ATTR = 'data-position-readout';
+  const VIEW_ATTR = 'data-asciiwraps-view';
   const EVERY_MS = 250;
+  let viewTimer = 0;
   const root = document.documentElement;
   let timer = 0;
   let panel = null;
@@ -60,6 +72,28 @@
     else if (root.getAttribute(ATTR) !== value) root.setAttribute(ATTR, value);
   }
 
+  // The camera view and the interior view (for script mods' state feed).
+  function readView() {
+    let camera = 'play';
+    if (window.akCameraInspect === true) {
+      const mask = document.getElementById('camera-telescope-mask');
+      camera = mask && !mask.hidden ? 'telescope' : 'freecam';
+    }
+    let indoors = false;
+    // Only in the world (the region panel shown): the interior view is the game's there.
+    if (panel && !panel.hidden) {
+      try { const s = window.BrowserlandsInterior && window.BrowserlandsInterior.state && window.BrowserlandsInterior.state(); indoors = !!(s && s.active); }
+      catch { indoors = false; }
+    }
+    return JSON.stringify({ camera, indoors });
+  }
+  function updateView() {
+    let value = null;
+    try { value = readView(); } catch { value = null; }
+    if (value === null) { if (root.hasAttribute(VIEW_ATTR)) root.removeAttribute(VIEW_ATTR); }
+    else if (root.getAttribute(VIEW_ATTR) !== value) root.setAttribute(VIEW_ATTR, value);
+  }
+
   // The timer runs only while the region panel is shown; the panel's hidden
   // attribute switches it on and off.
   function follow() {
@@ -80,12 +114,16 @@
     }
     observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
     follow();
+    if (!viewTimer) viewTimer = setInterval(updateView, EVERY_MS);
+    updateView();
   }
   function stop() {
     observer.disconnect();
     clearInterval(timer); timer = 0;
     clearTimeout(looking); looking = 0;
+    clearInterval(viewTimer); viewTimer = 0;
     if (root.hasAttribute(ATTR)) root.removeAttribute(ATTR);
+    if (root.hasAttribute(VIEW_ATTR)) root.removeAttribute(VIEW_ATTR);
   }
 
   window.__positionReader = { start, stop };

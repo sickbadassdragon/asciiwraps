@@ -1,5 +1,5 @@
 'use strict';
-/* Photos from far-terrain's camera (builtin-mods/far-terrain/CAMERA.md): the
+/* Photos from the screenshot-camera mod (builtin-mods/screenshot-camera/CAMERA.md): the
    one IPC channel "asciiwraps:save-photo". The game page's main world gets
    window.__asciiwrapsPhoto.save(bytes) from the preload (preload.js, only on
    the game page); this side checks and writes. It takes PNG bytes and nothing
@@ -8,8 +8,9 @@
    Refused (an { error } answer, nothing written):
      - a sender that is not the game window's own page (its main frame, on the
        game's address);
-     - while far-terrain's game code does not run (off, unapproved or not
-       Verified): the camera is that mod's;
+     - while screenshot-camera's game code does not run (off, unapproved or
+       not Verified): the camera is that mod's (it was far-terrain's until
+       far-terrain 2.0.0);
      - anything but a Uint8Array/Buffer of at most MAX_BYTES that is a whole
        PNG: the signature, an IHDR first (13 bytes, its CRC right, width and
        height 1 to MAX_SIDE each and at most MAX_PIXELS, 8 bits a channel,
@@ -86,7 +87,7 @@ async function writePhoto(dir, buffer, now = new Date()) {
 
 let registered = false;
 const stats = { saved: 0, refused: 0, bytes: 0 };
-// ctx: { app, getGameContents, isGamePage, runs } (runs: far-terrain's game code runs).
+// ctx: { app, getGameContents, isGamePage, runs } (runs: screenshot-camera's game code runs).
 function register(ctx) {
   if (registered) return;
   registered = true;
@@ -97,7 +98,7 @@ function register(ctx) {
     const contents = ctx.getGameContents();
     const frame = event.senderFrame;
     if (!contents || contents.isDestroyed() || event.sender !== contents || !frame || frame !== contents.mainFrame || !ctx.isGamePage(frame.url)) return refuse('not from the game page');
-    if (!ctx.runs()) return refuse('far-terrain is not running');
+    if (!ctx.runs()) return refuse('screenshot-camera is not running');
     if (busy) return refuse('a photo is still being saved');
     if (Date.now() - last < MIN_GAP_MS) return refuse('one photo a second at most');
     const png = checkPng(data);

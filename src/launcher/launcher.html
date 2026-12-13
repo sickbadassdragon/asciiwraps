@@ -4,31 +4,21 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asciilands Desktop</title>
+<title>Asciiwraps</title>
 <link rel="stylesheet" href="launcher.css">
 <script src="launcher.js" defer></script>
 </head>
 <body>
-<h1 class="visually-hidden">Asciilands Desktop</h1>
+<h1 class="visually-hidden">Asciiwraps</h1>
 
 <main id="main" tabindex="-1">
-  <!-- Home: the launcher's four buttons -->
+  <!-- Home: the wrap picture on top, the launcher's four buttons under it -->
   <section id="view-home" class="view" aria-labelledby="home-title">
     <h2 id="home-title" class="visually-hidden">Start</h2>
     <div class="home">
       <div class="art sunken" aria-hidden="true">
-<pre class="scene">      *             .              *
-  .           /\               .
-         /\  /  \   /\      *         .
-        /  \/    \_/  \
-   /\  /    \  ^^      \     /\
-  /  \/  ^^  \      ^   \___/  \___
- /    \       \  ^^              \  \
- ^ ^ ^  ^ ^  ^  ^ ^ ^  ^  ^ ^ ^  ^ ^ ^
- ^^^ ^^^ ^^ ^^^ ^ ^^^ ^^ ^^^ ^^ ^^^ ^^
- ,.,.,.,.,.,.,.,.,.,@,.,.,.,.,.,.,.,.,.
- .,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,.,  </pre>
-        <div class="wordmark">ASCIILANDS</div>
+<div id="scene" class="scene"></div>
+        <div class="wordmark">ASCIIWRAPS</div>
         <div class="edition">Desktop</div>
       </div>
       <fieldset class="group menu">
@@ -56,30 +46,56 @@
       <button type="button" id="notice-reload" hidden>Reload the game</button>
       <button type="button" id="notice-restart" hidden>Restart now</button>
     </div>
+    <!-- What the mod index offers that is not installed: a page each (view-browse) -->
+    <div class="row browse-buttons">
+      <button type="button" id="btn-browse-mods">Browse mods</button>
+      <button type="button" id="btn-browse-looks">Browse themes/soundpacks</button>
+    </div>
     <p id="mods-off" class="warn-line" hidden>Mods > Enable mods is off in the game's menu, so themes and sound packs are not shown until it is on.</p>
 
     <div class="grid">
       <fieldset class="panel">
         <legend>Theme</legend>
-        <div id="theme-list" class="radios"></div>
+        <ul id="theme-list" class="mods choices"></ul>
       </fieldset>
       <fieldset class="panel">
         <legend>Sound pack</legend>
-        <div id="pack-list" class="radios"></div>
+        <ul id="pack-list" class="mods choices"></ul>
       </fieldset>
     </div>
 
     <section class="panel" aria-labelledby="mods-title">
       <h3 id="mods-title">Mods</h3>
       <ul id="mod-list" class="mod-groups"></ul>
-      <div class="row">
+    </section>
+
+    <!-- The mod index (mod-index.js): its two settings, Allow unsigned mods, and the index mods that are not installed -->
+    <section class="panel" aria-labelledby="index-title">
+      <h3 id="index-title">Settings</h3>
+      <div class="settings-stack">
+        <label class="switch">
+          <input type="checkbox" role="switch" id="auto-update-optimizations">
+          <span class="track" aria-hidden="true"></span>
+          <span>Auto update optimizations</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" role="switch" id="auto-update-mods">
+          <span class="track" aria-hidden="true"></span>
+          <span>Auto update mods</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" role="switch" id="auto-update-looks">
+          <span class="track" aria-hidden="true"></span>
+          <span>Auto update themes and sound packs</span>
+        </label>
         <label class="switch">
           <input type="checkbox" role="switch" id="allow-unsigned">
           <span class="track" aria-hidden="true"></span>
           <span>Allow unsigned mods</span>
         </label>
       </div>
-      <p class="hint">Unsigned mods are not checked by anyone; they can read and change the game page, and never get network access. Each one is approved on its own before it runs. Only Verified mods may change the game's code.</p>
+      <p class="hint caution">Unsigned mods are not checked by anyone; they can read and change the game page, and can reach nothing online but the game's public API. Each one is approved on its own before it runs. Only Verified mods may change the game's code.</p>
+      <p id="index-status" class="hint" role="status" aria-live="polite"></p>
     </section>
 
     <div class="row">
@@ -87,10 +103,45 @@
       <span class="hint">.theme, .asciisound, .zip or .asciimod</span>
     </div>
 
+    <!-- Logs: mods the mod index updated, downloaded or removed, what failed, and the unsigned and network warnings -->
     <section class="panel warnings" aria-labelledby="warnings-title">
-      <h3 id="warnings-title">Warnings</h3>
-      <ul id="warning-list"></ul>
+      <h3 id="warnings-title">Logs</h3>
+      <ul id="warning-list" role="status" aria-live="polite"></ul>
     </section>
+
+    <!-- Developer (only while Developer mode, in Recommended settings, is on): this PC's own signing key. The key never comes to this page: main.js copies it after a warning. -->
+    <section id="developer-panel" class="panel developer" aria-labelledby="developer-title" hidden>
+      <h3 id="developer-title">Developer</h3>
+      <div class="developer-row">
+        <div class="developer-buttons">
+          <button type="button" id="btn-copy-key">Copy signing key</button>
+          <button type="button" id="btn-new-key" class="danger">Make a new key</button>
+        </div>
+        <div class="hint caution developer-caution" id="developer-caution">
+          <strong>Never share this key.</strong> Anyone with it can make mods that run on this PC with full access:
+          <ul>
+            <li>read and change the game page</li>
+            <li>act in the game as you</li>
+            <li>send data to any address the mod lists</li>
+            <li>change the game's code</li>
+          </ul>
+          Anyone who asks for it is trying to take over your game. Mods you sign with it only run on this PC.
+        </div>
+      </div>
+      <p id="developer-status" class="hint" role="status" aria-live="polite"></p>
+    </section>
+  </section>
+
+  <!-- Browse mods / Browse themes/soundpacks: the mod index's mods, or its
+       themes and sound packs, that are not installed, each with Download -->
+  <section id="view-browse" class="view" aria-labelledby="browse-title" hidden>
+    <div class="view-head">
+      <button type="button" class="back" id="browse-back">‹ Back</button>
+      <h2 id="browse-title">Browse mods</h2>
+    </div>
+    <div id="browse-notice" class="notice" role="status" aria-live="polite" hidden><span id="browse-notice-text"></span></div>
+    <p id="browse-status" class="hint" role="status" aria-live="polite"></p>
+    <ul id="browse-list" class="mods browse-list"></ul>
   </section>
 
   <!-- Recommended settings -->
@@ -98,6 +149,11 @@
     <div class="view-head">
       <button type="button" class="back" data-back>‹ Back</button>
       <h2 id="recommend-title">Recommended settings</h2>
+      <label class="switch developer-switch" title="For mod makers: trusts this PC's own signing key and shows Configure > Developer">
+        <input type="checkbox" role="switch" id="developer-mode">
+        <span class="track" aria-hidden="true"></span>
+        <span>Developer mode</span>
+      </label>
     </div>
     <p class="hint">Sets the game's own video settings (preset, glyph density, resolution) for this PC. Nothing is changed until you press Apply, and Undo puts the old values back.</p>
     <p id="hardware" class="hardware"></p>
@@ -105,7 +161,7 @@
     <div class="table-wrap">
       <table id="recommend-table" hidden>
         <caption id="recommend-caption"></caption>
-        <thead><tr><th scope="col">Setting</th><th scope="col" id="col-before">Now</th><th scope="col" id="col-after">Recommended</th><th scope="col">Why</th></tr></thead>
+        <thead><tr><th scope="col">Setting</th><th scope="col" id="col-before">Now</th><th scope="col" id="col-after">Recommended</th></tr></thead>
         <tbody id="recommend-rows"></tbody>
       </table>
     </div>

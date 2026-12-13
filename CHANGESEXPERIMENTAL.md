@@ -62,6 +62,19 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   instant-panels, #14 pose-calls, #15 combat-calls, #16 structure-updates, #17 world-effects, #18
   lazy-state, #19 paint-containment, #20 region-edge-guide, #21 gc-savings, #22
   auto-half-resolution, #23 preset-density.
+- **Names and tags (13 Dec 2026):** the lake view mod (`lake-render-cache`) is an optimization, so it is
+  named like the rest: **Optimization Mod #24** (1.2.1; numbers are not reused, so it takes the next one).
+  The Experimental tag (the manifest's `experimental` flag) is gone from every optimization except
+  #12 readback-copy; far-terrain kept it until 2.0.0, when its camera moved out into
+  `screenshot-camera`, which has it now. Each changed manifest got a patch version (2.0.1) and a
+  new signature. The tests no longer read that flag: scripts/builtin-mods-tests.js lists the new mods
+  itself (NEW_MODS).
+- **Retired (13 Dec 2026):** #9 character-uploads, #16 structure-updates and #18 lazy-state are no
+  longer bundled: the game took them in as of client build 4b156bd0c5b3 (13 Dec 2026). Their
+  numbers are not reused, and the other mods keep their names. #11 discovery-sync is retired too:
+  the game added the same skip itself on 8 Dec 2026 (`worldDiscoverySyncUnchanged()` in
+  `game_web_app.js`). As on main (5d4eb1e), forge-screen (2.1.0) keeps only "forge-portrait" and
+  game-menu (2.1.0) keeps only the cursor hint of "menu-refresh": the game made the rest itself.
 - **Ids:** unchanged, so every player's on/off choices are kept (no reset), the old-switch
   migration in `src/mod-folder.js` still applies, and the patches apply in the same order.
 - **Configure:** names now sort with numbers by value (#2 before #10).
@@ -106,27 +119,10 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
 
 ## Smaller but good to have
 
-### 4. Characters: skip uploads that haven't changed
-- **Built as:** `character-uploads` ("Character textures sent only when changed"). Each slot keeps a
-  copy of the art and mask bytes it last sent and skips the upload (and the mask rebuild) when the
-  engine's bytes are the same. The comparison is **full, byte for byte**, not the planned sampled
-  checksum, which could miss a change. **Left out:** the R8 mask: the game uses RGBA on purpose
-  (single-channel formats are emulated on some backends) and may run on WebGL 1, so that shader
-  change could not be shown to draw exactly the same.
-- **Problem:** every frame, for every visible character, `browserlands/character-renderer.js`
-  `draw()` does all of the following, with no check whether anything changed:
-  - uploads the character's art texture
-  - rebuilds an RGBA mask in a JavaScript loop
-  - uploads that mask
-- **Proposed fix:**
-  - Keep a cheap checksum (size plus a few sampled words) per slot, and skip both uploads when it
-    matches.
-  - Upload the mask as a single-channel (R8) texture straight from the engine's memory, so the
-    JavaScript loop goes away.
-- **Why it helps:** the cost grows with the number of players and creatures on screen, so this
-  matters in busy towns and at events.
-- **Size:** small to medium (the mask format change touches the shader).
-- **Evidence:** verified in live code; cost estimate 0.5–2 ms a frame in a busy town.
+### 4. Characters: skip uploads that haven't changed (retired)
+- **Retired:** the `character-uploads` mod (Optimization Mod #9) is no longer bundled. The game
+  took it in as of client build 4b156bd0c5b3 (13 Dec 2026): `browserlands/character-renderer.js`
+  now uploads a character's art and mask only when their bytes changed.
 
 ### 5. Mesh pass: a tighter readback copy
 - **Built as:** `readback-copy` ("Tighter mesh readback copy"). **Left out:** the whole-row `set()`
@@ -237,8 +233,9 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
 - **Evidence:** cause and cost split measured (CPU profile in the game, decompiled engine); reuse
   exactness tested offline (3000 frames, heap compared byte for byte) and in the world.
 
-### 11. Telescope: far terrain (an addition, not a fix)
-- **Now (version 1.9.0):** `far-terrain` ("Telescope: far terrain"; type Interface, not an
+### 11. Far terrain (an addition, not a fix)
+- **Now (version 2.1.0):** `far-terrain` ("Far terrain", until 2.0.0 "Telescope: far terrain"; type
+  Interface, not an
   optimization: it adds to what is drawn). While the telescope (F8) is up it draws the land of every
   region within 60 km (966 regions, LOD 16 m near to 256 m far, the open sea one plane) into the GPU
   mesh pass's samples, only outside the game's own 2048 m map square, with a fake forest canopy on
@@ -251,8 +248,8 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
   of the fake canopy; since 1.7.0 the torches likely lit (predicted, dither mode); since 1.8.0 a dark
   night sky (stars, Milky Way, shooting stars, aurora; `SKY.md`); since 1.8.1 no dark walls round the
   island from a mountain at night, and far torches glow as warm star-like glyphs, not lit blocks;
-  since 1.9.0 a camera (F7): the telescope with a rectangular view, and photos at 1x to 4x the
-  screen's glyph density and pixels, saved by the app to `Pictures\Asciilands` (`CAMERA.md`).
+  1.9.0 added a camera (F7) with photos at 1x to 4x; since 2.0.0 that camera is its own mod,
+  `screenshot-camera` (entry 12 below), and far-terrain is no longer marked Experimental.
   Details of each version below.
 - **Built as (1.0.0):** In `browserlands/gpu-renderer.js` `pass()`, after the buildings and trees are
   drawn and before the readback, `window.__asciiwrapsFarTerrain.draw(gl, framePtr, DEPTH_GLSL)` is
@@ -731,6 +728,180 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
     whose limits cap the scale (offline only), Half resolution or other settings as the start, a
     photo while far land is loading (the wait is offline only), other window sizes or realms, a
     real night, the packaged app's real Pictures folder (tests wrote to the scratch folder).
+- **Camera split out, no longer Experimental (13 Dec 2026, version 2.0.0):** the user asked for
+  far-terrain and the camera to be two mods, and for far-terrain not to be Experimental. The camera
+  (patch `far-terrain-camera`, the camera part of `page.js`, `CAMERA.md`, the Controls rows and the
+  kept scale) moved into the new mod `screenshot-camera` (entry 12). far-terrain lost its
+  `experimental` flag and its camera; the name is now "Far terrain" (was "Telescope: far terrain"),
+  and the description and details say only what a player sees (the user's rule: no versions,
+  internals or figures in a manifest; they stay here and in SKY.md, BUILDINGS.md and TILES.md).
+  What stays in far-terrain for photos: the sky shader's glyph cells of G x G (`awInkG`, `awT.z`,
+  `awTor.z`, `torchGlyphCells`), now fed by `camGlyph(window)`, which reads the camera's
+  `window.__asciiwrapsCameraGlyph` (1 when there is no camera, as in play), and `api.photo`
+  (`loading`, `begin`, `ready`, `redraw`), which the camera uses if present to wait for the far
+  land and torches at the raised size. `far-terrain-trial` and `far-terrain-parity` still leave out
+  frames with `__asciiwrapsCameraBusy` set (now set by the camera mod only). Nothing else changed:
+  with both mods on a photo is taken by the same code with the same waits as in 1.9.0. The app's
+  photo channel is now tied to screenshot-camera's game code instead of far-terrain's.
+  - **Existing players:** far-terrain 1.9.x updates to 2.0.0 from the mod index and loses the camera;
+    the camera comes back only once the player downloads Screenshot camera from Available mods
+    (index entry, `autoDownload` false). Its Controls rows keep their ids (rebinds kept) and it takes
+    over the scale far-terrain kept.
+  - **Evidence** (moved from the 1.x manifests; GPU medians, ms): 1.4.0 0.055 to 0.061; 1.5.0 0.076;
+    1.6.1 0.112; 1.7.0 0.080; 1.8.0 sky +0.011 in the compositor; 1.8.1 torch draw 0.139 to 0.163,
+    no walls at night; about 33 MB of GPU memory with the far land built. The 2.0.0 split itself:
+    checked offline only (`scripts/far-terrain-tests.js`: both sides of the contract;
+    `scripts/builtin-mods-tests.js`; every patch applied, alone and together, to the client
+    scripts of 11 Dec 2026 from the app's cache), not in the world.
+- **In freecam too (13 Dec 2026, version 2.1.0):** the user asked for the far land in the game's
+  freecam as well, right whichever way the camera turns ("I assume it has free camera turn unlike
+  the limited one of the telescope"). The client scripts at hand (11 Dec 2026, 09:51, the app's
+  cache) have no "freecam" by name; the free camera there is camera-lab's mode 2 (moves with WASD,
+  PgUp/PgDn, turns all the way round, tilts, zooms). camera-lab sets `window.akCameraInspect` for
+  every camera mode and shows the telescope's mask only in mode 1, so **freecam = akCameraInspect
+  with the mask hidden** (`viewKind`, pure). In freecam far-terrain draws with the same rules
+  (nothing in play; nothing sent to the server changes); `far-terrain-trial` and
+  `far-terrain-parity` treat it as the telescope (one added line each, before the mask check).
+  - **Any direction, anywhere:** the telescope's camera model assumed the telescope's limits:
+    model rows only below 80 degrees of pitch, the sky clamped to 85, and the eye K m back from the
+    player's pose. For freecam the eye is looked for (`calibrateFree`): from the pose or the free
+    camera's own position (camera values 2, 3), K 0 to 247, the one that puts the most of the
+    engine's own terrain points back on the ground wins, and only at 60 % or better is anything
+    drawn (checked again every 3 s, as the camera flies; every 1 s until it holds). Model rows go
+    to 89.5 degrees in freecam (the telescope keeps 80); the sky to 89.5 (no change under 85). The
+    sector culling (`bandSpans`, now pure) already wrapped all the way round. Nothing drawn is
+    thinner or coarser.
+  - **Evidence:** offline only: `scripts/far-terrain-tests.js` sweeps every 15 degrees of yaw,
+    pitch -89 to 89 and four positions up to 6.6 km out (ground points round-trip through the rows
+    and back), every 5 degrees of bearing for the sectors, and the sky's ray and projection for
+    every 30 degrees of yaw and pitch to 89; patches applied to the 11 Dec 2026 client. Freecam's own
+    limits and whether `readCameraPoseSafe` follows it are not in the scripts.
+    Not yet measured in the world.
+
+### 12. Screenshot camera (an addition, not a fix)
+- **Now (version 1.2.0):** `screenshot-camera` ("Screenshot camera"; type Interface, Experimental,
+  on by default, off key `screenshotCamera`). far-terrain 1.9.0's camera as its own mod (details
+  and figures in `builtin-mods/screenshot-camera/CAMERA.md`): hold F7 for the telescope's view with
+  four corner marks; Space takes a photo at 1x to 4x the screen's glyph density and pixels (`[` and
+  `]`, default 2x, capped by the GPU), saved by the app to `Pictures\Asciilands`. It needs no other
+  mod: without far-terrain a photo is the game's own world at the raised density.
+- **Built as:** `screenshot-camera-view` on camera-lab.js (far-terrain 1.9.0's nine
+  `far-terrain-camera` edits with this mod's off key), `page.js` (the camera part of far-terrain's
+  1.9.0 page script, unchanged but for the contract), and a new patch `screenshot-camera-checks` on
+  gpu-renderer.js: while a photo is taken (`__asciiwrapsCameraBusy`) its frames feed the
+  slow-readback guard nothing, a running trial is set aside, no misdraw check starts, and one a
+  photo fell in (`__asciiwrapsCameraShots` changed) is dropped; far-terrain's trial and parity
+  patches did this only with far-terrain on. Its edits have their own anchors next to
+  far-terrain's (no find text in another patch's replacement). The contract with far-terrain is in
+  CAMERA.md (With far-terrain); each side reads the other only if present.
+- **Index and release:** an index mod with `autoDownload` false like far-terrain, left out of the
+  release zip (`scripts/build.js` `INDEX_ONLY`), seeded when run from source.
+- **Evidence:** measured in the world as far-terrain 1.9.0's camera (above, and CAMERA.md). As its
+  own mod: not yet measured in the world.
+- **F7 toggles, zoom, telescope and freecam (13 Dec 2026, version 1.1.0):** the user asked for F7
+  to toggle the camera, for - and = to zoom it, overriding whatever else is bound to them while the
+  camera is up, and for the telescope's overlay to go when the camera is up ("the game added
+  freecam").
+  - **Toggle:** the Controls row keeps its id (`asciiwrapsCamera`, now "Camera (on/off; screenshot
+    camera)") and calls `camera()` once a press. From play it is the telescope's mode with the
+    corner marks (as 1.0.0); from the telescope the oval is redrawn as the corner marks (letting go
+    of F8 leaves the camera up); from the free camera (camera-lab mode 2) the key list and HUD are
+    hidden and it stays free. F7 again: back to play, or to the free camera as it was. Esc, Tab,
+    blur, a crossing, the menu and a combat down still put it away (`reset()`, which waits for a
+    photo as before).
+  - **Zoom:** two new context rows, `asciiwrapsCameraZoomIn` (=, also Shift+= and Num +) and
+    `asciiwrapsCameraZoomOut` (-, also Num -), 1.25x a press on its own grid (1x always on the way),
+    0.25x to 4x: the engine's photo zoom scale (`AK_SetPhotoZoomScale`, the free camera's wheel
+    zoom). In the telescope's mode it is put back by the next change of mode (natively, as the
+    telescope's zoom); in the free camera it is that camera's own zoom and stays.
+  - **Keys override:** the key hook in camera-lab.js moved to just after Esc and Tab (before F8,
+    F9, F10 and the free camera's keys), and with the camera up the app's preload (`src/preload.js`
+    job 5) keeps the camera's keys (`data-asciiwraps-camera-keys`, set by page.js only while the
+    camera is up) from every script of the game's, the world controls included, and hands them to
+    page.js (`asciiwraps-camera-key`). The game's Controls run before camera-lab.js (the F7 row's
+    hold worked in the telescope's mode, where camera-lab stops every key), so the hook alone could
+    not override a world control.
+  - **Freecam:** camera-lab mode 2 (F9). Checked in the live client of 13 Dec 2026 (build
+    4b156bd0c5b3, downloaded from asciilands.io/play/): everyone gets it with Options > Gameplay >
+    "Free camera on F9" (off by default), on a 12 m leash (`AK_SetPhotoTether`), not indoors, ending
+    when the player is hurt; debug accounts get it untethered. It is the same mode the camera and far
+    terrain detect. Every bundled patch applies to that build (builtin-mods-tests with
+    ASCIIWRAPS_CLIENT_DIR: 65 passed); the only failures are lake-render-cache's two engine checks,
+    because the live index.wasm (sha256 c0139aa1...) is another build than the mod's (569864e7...).
+    The mod then leaves the engine as the game sent it, so Optimization Mod #24 did nothing on this
+    build until 1.2.2 redid it for the new engine (see 14 below).
+  - **Evidence:** offline only: `scripts/far-terrain-tests.js` (zoom steps and limits, the key
+    actions up and down, the patch's shape, the preload gate) and a stub-DOM run of the patched
+    camera-lab.js of 11 Dec 2026 with page.js (toggle from play, the telescope and the free camera;
+    zoom; keys kept from a world control with the Controls before or after camera-lab; Esc, blur,
+    off). Not yet measured in the world.
+- **F7 held again, no zoom in freecam (13 Dec 2026, version 1.2.0):** the user asked: "Make it so
+  you have to hold f7 for the camera again and remove the zoom in/out feature if the freecam is
+  active". The camera row (`asciiwrapsCamera`, "Camera (hold; screenshot camera)" again) brings the
+  camera up on F7 down and puts it away on F7 up, in play, the telescope and the free camera; the
+  patched key-up listener in camera-lab.js also puts it away on the release (in 4b156bd0c5b3
+  action-bindings.js loads before camera-lab.js, so the Controls row usually sees it first; the
+  second call does nothing). A release during a photo waits for it (20 s at most; in the free camera
+  `hold(false)` finishes it). In the free camera the zoom keys are not the camera's
+  (`camKeyAction` and `camOverride` leave them out, so the preload gate does not list them) and
+  `zoom()` does nothing there: no `AK_SetPhotoZoomScale`; the free camera keeps its own wheel and
+  numpad zoom. In play and the telescope the zoom is as in 1.1.0.
+  - **Evidence:** offline only: `scripts/far-terrain-tests.js` and the stub-DOM run (41 steps, with
+    the Controls before and after camera-lab) on the 11 Dec 2026 client and on 4b156bd0c5b3 (public
+    free camera); every bundled patch applies to both. Not yet measured in the world.
+
+### 13. The game's public API for every mod (13 Dec 2026)
+
+Any script mod, signed or not, may GET `https://asciilands.io/api/v1/public/...` through
+`asciiwraps.net.fetch` (src/public-api.js, routed by src/mod-broker.js). Nothing else on the game's
+site, and nothing else at all for unsigned mods. Answers are shared by all mods through a 15 s cache
+(by full URL; requests on their way are shared too), and each mod may send 3 requests that miss the
+cache in any 5 s. GET only, no body, no cookies or game session, 2 MB answers, no redirects; paths
+with `..`, a backslash or an encoded `/`, `\` or `.` are refused. Tests:
+scripts/public-api-tests.js (8). Guide for mod makers: docs/mod-creators.md.
+
+### 14. Lake view render cache: carried over to the engine of 13 Dec 2026 (`lake-render-cache` 1.2.2)
+
+Optimization Mod #24 (the design is in the header comment of
+`builtin-mods/lake-render-cache/page.js`) changes index.wasm as it loads, but only one build, checked by
+its SHA-256. 1.2.1 was written for the engine of 8 to 10 Dec 2026 (sha256 569864e7..., 986498 bytes);
+the live client of 13 Dec 2026 (build 4b156bd0c5b3) has another (sha256 c0139aa1..., 988091 bytes), so
+the mod left it alone. 1.2.2 takes the new build only; the old one, and any other, is left as the game
+sent it.
+
+- **How the values were found:** the old engine was recovered from the app's Electron cache
+  (`%APPDATA%/Asciilands Desktop/Cache/Cache_Data`, brotli bodies; four entries dated 8 to 10 Dec with
+  sha256 569864e7...) and diffed with the new one by a small wasm parser and disassembler written for
+  this (offline; the engine was never run outside the tests' stub imports). Findings:
+  - Same 39 imports (names and types; `a.D` the HUD import 29, `a.l` the mesh pass), same table (237
+    entries; 129 and 131 the same functions), the render function's type 33 unchanged. Two functions
+    were added (1011 now), and a few indices below 200 and above 560 moved; none the mod uses.
+  - Starting from the table and from the render (276), frame (277), terrain query (285),
+    screen-to-world (106), memcmp (97), malloc (export `Q`, 48) and free (`P`, 40) functions, 539
+    functions were paired through their calls. All 539 have the same instructions, locals and struct
+    offsets as before; the only differences are call indices and absolute addresses, each exactly 32
+    higher. The data section has 32 new bytes before address 194576 and is otherwise the same, shifted
+    by 32 (the 28 pointers in it 32 higher too); the stack starts 32 higher.
+  - So: the call sites moved with the code section (14 bytes later): terrain queries 175114, 185096 to
+    **175128, 185110**; the narrow render 203479 to **203493** (still `call 285` and `call 276`).
+    `functions` 1009 to **1011**. Every address in `A` is **32 higher** (lake 1370784, narrow 1370785,
+    needFull 1370786, cellBox 1370788, mask 1370820, sunShading 1269448, gpuTerrain 1368892, reflecting
+    1368820, scissor 211632 to 211652, mainRenderer 1369064); each was also found in the same functions
+    as before (needFull and mask in 177 and 277, mainRenderer in 277 and 452, ...). Unchanged:
+    render, renderType, terrainQuery, memcmp, unproject, hudImport, imports, malloc/free names, the
+    renderer offsets (rW, rH, rSamples, rDepthFlag, rWater), PLANES, ENGINE_KEY_AT, ENGINE_KEY,
+    GENERATION_AT, the callback indices 129 and 131. Nothing was left off.
+- **The write claim** ("a terrain query writes the sample buffer and nothing else", measured in the
+  world on the old build): rechecked offline only. The query and everything it can reach (directly,
+  and through the table, all of whose entries were paired) has the same instructions, with every
+  address 32 higher and the same data there. Not checked in the world on this build.
+- **Tests** (scripts/builtin-mods-tests.js, now for the new build): with ASCIIWRAPS_CLIENT_DIR at the
+  downloaded live client, the changed engine is the game's but for the three calls, one function and
+  four exports, validates, runs the gate, and its memcmp works; the map agrees with the engine's own
+  screen-to-world function. The model-based tests (camera still and moving) pass unchanged but for the
+  new addresses.
+- **Evidence:** offline only for this build. Not yet measured in the world: neither the speed-up, the
+  verify mode (0 mismatches on the old build), nor the moving-camera approximation.
 
 ## Checked and dropped
 
@@ -742,8 +913,8 @@ the `main` branch (2.0.0, `optimizations/<id>`, described in main's PATCHES.md):
 - **A smaller effect overlay** (lowering its 1920×1200 cap). Fix 3 removes most of the redraws
   instead, without lowering the overlay's quality; a smaller overlay would also break the pixel
   rule.
-- **Character texture slots that only grow.** The slots are only a few KB; fix 4 deals with the real
-  cost, the uploads.
+- **Character texture slots that only grow.** The slots are only a few KB; the real cost was the
+  uploads (fix 4, now done by the game itself).
 
 ---
 
@@ -817,3 +988,67 @@ out; an unknown name counts as not integrated). The 6 px case
   grid, so it saves GPU time only, not CPU time.
 - **Size:** small (`browserlands/render-resolution.js`).
 - **Evidence:** verified in live code; the gain is the developer's own figure.
+
+## Developer mode, device signing, mod storage and more state (13 Dec 2026)
+
+Not an optimization: launcher and script mod changes, listed here while they are new. Not tried in
+the running app yet (tests and a launcher preview only).
+
+- **Developer mode** (`developerMode` in settings.json, off by default): a switch at the top right of
+  Recommended settings, on its title line. Turning it on asks first and says what it unlocks.
+- **This PC's signing key** (`src/device-key.js`): an Ed25519 pair made on the first start in
+  `userData\device-signing-key.json`, the private half encrypted with `safeStorage` (plain PEM with a
+  log note where that is not available). With Developer mode on, Configure ends with a
+  **Developer** panel: **Copy signing key** (a warning dialog listing the risks, Cancel by default;
+  the main process copies a PKCS#8 PEM to the clipboard, the key never reaches the launcher page)
+  and **Make a new key** (asks; every mod signed with the old key stops), beside a "Never share this
+  key" caution with the risks.
+- **Trust:** `scriptmod-format.js` reports which key verified (`signer`: `official` or `device`).
+  `scriptmods.js` reads installed mods with the device key too, but a device-signed mod runs only
+  while Developer mode is on (otherwise it is off, with the reason); it then gets what a Verified mod
+  gets and shows **Signed on this device**. Bundled seeding, `mod-folder.js installFromIndex` and
+  `mod-index.js stagePackage` accept only the official key; the index never counts a device-signed
+  copy as Verified, and the shipped approval of bundled and index mods is official-only. Approvals
+  record `approvedSigner`, so a change of signer has to be approved again. `npm run sign-mod` with a
+  device key says "a device key, not the official one".
+- **Per-mod storage** (`src/mod-storage.js`, `asciiwraps.storage`, also in the worker): every mod
+  that runs, signed or not, through the broker's checks (`asciimod:storage`). JSON values, keys up to
+  128 characters, 256 KB per mod, writes coalesced to once a second per mod and flushed at quit, in
+  `userData\mod-storage\<id>.json`. Kept when a mod is switched off or updated, deleted with it.
+- **More read-only state** (`asciiwraps.state`): `worldTime` and `dayPeriod` (the game's
+  `#zone-clock`), `camera` (`play`/`telescope`/`freecam`, from `window.akCameraInspect` and
+  `#camera-telescope-mask`), `indoors` (the game's interior view, `BrowserlandsInterior.state().active`;
+  false when the player has the interior view off), `menuOpen` (`body.game-menu-open`) and
+  `viewport`. The camera and indoors are written by `position-reader.js` to `data-asciiwraps-view`.
+  Checked against the live client of 13 Dec 2026 (build 4b156bd0c5b3). Left out: health, inventory
+  and other stats.
+- **Tests:** `scripts/device-signing-tests.js` (in `npm run check`).
+
+## /fpsreport names Asciiwraps (13 Dec 2026)
+
+Not an optimization. The report a player sends with `/fpsreport` now says it came from Asciiwraps:
+its `ua` field is the browser's user agent followed by ` Asciiwraps/<app version>` (or just
+` Asciiwraps` without a version). Nothing else in the report, and nothing else the app sends,
+changes; `navigator.userAgent` itself is left as it is. Details: CHANGES.md,
+[The /fpsreport user agent](CHANGES.md#the-fpsreport-user-agent).
+
+- **Mod:** `builtin-mods/asciiwraps-report` 1.0.0, one patch ("fps-report-ua") on
+  `browserlands/render-telemetry.js`, find text `      gpu: rawGpu(), ua: navigator.userAgent,`
+  (once in `fpsReport()`, client build 4b156bd0c5b3; it does not meet gc-savings' patches on the
+  same file). The version is `window.__asciiwrapsVersion`, a read-only string the game window's
+  preload puts on the game page from the app's version (`--asciiwraps-version=`, src/main.js).
+- **A new kind of bundled mod, "system":** manifest `"system": true` (format 2 only;
+  docs/script-mod-format.md, System mods). Honoured only for a bundled mod signed with the official
+  key whose installed copy is exactly the bundled one; anything else claiming it (signed on this
+  PC, unsigned, from the index or a file) is an ordinary mod. A system mod is left out of the
+  launcher's mod list, Configure's counts, Browse and Logs; is always on without an approval
+  question; `setModEnabled` and `removeMod` refuse it; a deleted or changed folder is put back at
+  the next start; the mod index never removes, replaces or lists it (`build-index.js` leaves it
+  out); it ships in the release with the Game Optimization mods (`build.js`). Its patch does not
+  depend on **Mods > Enable mods**: no mod patch does (that switch covers themes and asset
+  overrides).
+- **Evidence:** the patch was applied to the live client in the tests (found once, the script still
+  parses with every bundled patch, and the patched `ua` reads "… Asciiwraps/1.3.0" with a version
+  and "… Asciiwraps" without). Not tried in the running game: no `/fpsreport` was sent.
+- **Tests:** `scripts/builtin-mods-tests.js` (system mods part, and the live-client test with
+  `ASCIIWRAPS_CLIENT_DIR`).

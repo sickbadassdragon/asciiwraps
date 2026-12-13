@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "asciiwraps-report",
+  "name": "Asciiwraps in /fpsreport",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Utility",
+  "description": "Your /fpsreport says it was sent from Asciiwraps.",
+  "details": "When you type /fpsreport, the browser line of the report ends in \"Asciiwraps\" and the app's version, so the game's developer can tell reports from this app apart. Nothing else you send changes. It is part of the app and always on.",
+  "defaultEnabled": true,
+  "system": true,
+  "patches": "patches.json"
+}

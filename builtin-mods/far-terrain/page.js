@@ -1,8 +1,9 @@
-/* far-terrain (Telescope: far terrain): the page half. Runs in the game's
+/* far-terrain (Far terrain): the page half. Runs in the game's
    own page while the mod is on; patches.json calls draw() from the GPU mesh
    pass (browserlands/gpu-renderer.js pass(), after the buildings and trees).
 
-   While the telescope (F8) is up, the game draws its world to the edge of the
+   While the telescope (F8) is up (or, 2.1.0, the game's free camera: see
+   viewKind and calibrateFree), the game draws its world to the edge of the
    map of the region the player is in (the 2048 m square around the region's
    centre), and sky beyond it. This draws the land of the rest of the world,
    from low-detail tiles that ship with the mod (tiles/<region>.bin, read
@@ -123,18 +124,15 @@
    (depth bias), so a box top does not swallow it but ridges still hide it.
    Indoor (roofed) posts are left out in the bake. No draw call by day.
 
-   Camera (1.9.0; CAMERA.md): a second tool beside the telescope, held on its
-   own key (F7 by default, Settings > Controls): the telescope's view with
-   four corner marks instead of the oval (patches.json far-terrain-camera), so
-   the far land, buildings, torches and night sky show exactly as in the
-   telescope. In it a key (Space) saves a photo at 1 to 4 times the density
-   (- and = choose; 2 by default; capped by the GPU's limits): the glyph
-   density and the canvas's pixels go up together for the photo's frames
-   only, the composed canvas is read right after the compositor draws, both
-   are put back, and a worker makes the PNG, which the app saves into
-   Pictures\Asciilands (asciiwraps:save-photo). Stars, shooting stars and the
-   far torches' glyphs keep the size and number they have in play (glyph
-   cells of scale x scale cells while the photo is taken).
+   The camera (2.0.0): the camera of 1.9.0 (F7, photos at 1x to 4x) is its
+   own mod now, "Screenshot camera" (builtin-mods/screenshot-camera, its
+   CAMERA.md). It is the telescope's own mode, so the far land, buildings,
+   torches and night sky show in it as in the telescope. While it takes a
+   dense photo it publishes the glyph scale (window.__asciiwrapsCameraGlyph),
+   and the stars, shooting stars and far torches' glyphs then keep the size
+   and number they have in play (glyph cells of scale x scale cells); this
+   mod gives it api.photo to wait for the far land. Either works without the
+   other: see photos (below) for the contract.
 
    Never where the game draws: every far fragment inside the current region's
    own map square is discarded, so the game's terrain and the far land never
@@ -267,8 +265,9 @@
    block). The night factor, distance fade, facing falloff, dither and
    placement are the same vertex shader as before.
 
-   window.__asciiwrapsFarTerrain: { draw, stop, stats, sky, skyTest, error }
-   (stats.sky.far: the backdrop is sky; stats.torchCells: far torch cells).
+   window.__asciiwrapsFarTerrain: { draw, stop, stats, sky, skyTest, error,
+   photo } (stats.sky.far: the backdrop is sky; stats.torchCells: far torch
+   cells; photo: for the Screenshot camera mod).
    Off (offKey farTerrain): the patched pass does not call draw at all. */
 (() => {
   'use strict';
@@ -302,7 +301,8 @@
     camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0,
     lights: 0, torchLights: 0, lightsUploaded: 0, lightCalls: 0, drawnLights: 0, night: 0 };
   const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
-    idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0, tm: null, torch: null, torchBuf: null, torchSerial: 0 };
+    idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0, tm: null, torch: null, torchBuf: null, torchSerial: 0,
+    lightW: 0, lightH: 0, viewKind: '', free: null };
 
   // ---------------------------------------------------------------- worker
   function workerMain() {
@@ -1267,12 +1267,23 @@
     state.lastView = performance.now(); state.lastBearing = bearing;
   }
 
-  // ---------------------------------------------------------------- telescope
-  function telescopeUp() {
+  // ---------------------------------------------------------------- telescope and freecam
+  // <viewKind>
+  // The view far-terrain draws into (pure; scripts/far-terrain-tests.js reads the block between the viewKind marks):
+  // 'telescope' while the telescope's mask is shown (camera-lab mode 1, also the Screenshot camera's view), 'free' in
+  // the game's free camera (2.1.0: camera-lab sets window.akCameraInspect for any camera mode, and only the telescope
+  // shows the mask, so inspect with the mask hidden is the free camera, mode 2), '' in play (nothing drawn).
+  function viewKind(maskShown, inspect) { return maskShown ? 'telescope' : inspect === true ? 'free' : ''; }
+  // </viewKind>
+  function maskShown() {
     let m = state.mask;
     if (!m || !m.isConnected) m = state.mask = document.getElementById('camera-telescope-mask');
     return !!m && m.hidden === false;
   }
+  const currentView = () => viewKind(maskShown(), window.akCameraInspect);
+  // A view far-terrain draws into is up: the telescope or (2.1.0) the free camera. (The name is the telescope's, from
+  // before the free camera; everything that waits for "the telescope" waits for either.)
+  function telescopeUp() { return currentView() !== ''; }
 
   // ---------------------------------------------------------------- projection
   // The camera's rows (see the top). Returns
@@ -1329,9 +1340,12 @@
     return null;
   }
   // cam: [mode, pitch (deg), pivot x, y (m), pivot z (game units), yaw (deg), zoom] (AK_CameraExperimentValue 0 to 6);
-  // h, ofx, ofy: the pass's sample rows and offsets; lens, focal: LENS and FOCAL as last measured.
-  function modelRows(h, ofx, ofy, k, pose, cam, lens = LENS, focal = FOCAL) {
-    if (!cam || cam.length < 7 || !cam.every(Number.isFinite) || !(cam[6] > 0) || !(h > 0) || Math.abs(cam[1]) >= 80) return null;
+  // h, ofx, ofy: the pass's sample rows and offsets; lens, focal: LENS and FOCAL as last measured. maxPitch: the
+  // steepest pitch (degrees, up or down) taken: 80 in the telescope (as measured); the free camera (2.1.0) passes
+  // FREE_PITCH, its rows checked against the engine's own terrain points before anything is drawn (calibrateFree).
+  const FREE_PITCH = 89.5;
+  function modelRows(h, ofx, ofy, k, pose, cam, lens = LENS, focal = FOCAL, maxPitch = 80) {
+    if (!cam || cam.length < 7 || !cam.every(Number.isFinite) || !(cam[6] > 0) || !(h > 0) || Math.abs(cam[1]) >= maxPitch) return null;
     const yaw = cam[5] * Math.PI / 180, th = cam[1] * Math.PI / 180;
     const fw = [-Math.sin(yaw), Math.cos(yaw)], rt = [fw[1], -fw[0]];
     const fl = lens * cam[6], g = fl / (focal * h), sn = Math.sin(th), cs = Math.cos(th);
@@ -1366,7 +1380,7 @@
       }
       return p;
     }
-    return modelRows(h, f32[f + 20], f32[f + 21], k, cv.pose, cam, state.lens || LENS, state.focal || FOCAL);
+    return modelRows(h, f32[f + 20], f32[f + 21], k, cv.pose, cam, state.lens || LENS, state.focal || FOCAL, cv.maxPitch || 80);
   }
   // Bearing (radians, atan2 of the region frame) of the ground line seen in screen column X.
   function columnBearing(p, X, ofx) {
@@ -1375,6 +1389,24 @@
     if (p.D[0] * vx + p.D[1] * vy < 0) { vx = -vx; vy = -vy; }
     return Math.atan2(vy, vx);
   }
+  // <bandSpans>
+  // Pure (scripts/far-terrain-tests.js reads the block between the bandSpans marks). The bearing sectors (of n, sector
+  // i covering bearings -pi + i 2pi/n up) of a band whose nearest land is dmin m from the region's centre that can be
+  // in view: the view's centre bearing ac, half its width, widened by the band's own margin for an eye rE m from the
+  // centre (the land of a sector stands up to 850 m off its bearing line). Any bearing (0 to 360 degrees all round,
+  // as the free camera turns); [[first, last], ...].
+  function bandSpans(ac, half, rE, dmin, n) {
+    const step = 2 * Math.PI / n;
+    const margin = (rE + 850) / dmin >= 1 ? Math.PI : Math.asin((rE + 850) / dmin);
+    const hw = half + margin;
+    if (hw >= Math.PI * 0.97) return [[0, n - 1]];
+    const s0 = Math.floor((ac - hw + Math.PI) / step), s1 = Math.floor((ac + hw + Math.PI) / step);
+    if (s1 - s0 + 1 >= n) return [[0, n - 1]];
+    if (s0 < 0) return [[s0 + n, n - 1], [0, s1]];
+    if (s1 >= n) return [[s0, n - 1], [0, s1 - n]];
+    return [[s0, s1]];
+  }
+  // </bandSpans>
   const wrapAngle = a => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
   // Once per telescope session: the pass's GPU terrain records are ground
   // points the engine projected itself; back-projected with a camera K metres
@@ -1383,34 +1415,48 @@
   // GetTerrainHeightAt is a call into the game, which may grow its memory: that
   // would cut off the heap the pass is still reading, so the pass only copies the
   // points and the projection for each K, and the heights are checked after the frame.
-  function calibrate(i32, u32, f32, f, cv) {
+  // The pass's GPU terrain records as [X, Y, Z] samples (at most 240), and the height getter; null if too few.
+  function terrainPoints(i32, u32, f32, f) {
     const tris = i32[f + 25];
     const H = typeof window.GetTerrainHeightAt === 'function' ? window.GetTerrainHeightAt : Module._AK_GetTerrainHeightAt;
-    if (!(tris > 64) || typeof H !== 'function') return false;
-    const w = i32[f], h = i32[f + 1], ofx = f32[f + 20], ofy = f32[f + 21];
+    if (!(tris > 64) || typeof H !== 'function') return null;
+    const w = i32[f], h = i32[f + 1];
     const tt = u32[f + 26] >> 2, pts = [];
     for (let i = 0; i < tris && pts.length < 240; i += Math.max(1, Math.floor(tris / 240))) {
       const X = i32[tt + i * 12], Y = i32[tt + i * 12 + 1], Z = i32[tt + i * 12 + 2];
       if (X > 0 && X < w && Y > 0 && Y < h) pts.push([X, Y, Z]);
     }
-    if (pts.length < 60) return false;
+    return pts.length < 60 ? null : { pts, H, ofx: f32[f + 20], ofy: f32[f + 21] };
+  }
+  // <backProject>
+  // Pure (scripts/far-terrain-tests.js reads the block between the backProject marks). The ground point (x, y) that
+  // projection p puts at sample (X, Y) for height Z: the inverse of the far land's own projection.
+  function backProject(p, X, Y, Z, ofx, ofy) {
+    const a1 = p.P0[0] - (X - ofx) * p.D[0], b1 = p.P0[1] - (X - ofx) * p.D[1], r1 = (X - ofx) * p.D[2] - p.P0[2] + ofx;
+    const a2 = p.P1[0] - (Y - ofy) * p.D[0], b2 = p.P1[1] - (Y - ofy) * p.D[1], r2 = (Y - ofy) * p.D[2] - p.P1[2] * Z - p.P1[3] + ofy;
+    const dd = a1 * b2 - b1 * a2;
+    return [(r1 * b2 - b1 * r2) / dd, (a1 * r2 - r1 * a2) / dd];
+  }
+  // </backProject>
+  // The share of the engine's own terrain points that projection p puts back on the ground (within 16 units), -1 for none.
+  function fitScore(p, T) {
+    if (!p) return -1;
+    let ok = 0;
+    for (const [X, Y, Z] of T.pts) {
+      const [x, y] = backProject(p, X, Y, Z, T.ofx, T.ofy);
+      if (Math.abs(T.H(x, y) - Z) < 16) ok++;
+    }
+    return ok / T.pts.length;
+  }
+  function calibrate(i32, u32, f32, f, cv) {
+    const T = terrainPoints(i32, u32, f32, f);
+    if (!T) return false;
     const proj = new Map();
     for (let k = 33; k <= 247; k++) proj.set(k, projection(i32, u32, f32, f, k, cv));
     if (!proj.has(state.k)) proj.set(state.k, projection(i32, u32, f32, f, state.k, cv));
     setTimeout(() => {
       if (state.stopped) return;
-      const score = k => {
-        const p = proj.get(k);
-        if (!p) return -1;
-        let ok = 0;
-        for (const [X, Y, Z] of pts) {
-          const a1 = p.P0[0] - (X - ofx) * p.D[0], b1 = p.P0[1] - (X - ofx) * p.D[1], r1 = (X - ofx) * p.D[2] - p.P0[2] + ofx;
-          const a2 = p.P1[0] - (Y - ofy) * p.D[0], b2 = p.P1[1] - (Y - ofy) * p.D[1], r2 = (Y - ofy) * p.D[2] - p.P1[2] * Z - p.P1[3] + ofy;
-          const dd = a1 * b2 - b1 * a2, x = (r1 * b2 - b1 * r2) / dd, y = (a1 * r2 - r1 * a2) / dd;
-          if (Math.abs(H(x, y) - Z) < 16) ok++;
-        }
-        return ok / pts.length;
-      };
+      const score = k => fitScore(proj.get(k), T);
       let best = state.k, bestScore = score(state.k);
       for (let k = 40; k <= 240; k += 8) { const sc = score(k); if (sc > bestScore) { best = k; bestScore = sc; } }
       for (let k = best - 7; k <= best + 7; k++) { const sc = score(k); if (sc > bestScore) { best = k; bestScore = sc; } }
@@ -1418,6 +1464,48 @@
       stats.calibrationScore = Math.round(bestScore * 100) / 100;
     }, 0);
     return true;
+  }
+  // The free camera (2.1.0). Where its eye is was not measured: the client scripts at hand (11 Dec 2026) have the free
+  // camera as camera-lab mode 2, which moves, turns all the way round and tilts freely (AK_MoveCameraExperiment,
+  // AK_SetPhotoPose: values 2 to 4 its position, 5 yaw, 1 pitch), and the engine's projection rows come from the pass
+  // as in the telescope. So the eye is looked for the way calibrate() checks K: on the line back from a base point
+  // along the view, the base being the pose (readCameraPoseSafe, as in the telescope) or the free camera's own
+  // position (values 2 and 3), K from 0 to 247; the one that puts the most of the engine's own terrain points back on
+  // the ground wins, and only if it puts at least 60 % there is anything drawn. Checked again every FREE_CHECK_MS (the
+  // camera moves), every FREE_RETRY_MS until it holds. A free camera the model cannot follow draws nothing, never a
+  // wrong far land.
+  const FREE_CHECK_MS = 3000, FREE_RETRY_MS = 1000;
+  const freeBases = { pose: cv => (cv ? { ...cv, maxPitch: FREE_PITCH } : null),
+    pivot: cv => (cv && cv.cam && Number.isFinite(cv.cam[2]) && Number.isFinite(cv.cam[3])
+      ? { pose: { ...cv.pose, x: cv.cam[2], y: cv.cam[3] }, cam: cv.cam, maxPitch: FREE_PITCH } : null) };
+  function calibrateFree(i32, u32, f32, f, cv) {
+    const fr = state.free, T = terrainPoints(i32, u32, f32, f);
+    fr.at = performance.now();
+    if (!T || !cv) { fr.ok = false; fr.score = -1; return; }
+    // Found before: only that base and K +- 8 (a few projections); else every base and K (about 500, once a second
+    // at most, until one holds).
+    const proj = [], near = fr.ok;
+    for (const base of Object.keys(freeBases)) {
+      const v = freeBases[base](cv);
+      if (!v || (near && base !== fr.base)) continue;
+      for (let k = near ? Math.max(0, fr.k - 8) : 0; k <= (near ? fr.k + 8 : 247); k++) proj.push([base, k, projection(i32, u32, f32, f, k, v)]);
+    }
+    const serial = fr.serial;
+    fr.busy = true;
+    setTimeout(() => {
+      if (state.free !== fr || fr.serial !== serial) return;
+      fr.busy = false;
+      if (state.stopped) return;
+      let best = null, bestScore = -1;
+      // Coarse (every 8th K), then the K around the best.
+      for (const c of proj) if (near || c[1] % 8 === 0) { const sc = fitScore(c[2], T); if (sc > bestScore) { best = c; bestScore = sc; } }
+      if (best) for (const c of proj) if (c[0] === best[0] && Math.abs(c[1] - best[1]) < 8) { const sc = fitScore(c[2], T); if (sc > bestScore) { best = c; bestScore = sc; } }
+      fr.ok = !!best && bestScore >= 0.6;
+      if (best) { fr.base = best[0]; fr.k = best[1]; }
+      fr.score = Math.round(bestScore * 100) / 100;
+      stats.free = { ok: fr.ok, base: fr.base, k: fr.k, score: fr.score };
+      if (fr.ok) wantRedraw();
+    }, 0);
   }
 
   // ---------------------------------------------------------------- GL
@@ -2063,7 +2151,9 @@ void main(){
     state.stopped = false;
     if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
     if (!state.primed) primeBuildings();
-    const up = telescopeUp();
+    const kind = currentView(), up = kind !== '';
+    // A new view (telescope, free camera or none): the free camera's eye is looked for again.
+    if (kind !== state.viewKind) { state.viewKind = kind; state.free = { ok: false, busy: false, base: 'pose', k: 0, at: 0, score: -1, serial: (state.free ? state.free.serial : 0) + 1 }; }
     if (!up) { if (state.telescopeWas) { state.telescopeWas = false; state.pass = null; view(false, state.lastBearing); } return; }
     const now = performance.now();
     if (!state.telescopeWas) { state.telescopeWas = true; state.upSince = now; state.lastView = 0; }
@@ -2080,10 +2170,17 @@ void main(){
     if (!i32[f + 5]) return;   // the telescope view is a perspective one
     const key = w + 'x' + h;
     const cv = viewNow();
-    if (state.calibratedFor !== key && calibrate(i32, u32, f32, f, cv)) state.calibratedFor = key;
-    const p = projection(i32, u32, f32, f, state.k, cv);
+    let pv = cv, k = state.k;
+    if (kind === 'free') {
+      // The free camera (2.1.0, see calibrateFree): nothing drawn until its eye is found.
+      const fr = state.free;
+      if (!fr.busy && now - fr.at > (fr.ok ? FREE_CHECK_MS : FREE_RETRY_MS)) calibrateFree(i32, u32, f32, f, cv);
+      if (!fr.ok) { stats.skipped++; stats.camera = 'free?'; return; }
+      pv = freeBases[fr.base](cv); k = fr.k;
+    } else if (state.calibratedFor !== key && calibrate(i32, u32, f32, f, cv)) state.calibratedFor = key;
+    const p = projection(i32, u32, f32, f, k, pv);
     if (!p) { stats.skipped++; stats.camera = 'none'; return; }
-    stats.camera = p.src;
+    stats.camera = kind === 'free' ? 'free ' + p.src : p.src;
     if (p.src === 'model') stats.modelFrames++;
     const ofx = f32[f + 20];
     const ac = columnBearing(p, w / 2, ofx);
@@ -2119,19 +2216,8 @@ void main(){
     const rE = Math.hypot(p.E[0], p.E[1]);
     let calls = 0, drawn = 0;
     const range = (first, count) => { if (count > 0) { gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); calls++; drawn += count; } };
-    const step = 2 * Math.PI / SECTORS;
     // Per band: the spans of bearing sectors in view ([first, last] sector), the buildings' too.
-    const spans = L.bands.map(B => {
-      if (!B.count) return [];
-      const margin = (rE + 850) / B.dmin >= 1 ? Math.PI : Math.asin((rE + 850) / B.dmin);
-      const hw = half + margin;
-      if (hw >= Math.PI * 0.97) return [[0, SECTORS - 1]];
-      const s0 = Math.floor((ac - hw + Math.PI) / step), s1 = Math.floor((ac + hw + Math.PI) / step);
-      if (s1 - s0 + 1 >= SECTORS) return [[0, SECTORS - 1]];
-      if (s0 < 0) return [[s0 + SECTORS, SECTORS - 1], [0, s1]];
-      if (s1 >= SECTORS) return [[s0, SECTORS - 1], [0, s1 - SECTORS]];
-      return [[s0, s1]];
-    });
+    const spans = L.bands.map(B => (B.count ? bandSpans(ac, half, rE, B.dmin, SECTORS) : []));
     L.bands.forEach((B, bi) => {
       if (!B.count) return;
       if (B.cls !== boundCls) {
@@ -2401,7 +2487,6 @@ void main(){
     // The night sky's textures (on the compositor's context): sky() returns null from now on.
     if (sk.gl && !sk.gl.isContextLost()) { try { if (sk.stars) sk.gl.deleteTexture(sk.stars); if (sk.milky) sk.gl.deleteTexture(sk.milky); } catch {} }
     sk.gl = null; sk.stars = null; sk.milky = null;
-    camStop();
     if (tk.gl && tk.tex && !tk.gl.isContextLost()) { try { tk.gl.deleteTexture(tk.tex); } catch {} }
     tk.gl = null; tk.tex = null;
     // The far land goes at once, also with the camera still.
@@ -2504,7 +2589,7 @@ void main(){
   // cam: AK_CameraExperimentValue 0 to 6; focal: FOCAL as measured; aspect: the pass's samples across over down.
   function skyView(cam, focal, aspect, cu = 0.5, cv = 0.5) {
     if (!cam || !(focal > 0) || !(aspect > 0) || !Number.isFinite(cam[1]) || !Number.isFinite(cam[5])) return null;
-    const yaw = cam[5] * Math.PI / 180, th = Math.max(-85, Math.min(85, cam[1])) * Math.PI / 180;
+    const yaw = cam[5] * Math.PI / 180, th = Math.max(-89.5, Math.min(89.5, cam[1])) * Math.PI / 180;
     return { fw: [-Math.sin(yaw), Math.cos(yaw)], sp: Math.sin(th), cp: Math.cos(th), cu, cv, kx: aspect / focal, ky: 1 / focal };
   }
   function skyRay(v, u, w) {
@@ -2630,8 +2715,9 @@ void main(){
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); }
     else gl.bindTexture(gl.TEXTURE_2D, tk.tex);
-    // 1.9.0: while a dense photo is taken (glyph scale G > 1, CAMERA.md) one value per glyph cell of G x G cells.
-    const G = cam.glyph > 1 ? cam.glyph : 1;
+    // 1.9.0: while a dense photo is taken (glyph scale G > 1: the Screenshot camera mod, see photos below) one value
+    // per glyph cell of G x G cells.
+    const G = camGlyph(window);
     if (tk.serial !== t.serial || tk.G !== G) {
       const up = G > 1 ? torchGlyphCells(t.cells, t.cw, t.ch, G) : { cells: t.cells, w: t.cw, h: t.ch };
       // The compositor's context: its unpack state is put back as it was.
@@ -2650,7 +2736,7 @@ void main(){
   // Called by the patched compositor each frame (browserlands/scene-effects.js finish(), before its draw): null by day,
   // else the uniforms of the night sky. env: the effects' current state; lw, lh: the light map's cells.
   function sky(gl, env, now, lw, lh) {
-    cam.lw = lw; cam.lh = lh;
+    state.lightW = lw; state.lightH = lh;
     const n = state.stopped || state.skyOff ? 0 : skyNight(env && env.day);
     stats.sky.night = Math.round(n * 100) / 100;
     const tor = gl && lw > 0 && lh > 0 ? torchSky(gl, lw, lh) : null;
@@ -2704,38 +2790,31 @@ void main(){
       awFar: far, awTor: tor || [0, 0, 0, 0],
       awA: [n, ready ? n : 0, ready ? n * n : 0, aur * n * n],
       awCam: [v.fw[0], v.fw[1], v.sp, v.cp], awView: [v.cu, v.cv, v.kx, v.ky],
-      awT: [secs % 600, SKY_N, cam.glyph > 1 ? cam.glyph : 1, veil], awMet: met, awMet2: met2,
+      awT: [secs % 600, SKY_N, camGlyph(window), veil], awMet: met, awMet2: met2,
       awAur: [aur, au.height, Math.max(au.red, ov.red || 0), secs],
       awHor: col.hor, awGlow: col.glow, awTop: col.top,
       awRot: skyRotation(skyLatitude(au.lat), Number.isFinite(env.hour) ? env.hour : 0),
     };
   }
 
-  // ---------------------------------------------------------------- camera (1.9.0; CAMERA.md)
-  // A second tool beside the telescope: the same view (patches.json "far-terrain-camera": the telescope's mode, so the far
-  // land, buildings, torches and night sky all show as in the telescope) with a rectangular frame, held on its own key,
-  // and a key that saves a photo at 1 to 4 times the density: glyph density and canvas pixels both times the scale for a
-  // few frames (the same cell size in pixels, scale times the cells each way), the composed canvas read, both put back,
-  // then the PNG made in a worker and saved by the app (asciiwraps:save-photo) into Pictures\Asciilands.
-  // <cameraPure>
-  // Pure (scripts/far-terrain-tests.js reads the block between the cameraPure marks).
-  const CAM_SCALES = [1, 2, 3, 4], CAM_DEFAULT = 2, CAM_MAX_PIXELS = 64e6;
-  // The scale a photo is taken at: the one chosen (1 to 4), lowered until the canvas (width x height pixels at scale 1)
-  // fits the GPU's texture, renderbuffer and viewport limits on each side and CAM_MAX_PIXELS in all (the drawing buffer
-  // and the compositor's scene texture are 4 bytes a pixel each, twice that with the readback). A limit not known counts
-  // as WebGL's least (4096). { scale, max, capped: the chosen scale did not fit }.
-  function cameraScale(want, width, height, limits) {
-    const W = Math.max(1, Math.floor(width) || 1), H = Math.max(1, Math.floor(height) || 1), l = limits || {};
-    const pos = v => (Number(v) > 0 ? Number(v) : 4096);
-    const vp = Array.isArray(l.maxViewport) || ArrayBuffer.isView(l.maxViewport) ? l.maxViewport : [];
-    const side = Math.min(pos(l.maxTexture), pos(l.maxRenderbuffer));
-    let max = 1;
-    for (const s of CAM_SCALES) if (W * s <= Math.min(side, pos(vp[0])) && H * s <= Math.min(side, pos(vp[1])) && W * H * s * s <= CAM_MAX_PIXELS) max = s;
-    const w = CAM_SCALES.includes(Math.round(want)) ? Math.round(want) : CAM_DEFAULT;
-    return { scale: Math.min(w, max), max, capped: w > max };
+  // ---------------------------------------------------------------- photos (2.0.0; the Screenshot camera mod)
+  // Until 1.9.x the camera (F7, photos at 1x to 4x) was part of this mod; since 2.0.0 it is its own mod,
+  // screenshot-camera (builtin-mods/screenshot-camera: page.js, CAMERA.md). Neither needs the other. With both on, a
+  // photo looks as it did in 1.9.0 through this contract (both sides read the other only if it is there):
+  // - The camera publishes window.__asciiwrapsCameraGlyph, the glyph scale G (an integer 2 to 4) while a dense photo is
+  //   taken, and deletes it after. camGlyph() reads it: the night sky's stars and shooting star and the far torches'
+  //   glyphs are then drawn in glyph cells of G x G light-map cells (sky() awT.z, torchSky()), so a photo keeps their
+  //   count and size as seen in play. Absent or anything else: 1, as in play and as with no camera at all.
+  // - It also sets window.__asciiwrapsCameraBusy while a photo is taken; this mod's trial and parity patches leave those
+  //   frames out as before (patches.src.js).
+  // - This mod publishes api.photo (below): the camera waits for the far land of the view while it loads, notes what is
+  //   drawn at the photo's start, waits for the far land and the torches at the raised size, and asks for fresh frames.
+  // <glyphScale>
+  // Pure (scripts/far-terrain-tests.js reads the block between the glyphScale marks). w: the page's window.
+  function camGlyph(w) {
+    const g = w ? w.__asciiwrapsCameraGlyph : undefined;
+    return Number.isInteger(g) && g >= 2 && g <= 4 ? g : 1;
   }
-  // The next scale up (dir 1) or down (-1), within 1 to 4.
-  const cameraStep = (scale, dir) => Math.max(CAM_SCALES[0], Math.min(CAM_SCALES[CAM_SCALES.length - 1], Math.round(scale) + (dir > 0 ? 1 : -1)));
   // The torch mask's cells (cw x ch, light-map cells) as glyph cells of G x G (the strongest in each), for the compositor
   // while a photo is taken at G times the density: { cells, w, h }.
   function torchGlyphCells(cells, cw, ch, G) {
@@ -2746,316 +2825,42 @@ void main(){
     }
     return { cells: out, w, h };
   }
-  // A key code as the hint shows it.
-  function keyName(code) {
-    const named = { Space: 'Space', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', NumpadAdd: 'Num +', NumpadSubtract: 'Num -',
-      Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`', PageUp: 'PgUp', PageDown: 'PgDn' };
-    if (!code) return 'unbound';
-    if (named[code]) return named[code];
-    return String(code).replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
-  }
-  // </cameraPure>
-  // The Controls page rows (the game's own key bindings, Settings > Controls; stored with the game's other bindings):
-  // the camera itself, held like the telescope, and, read only while the camera is up (context rows: they may share a key
-  // with the world's controls), the photo and the scale keys.
-  const CAM_ROWS = { camera: 'asciiwrapsCamera', shot: 'asciiwrapsCameraShot', bigger: 'asciiwrapsCameraBigger', smaller: 'asciiwrapsCameraSmaller' };
-  const CAM_SCALE_KEY = 'asciiwraps.farTerrain.cameraScale';
-  const cam = { glyph: 1, busy: false, saving: false, up: false, hint: null, toast: null, toastTimer: 0, bound: false, bindTries: 0, status: '',
-    last: null, enc: null, encId: 0, encWait: new Map(), scale: CAM_DEFAULT };
-  try { const v = Number(localStorage.getItem(CAM_SCALE_KEY)); if (CAM_SCALES.includes(v)) cam.scale = v; } catch {}
-  const camLab = () => window.BrowserlandsCameraLab;
-  function camBind() {
-    if (state.stopped || cam.bound) return;
-    const B = window.BrowserlandsBindings;
-    if (!B || typeof B.register !== 'function') { if (++cam.bindTries < 240) setTimeout(camBind, 500); return; }
-    cam.bound = true;
-    B.register(CAM_ROWS.camera, { title: 'Camera (hold; far-terrain)', key: 'F7', down: () => camHold(true), up: () => camHold(false) });
-    B.register(CAM_ROWS.shot, { title: 'Camera: take photo', key: 'Space', context: true });
-    B.register(CAM_ROWS.bigger, { title: 'Camera: larger photo', key: 'BracketRight', context: true });
-    B.register(CAM_ROWS.smaller, { title: 'Camera: smaller photo', key: 'BracketLeft', context: true });
-  }
-  function camHold(on) {
-    if (state.stopped) return;
-    const lab = camLab();
-    if (!lab || typeof lab.camera !== 'function') { if (on) camToast('The camera needs a reload of the game (Ctrl+R) to start.', true); return; }
-    lab.camera(on);
-  }
-  const camBinding = id => { try { return window.BrowserlandsBindings ? window.BrowserlandsBindings.binding(id) : ''; } catch { return ''; } };
-  // Limits of the game's canvas context, the base canvas (Full resolution, the device's pixels) and the scale it allows.
-  function camFit() {
-    const gl = window.ak_ctx, l = {};
-    try { if (gl && !gl.isContextLost()) { l.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE); l.maxRenderbuffer = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE); l.maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS); } } catch {}
-    const dpr = Number(window.akNativePixelRatio) || window.devicePixelRatio || 1;
-    return { ...cameraScale(cam.scale, innerWidth * dpr, innerHeight * dpr, l), dpr, limits: l };
-  }
-  function camHintEl() {
-    let h = cam.hint;
-    if (!h || !h.isConnected) {
-      h = cam.hint = document.createElement('div');
-      h.id = 'asciiwraps-camera-hint'; h.setAttribute('aria-hidden', 'true'); h.hidden = true;
-      Object.assign(h.style, { position: 'fixed', left: '50%', bottom: '12px', transform: 'translateX(-50%)', zIndex: '2147483000', pointerEvents: 'none',
-        font: '12px Consolas, monospace', color: 'rgba(232,230,220,.72)', background: 'rgba(0,0,0,.28)', padding: '2px 9px', borderRadius: '3px', whiteSpace: 'pre' });
-      (document.body || document.documentElement).append(h);
-    }
-    return h;
-  }
-  function camHint() {
-    if (!cam.up) { if (cam.hint) cam.hint.hidden = true; return; }
-    const f = camFit(), h = camHintEl();
-    const scale = f.capped ? f.max + '\u00d7 (' + cam.scale + '\u00d7 is over this GPU\'s limit)' : f.scale + '\u00d7';
-    // A camera key that a world control also uses never reaches the camera (the game's Controls take it first): say so.
-    const B = window.BrowserlandsBindings, taken = [CAM_ROWS.shot, CAM_ROWS.smaller, CAM_ROWS.bigger]
-      .map(camBinding).filter(k => k && B && typeof B.conflict === 'function' && B.conflict(k));
-    h.textContent = cam.status || (keyName(camBinding(CAM_ROWS.shot)) + ': photo ' + scale + '   ' + keyName(camBinding(CAM_ROWS.smaller)) + ' ' + keyName(camBinding(CAM_ROWS.bigger)) + ': scale' +
-      (taken.length ? '   (' + taken.map(keyName).join(' ') + ' also a world control: rebind in Controls)' : ''));
-    h.hidden = false;
-  }
-  function camToast(text, error) {
-    let t = cam.toast;
-    if (!t || !t.isConnected) {
-      t = cam.toast = document.createElement('div');
-      t.id = 'asciiwraps-camera-toast'; t.setAttribute('role', 'status');
-      Object.assign(t.style, { position: 'fixed', left: '50%', top: '14px', transform: 'translateX(-50%)', zIndex: '2147483001', pointerEvents: 'none',
-        font: '13px Consolas, monospace', padding: '4px 12px', borderRadius: '3px', whiteSpace: 'pre' });
-      (document.body || document.documentElement).append(t);
-    }
-    t.textContent = text; t.hidden = false;
-    Object.assign(t.style, error ? { color: '#ffd9cf', background: 'rgba(90,20,12,.82)' } : { color: '#e8f2e4', background: 'rgba(14,30,18,.78)' });
-    clearTimeout(cam.toastTimer);
-    cam.toastTimer = setTimeout(() => { t.hidden = true; }, error ? 6000 : 3500);
-  }
-  function camStyle() {
-    if (document.getElementById('asciiwraps-camera-style')) return;
-    const st = document.createElement('style');
-    st.id = 'asciiwraps-camera-style';
-    st.textContent = '#camera-telescope-mask.asciiwraps-camera .scope-rim{background:transparent;opacity:.8}';
-    (document.head || document.documentElement).append(st);
-  }
-  function camStep(dir) {
-    cam.scale = cameraStep(cam.scale, dir);
-    try { localStorage.setItem(CAM_SCALE_KEY, String(cam.scale)); } catch {}
-    camHint();
-  }
-  // From the patched camera-lab.js.
-  const camApi = window.__asciiwrapsCamera = {
-    shown(on) {
-      cam.up = !!on && !state.stopped; if (!cam.busy) cam.status = '';
-      // The corner marks: the telescope rim's colour without its dark cell background (camStyle).
-      const mk = document.getElementById('camera-telescope-mask');
-      if (mk) { camStyle(); mk.classList.toggle('asciiwraps-camera', cam.up); }
-      camHint();
+  // </glyphScale>
+  // For the camera (screenshot-camera page.js farLink). Each answers as if this mod were not there once it is stopped.
+  const photo = {
+    // null: nothing to wait for; else { done, chunks }: the far land of this view is still loading (the worker sends
+    // regions nearest in view first; their uploads wait for idle time).
+    loading() {
+      if (state.stopped || !telescopeUp()) return null;
+      const L = state.layout;
+      let wait;
+      if (!L) wait = !!state.worker;
+      else if (L.empty) wait = false;
+      else if (!L.ready) wait = true;
+      else if (L.pending.length || L.treesPending || (L.bl && (L.bl.pending.length || L.bl.lights.pending.length))) wait = true;
+      else wait = L.done < L.chunks && performance.now() - (state.lastChunkAt || 0) < 700;
+      return wait ? { done: L ? L.done : 0, chunks: L ? L.chunks : 0 } : null;
     },
-    key(e) {
-      if (state.stopped) return false;
-      const code = e.code;
-      if (code && code === camBinding(CAM_ROWS.shot)) { if (!e.repeat) shoot(); return true; }
-      if (code && code === camBinding(CAM_ROWS.bigger)) { if (!e.repeat && !cam.busy) camStep(1); return true; }
-      if (code && code === camBinding(CAM_ROWS.smaller)) { if (!e.repeat && !cam.busy) camStep(-1); return true; }
-      return false;
+    // At a photo's start, before anything is raised: whether the far land is in the frame, its torch cells, and the
+    // counters ready() compares with.
+    begin() {
+      return { far: !state.stopped && farShown(), torches: stats.torchCells || 0, pass: state.pass ? state.pass.w : 0, draws: stats.draws, torchSerial: state.torchSerial };
     },
+    // Whether the frame has this mod's part at the raised size: the far land drawn into a pass of the new (wider) size,
+    // and, if there were torches, the torches' mask read at the light map's new size. raised false (1x): nothing new.
+    ready(b, raised) {
+      if (!b || !b.far || state.stopped) return true;
+      const farOk = stats.draws > b.draws + (raised ? 1 : 0) && (!raised || (!!state.pass && state.pass.w > b.pass));
+      const tb = state.torchBuf, torchOk = !b.torches || (!!tb && state.torchSerial > b.torchSerial && tb.cw === state.lightW && tb.ch === state.lightH);
+      return farOk && torchOk;
+    },
+    // One fresh frame with a still camera (see the top).
+    redraw() { if (!state.stopped) redraw(); },
   };
-  camBind();
-
-  // Whether far-terrain is still loading land for this view (its worker sends regions nearest in view first; their
-  // uploads wait for idle time): a photo waits for it (CAM_LOAD_MS at most).
-  const CAM_LOAD_MS = 8000, CAM_SETTLE_MAX = 12, CAM_SETTLE_MS = 6000;
-  function camLoading() {
-    if (!telescopeUp()) return false;
-    const L = state.layout;
-    if (!L) return !!state.worker;
-    if (L.empty) return false;
-    if (!L.ready) return true;
-    if (L.pending.length || L.treesPending || (L.bl && (L.bl.pending.length || L.bl.lights.pending.length))) return true;
-    return L.done < L.chunks && performance.now() - (state.lastChunkAt || 0) < 700;
-  }
-  const camFrame = () => new Promise(r => requestAnimationFrame(r));
-  // The PNG encoder: a worker (the page's main thread only reads the pixels): rows flipped (WebGL reads bottom up),
-  // then OffscreenCanvas.convertToBlob.
-  function camEncoder() {
-    if (cam.enc) return cam.enc;
-    const main = () => {
-      self.onmessage = async ev => {
-        const { id, w, h, buf } = ev.data;
-        try {
-          const px = new Uint8ClampedArray(buf), row = w * 4, tmp = new Uint8ClampedArray(row);
-          for (let a = 0, b = h - 1; a < b; a++, b--) {
-            tmp.set(px.subarray(a * row, a * row + row)); px.copyWithin(a * row, b * row, b * row + row); px.set(tmp, b * row);
-          }
-          for (let i = 3; i < px.length; i += 4) px[i] = 255;
-          const t0 = performance.now(), c = new OffscreenCanvas(w, h);
-          c.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
-          const out = await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer();
-          self.postMessage({ id, png: out, ms: performance.now() - t0 }, [out]);
-        } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); }
-      };
-    };
-    const url = URL.createObjectURL(new Blob(['(' + main.toString() + ')()'], { type: 'text/javascript' }));
-    const w = cam.enc = new Worker(url, { name: 'asciiwraps-camera-png' });
-    URL.revokeObjectURL(url);
-    w.onmessage = e => { const f = cam.encWait.get(e.data.id); if (f) { cam.encWait.delete(e.data.id); f(e.data); } };
-    w.onerror = e => { for (const f of cam.encWait.values()) f({ error: e.message || 'encoder failed' }); cam.encWait.clear(); };
-    return w;
-  }
-  function camEncode(px, w, h) {
-    return new Promise((resolve, reject) => {
-      const id = ++cam.encId;
-      cam.encWait.set(id, m => (m.error ? reject(new Error(m.error)) : resolve(m)));
-      camEncoder().postMessage({ id, w, h, buf: px.buffer }, [px.buffer]);
-    });
-  }
-  // Reads the composed canvas (the world viewport's rectangle of it) right after the compositor's draw, in the same
-  // task (the drawing buffer is not kept past it). Bottom-up RGBA.
-  function camRead(gl) {
-    const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, vp = window.akWorldViewport;
-    const ok = vp && vp.w > 0 && vp.h > 0;
-    const x = ok ? Math.round(vp.x * W) : 0, y = ok ? Math.round(vp.y * H) : 0;
-    const w = ok ? Math.min(W - x, Math.round(vp.w * W)) : W, h = ok ? Math.min(H - y, Math.round(vp.h * H)) : H;
-    const two = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
-    const fbKind = two ? gl.READ_FRAMEBUFFER : gl.FRAMEBUFFER, fb = gl.getParameter(two ? gl.READ_FRAMEBUFFER_BINDING : gl.FRAMEBUFFER_BINDING);
-    const pack = two ? gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) : null, align = gl.getParameter(gl.PACK_ALIGNMENT);
-    const px = new Uint8Array(w * h * 4);
-    try {
-      gl.bindFramebuffer(fbKind, null); if (two) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
-      gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    } finally {
-      gl.bindFramebuffer(fbKind, fb); if (two) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.pixelStorei(gl.PACK_ALIGNMENT, align);
-    }
-    const err = gl.getError();
-    if (err !== gl.NO_ERROR) throw new Error('reading the canvas failed (GL error ' + err + ')');
-    return { px, w, h };
-  }
-  // A photo. Never lowers anything the game draws: density and canvas go up for the photo's frames only, then exactly back.
-  async function shoot() {
-    const lab = camLab(), RR = window.BrowserlandsRenderResolution, E = window.Browserlands && window.Browserlands.effects, gl = window.ak_ctx;
-    if (cam.busy || cam.saving || state.stopped) return;
-    if (!lab || !lab.cameraUp || !lab.cameraUp() || !RR || typeof RR.ratio !== 'function' || typeof window.Resize !== 'function' || !E || typeof E.finish !== 'function' || !gl || gl.isContextLost()) return;
-    const save = window.__asciiwrapsPhoto && window.__asciiwrapsPhoto.save;
-    if (typeof save !== 'function') { camToast('Photos need Asciilands Desktop with photo saving (this app is older).', true); return; }
-    cam.busy = true;
-    const m = { scale: 0, capped: false, loadWaitMs: 0, settleFrames: 0, settleMs: 0, settled: false, readMs: 0, hitchMs: 0, restoreMs: 0, encodeMs: 0, saveMs: 0,
-      width: 0, height: 0, bytes: 0, cells: '', cellsBefore: '', far: false, torches: 0, error: '' };
-    const before = { ratio: Object.prototype.hasOwnProperty.call(RR, 'ratio') ? RR.ratio : undefined, hadDetail: Object.prototype.hasOwnProperty.call(window, 'akGraphicsDetail'),
-      detail: window.akGraphicsDetail, cw: gl.canvas.width, ch: gl.canvas.height };
-    const finish = E.finish;
-    let raised = false, restored = false, wrapped = false, tRaise = 0;
-    // Back exactly as it was: the resolution's own ratio(), the density, the glyph scale, one Resize and a fresh frame.
-    const restore = () => {
-      if (restored) return; restored = true;
-      if (wrapped && E.finish !== finish) E.finish = finish;
-      if (!raised) return;
-      const t = performance.now();
-      if (before.ratio === undefined) delete RR.ratio; else RR.ratio = before.ratio;
-      if (before.hadDetail) window.akGraphicsDetail = before.detail; else delete window.akGraphicsDetail;
-      cam.glyph = 1;
-      try { window.Resize(null); } catch (err) { m.error = m.error || 'restore: ' + (err && err.message || err); }
-      redraw();
-      m.restoreMs = +(performance.now() - t).toFixed(1);
-      m.hitchMs = +(performance.now() - tRaise).toFixed(1);
-    };
-    const watchdog = setTimeout(() => { m.error = m.error || 'timed out'; restore(); }, 30000);
-    try {
-      // 1. far-terrain mid-load: wait for the land in view.
-      const t0 = performance.now();
-      while (camLoading() && performance.now() - t0 < CAM_LOAD_MS) {
-        const L = state.layout;
-        cam.status = 'Waiting for the far land' + (L && L.chunks ? ' (' + L.done + ' of ' + L.chunks + ' regions)' : '') + '...'; camHint();
-        await new Promise(r => setTimeout(r, 150));
-        if (!lab.cameraUp()) throw Object.assign(new Error('the camera was put down first'), { quiet: true });
-      }
-      m.loadWaitMs = Math.round(performance.now() - t0);
-      cam.status = 'Taking the photo...'; camHint();
-      await camFrame();
-      // 2. Up: canvas pixels (Full resolution times the scale: ratio() of render-resolution.js, which Resize asks) and
-      // glyph density, by the same factor, so the cell keeps its size in pixels and the view gets scale x the cells.
-      const f = camFit(), F = f.scale;
-      m.scale = F; m.capped = f.capped; m.far = farShown(); m.torches = stats.torchCells || 0;
-      m.cellsBefore = (window.ak_width | 0) + 'x' + (window.ak_height | 0);
-      const passBefore = state.pass ? state.pass.w : 0, drawsBefore = stats.draws, torchSerial = state.torchSerial;
-      // From here to the restore: no reset of the camera (it waits), and the game's slow-readback trial and misdraw
-      // check leave these frames out (patches.json far-terrain-trial, far-terrain-parity).
-      window.__asciiwrapsCameraBusy = true; lab.hold(true);
-      tRaise = performance.now();
-      if (F > 1) {
-        RR.ratio = function (width, height, deviceRatio) { this.cell = 0; return deviceRatio * F; };
-        window.akGraphicsDetail = (Number(before.detail) || 1) * F;
-        cam.glyph = F; raised = true;
-        window.Resize(null);
-        redraw();
-      }
-      // 3. Settle and read: at the compositor's draw, once the frame is drawn at the new size (the far land drawn into a
-      // pass of the new size; the torches' mask of that size in); then everything back in the same task.
-      const shot = await new Promise((resolve, reject) => {
-        let frames = 0;
-        const want = Math.floor(innerWidth * f.dpr * F) - 1;
-        E.finish = function () {
-          const out = finish.apply(this, arguments);
-          try {
-            frames++;
-            const sized = !raised || (gl.canvas.width >= want && gl.drawingBufferWidth === gl.canvas.width && gl.drawingBufferHeight === gl.canvas.height);
-            const farOk = !m.far || (stats.draws > drawsBefore + (raised ? 1 : 0) && (!raised || (state.pass && state.pass.w > passBefore)));
-            const tb = state.torchBuf, torchOk = !m.torches || !m.far || (!!tb && state.torchSerial > torchSerial && tb.cw === cam.lw && tb.ch === cam.lh);
-            // At 1x nothing changed: the next frame as it is (a still camera runs no new pass to wait for).
-            const done = !raised || (sized && frames >= 3 && farOk && torchOk);
-            if (frames === 2 && raised) redraw();
-            if (done || frames >= CAM_SETTLE_MAX || performance.now() - tRaise > CAM_SETTLE_MS) {
-              m.settleFrames = frames; m.settled = done; m.settleMs = Math.round(performance.now() - tRaise);
-              m.cells = (window.ak_width | 0) + 'x' + (window.ak_height | 0);
-              const a = performance.now(), r = camRead(gl);
-              m.readMs = +(performance.now() - a).toFixed(1);
-              restore();
-              resolve(r);
-            }
-          } catch (err) { restore(); reject(err); }
-          return out;
-        };
-        wrapped = true;
-      });
-      clearTimeout(watchdog);
-      if (!m.hitchMs) m.hitchMs = +(performance.now() - tRaise).toFixed(1);
-      // 4. The camera is free again (a release of its key while the photo was taken lets it down now).
-      cam.busy = false; window.__asciiwrapsCameraBusy = false; lab.hold(false);
-      cam.saving = true; cam.status = 'Saving the photo...'; camHint();
-      m.width = shot.w; m.height = shot.h;
-      const e0 = performance.now(), enc = await camEncode(shot.px, shot.w, shot.h);
-      m.encodeMs = Math.round(performance.now() - e0);
-      const s0 = performance.now(), res = await save(new Uint8Array(enc.png));
-      m.saveMs = Math.round(performance.now() - s0); m.bytes = enc.png.byteLength;
-      if (!res || !res.ok) throw new Error(res && res.error || 'the app did not save it');
-      m.name = res.name;
-      const mb = enc.png.byteLength / 1048576;
-      camToast('Photo saved: ' + shot.w + ' \u00d7 ' + shot.h + ' (' + (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + ' MB), Pictures\\Asciilands\\' + res.name);
-    } catch (err) {
-      m.error = String(err && err.message || err);
-      restore();
-      if (!(err && err.quiet)) camToast('Photo not saved: ' + m.error, true);
-    } finally {
-      clearTimeout(watchdog);
-      restore();
-      if (cam.busy) { cam.busy = false; window.__asciiwrapsCameraBusy = false; try { lab.hold(false); } catch {} }
-      cam.saving = false; cam.status = ''; camHint();
-      // Checks: everything as it was.
-      m.restoredOk = (before.ratio === undefined ? !Object.prototype.hasOwnProperty.call(RR, 'ratio') : RR.ratio === before.ratio) &&
-        window.akGraphicsDetail === before.detail && E.finish === finish && cam.glyph === 1;
-      cam.last = m; stats.photo = m;
-    }
-  }
-  function camStop() {
-    cam.up = false;
-    if (cam.hint) { cam.hint.remove(); cam.hint = null; }
-    if (cam.toast) { cam.toast.remove(); cam.toast = null; }
-    const st = document.getElementById('asciiwraps-camera-style'), mk = document.getElementById('camera-telescope-mask');
-    if (st) st.remove();
-    if (mk) mk.classList.remove('asciiwraps-camera');
-    if (cam.enc) { try { cam.enc.terminate(); } catch {} cam.enc = null; }
-    for (const f of cam.encWait.values()) f({ error: 'stopped' });
-    cam.encWait.clear();
-    if (window.__asciiwrapsCamera === camApi) delete window.__asciiwrapsCamera;
-  }
 
   const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, sky, error: '',
-    // The camera (CAMERA.md): shoot() takes a photo while it is up; state() its scale, glyph scale and last photo's figures.
-    camera: { shoot, state: () => ({ up: cam.up, scale: cam.scale, fit: camFit(), busy: cam.busy, saving: cam.saving, glyph: cam.glyph, last: cam.last }),
-      scale(v) { if (CAM_SCALES.includes(v)) { cam.scale = v; camHint(); } return cam.scale; } },
+    // For the Screenshot camera mod (2.0.0; see photos above).
+    photo,
     // For checking (SKY.md): { off: true } no night sky, { aurora: 0..1, red: 0..1 } that aurora tonight.
     skyTest(o) { state.skyTest = o || null; state.skyOff = !!(o && o.off); } };
 })();

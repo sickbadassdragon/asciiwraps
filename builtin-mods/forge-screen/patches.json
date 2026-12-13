@@ -1,34 +1,5 @@
 [
   {
-    "id": "forge-clock",
-    "file": "browserlands/react-shell.js",
-    "edits": [
-      {
-        "find": "let e=setInterval(mt,100);return()=>clearInterval(e)",
-        "replace": "let e=setInterval(mt,100),asciilandsClock=window.__asciilandsForgeClock?.(mt);return()=>{clearInterval(e);asciilandsClock?.()}"
-      }
-    ],
-    "append": "\n;(function () {\n  'use strict';\n  // asciiwraps \"forge-clock\": see game-patches.js. Calls the forge's own tick\n  // function once a frame while the forge screen's timer runs; the returned\n  // function stops it. Switched off, the frames pass without a call.\n  var off = function () { var o = globalThis.__asciilandsPerfOff; return !!(o && (o.all || o.forgeClock)); };\n  var stats = { started: 0, calls: 0 };\n  window.__asciilandsForgeClock = function (tick) {\n    if (typeof tick !== 'function' || typeof requestAnimationFrame !== 'function') return null;\n    var raf = 0, live = true;\n    var step = function () {\n      if (!live) return;\n      raf = requestAnimationFrame(step);\n      if (off()) return;\n      stats.calls++;\n      try { tick(); } catch (e) {}      // the game's own timer still calls it and reports\n    };\n    stats.started++;\n    raf = requestAnimationFrame(step);\n    return function () { live = false; cancelAnimationFrame(raf); };\n  };\n  window.__asciilandsForgeClock.stats = stats;\n})();\n"
-  },
-  {
-    "id": "forge-keys",
-    "file": "browserlands/react-shell.js",
-    "edits": [
-      {
-        "find": "et=z||$e||!!t&&!ue||Ge&&S<x.current.next,",
-        "replace": "et=z||$e||!!t&&!ue||Ge&&S<x.current.next,asciilandsGate=()=>{let n=mt();return z||n>=ve||!!t&&!ue||Ge&&n<x.current.next},"
-      },
-      {
-        "find": "if(et||!ht([`h`]))return;",
-        "replace": "if(et&&((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.forgeKeys))||asciilandsGate())||!ht([`h`]))return;"
-      },
-      {
-        "find": "if(et||!b.current.heat||!ht([`c`]))return;",
-        "replace": "if(et&&((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.forgeKeys))||asciilandsGate())||!b.current.heat||!ht([`c`]))return;"
-      }
-    ]
-  },
-  {
     "id": "forge-portrait",
     "file": "browserlands/react-shell.js",
     "edits": [

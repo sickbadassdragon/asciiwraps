@@ -1,5 +1,5 @@
 /* Asciilands Desktop launcher: a classic game launcher. A grey dialog face,
-   bevelled buttons, etched group boxes and a sunken picture on the left. */
+   bevelled buttons, etched group boxes and a sunken picture above the menu. */
 :root {
   --face: #d4d0c8;
   --hi: #ffffff;
@@ -40,8 +40,10 @@ main { flex: 1; overflow: auto; padding: 12px 14px 14px; outline: none; display:
 #view-configure { display: block; flex: none; padding-bottom: 24px; }
 /* Recommended settings: only the settings list scrolls; the buttons stay at the bottom right. */
 #view-recommend { min-height: 0; }
-#view-recommend > .table-wrap { flex: 1 1 auto; min-height: 60px; overflow: auto; margin-bottom: 0; }
+#view-recommend > .table-wrap { flex: 0 1 auto; min-height: 60px; overflow: auto; margin-bottom: 0; }
 .dialog-buttons { justify-content: flex-end; margin: 12px 0 10px; flex: none; }
+#view-recommend > .dialog-buttons { margin-top: auto; padding-top: 12px; }
+#view-recommend tbody tr:last-child > * { border-bottom: 0; }
 main:has(#view-recommend:not([hidden])) { overflow: hidden; }
 h2 { margin: 0; font: bold 15px/1.2 var(--ui); }
 h2:focus { outline: none; }
@@ -94,26 +96,37 @@ fieldset.group, .panel {
 fieldset legend, .panel > legend { padding: 0 4px; font: 13px var(--ui); }
 
 /* Home */
-.home { flex: 1; display: flex; gap: 14px; min-height: 0; }
+.home { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .art {
-  flex: 0 0 52%;
+  flex: 1 1 auto;
   background: var(--art);
   color: var(--art-ink);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 16px 10px;
+  padding: 12px 10px 14px;
   overflow: hidden;
 }
-.scene { margin: 0 0 18px; font: 13px/1.2 var(--mono); color: #6fae63; white-space: pre; }
+.scene { --tile: 14px; display: grid; margin: 0 0 12px; font: bold 12px/var(--tile) var(--mono); white-space: pre; }
+.scene > span { width: var(--tile); height: var(--tile); text-align: center; }
 .wordmark {
   font: bold 30px/1 var(--mono); letter-spacing: 0.14em; color: #e9d27a;
   text-shadow: 2px 2px #3b2f0a;
 }
 .edition { margin-top: 6px; font: 13px var(--mono); letter-spacing: 0.5em; color: var(--art-ink); text-transform: uppercase; padding-left: 0.5em; }
-.menu { flex: 1; display: flex; flex-direction: column; gap: 9px; justify-content: center; margin: 0; padding: 14px 18px; }
+.menu { flex: none; display: flex; flex-direction: column; gap: 7px; align-self: center; width: min(320px, 100%); margin: 0; padding: 10px 18px 12px; }
 .menu button { width: 100%; min-height: 30px; text-align: center; }
 .menu #btn-play { min-height: 38px; font-size: 15px; }
-.menu #btn-uninstall { margin-top: 10px; }
 .menu .hint { margin: 4px 0 0; text-align: center; }
+/* Shorter windows: smaller tiles so the whole wrap still shows above the buttons. */
+@media (max-height: 620px) { .scene { --tile: 11px; font-size: 10px; margin-bottom: 8px; } .art { padding: 8px 10px 10px; } }
+@media (max-height: 470px) {
+  .home { gap: 8px; }
+  .scene { --tile: 9px; font-size: 8px; margin-bottom: 6px; }
+  .wordmark { font-size: 22px; }
+  .edition { display: none; }
+  .menu { gap: 4px; padding: 6px 18px 8px; }
+  .menu button { min-height: 24px; padding-top: 2px; padding-bottom: 2px; }
+  .menu #btn-play { min-height: 28px; font-size: 14px; }
+}
 .home-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--shadow); box-shadow: inset 0 1px var(--hi);
@@ -154,12 +167,23 @@ input[type=radio], input[type=checkbox] { accent-color: var(--text); width: 13px
   background: var(--well); padding: 4px 6px;
   border: 1px solid; border-color: var(--shadow) var(--hi) var(--hi) var(--shadow); box-shadow: inset 1px 1px var(--dark), inset -1px -1px var(--light);
 }
-.mod-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.mod-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 28px; }
+.mod-title { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-width: 0; }
+.mod-name { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mod-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .mod-arrow { min-width: 0; min-height: 0; width: 22px; height: 22px; padding: 0; font-size: 9px; line-height: 1; flex: none; }
 .mod-arrow:active:not(:disabled) { padding: 1px 0 0 1px; }
 .mod-name { font-weight: bold; }
 .mod.off .mod-name { color: var(--muted); font-weight: normal; }
 .mod-spacer { flex: 1; }
+.mod-buttons { display: flex; gap: 6px; align-items: center; }
+.mod-buttons button { min-width: 76px; min-height: 23px; padding: 2px 10px; }
+.button-space { display: inline-block; width: 76px; }
+/* Themes and sound packs: frames like the mods, no arrow; the one in use is marked. */
+.choices { margin: 0; max-height: 260px; overflow: auto; }
+.choice-head { grid-template-columns: minmax(0, 1fr) auto; }
+.choice.active { outline: 1px solid var(--sel); outline-offset: -3px; }
+.choice-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mod-toggle { min-width: 76px; min-height: 23px; padding: 2px 10px; flex: none; }
 .mod-body { margin: 4px 0 4px 30px; padding-top: 6px; border-top: 1px solid #e2e0dc; }
 .mod-meta { color: var(--muted); font-size: 12px; }
@@ -176,8 +200,20 @@ input[type=radio], input[type=checkbox] { accent-color: var(--text); width: 13px
 .badge.unsigned { color: var(--warn); border-color: #b08a2a; background: var(--warn-bg); }
 .badge.experimental { color: var(--warn); border-style: dashed; background: var(--warn-bg); }
 .badge.builtin { color: var(--muted); border-style: dashed; }
+/* Signed with this PC's own key (developer mode): not Verified. */
+.badge.device { color: #5a3f9a; border-color: #5a3f9a; background: #efeaf8; }
 .mod-groups { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .mod-group h4 { margin: 0 0 6px; font: bold 12px var(--ui); }
+.mod-group.folded h4 { margin-bottom: 0; }
+/* A type heading is a button: an arrow, the type, how many mods. */
+button.group-fold {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; padding: 2px 4px 2px 0;
+  background: none; border: 0; box-shadow: none; font: bold 12px var(--ui); text-align: left;
+}
+button.group-fold:active:not(:disabled) { padding: 2px 4px 2px 0; border: 0; box-shadow: none; }
+button.group-fold:focus-visible { outline: 1px dotted var(--text); outline-offset: 0; }
+.fold-arrow { display: inline-block; width: 12px; font-size: 9px; }
+.group-count { color: var(--muted); font-weight: normal; }
 .mod-group .mods { margin-bottom: 0; }
 
 /* Notices and warnings */
@@ -187,11 +223,31 @@ input[type=radio], input[type=checkbox] { accent-color: var(--text); width: 13px
 }
 .notice.error { background: #ffe4e1; }
 .warn-line { color: var(--warn); }
+/* Mods taken out because the mod index removed them; the index's other mods */
+/* Settings: the auto-update settings and Allow unsigned mods one under another, then the unsigned-mods caution. */
+.settings-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 2px 0 10px; }
+.hint.caution { color: var(--warn); background: var(--warn-bg); border: 1px solid #b08a2a; padding: 6px 9px; margin: 0 0 10px; }
+.browse-buttons { margin: 0 0 12px; }
+.browse-list { margin: 0; }
+.browse-list .empty { list-style: none; color: var(--muted); }
+.index-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.index-list li { display: flex; align-items: center; gap: 8px; }
+.index-list .mod-name { flex: 1; }
+.index-list .empty { color: var(--muted); font-size: 12px; }
 .warnings ul { margin: 0; padding-left: 20px; }
 .warnings li { margin: 3px 0; }
 .warnings li.unsigned { color: var(--warn); }
+.warnings li.removed { color: var(--bad); }
+.warnings li.updated { color: var(--good); }
 .warnings code { font: 11.5px var(--mono); word-break: break-all; }
 .warnings .empty { list-style: none; margin-left: -20px; }
+/* Developer mode: its switch on the right of Recommended settings' title line; Configure > Developer at the bottom. */
+.view-head .developer-switch { margin-left: auto; font-size: 12px; }
+.developer-row { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.developer-buttons { display: flex; flex-direction: column; gap: 6px; }
+.developer-caution { flex: 1; min-width: 240px; margin: 0; }
+.developer-caution ul { margin: 4px 0; padding-left: 20px; }
+.developer #developer-status { margin: 8px 0 0; }
 
 /* Recommended settings */
 .hardware {
@@ -215,5 +271,11 @@ thead th {
 }
 tbody th { font-weight: bold; }
 td.value { white-space: nowrap; }
-tr.same td { color: var(--muted); }
+tr.same td, tr.same th { color: var(--muted); font-weight: normal; }
 tr.changes td.after { color: var(--good); font-weight: bold; }
+.no-change { color: var(--muted); font-size: 11.5px; }
+/* Three columns: the setting's name takes the room, the values sit at a fixed width. */
+#recommend-table th:first-child { width: 46%; }
+#recommend-table td.value { width: 27%; }
+#recommend-table td, #recommend-table tbody th { padding: 5px 10px; }
+#recommend-table thead th { padding: 4px 10px; }

@@ -17,11 +17,21 @@
      (scriptmod-format.js), so any change to a mod means it has to be
      approved again; approvedSigned records whether it was Verified then, so
      a signed mod whose signature is later removed (the message is the same)
-     is not run as unsigned on that approval.
+     is not run as unsigned on that approval, and approvedSigner which key
+     verified it ('official', 'device' or null), so a mod signed again with
+     the other key has to be approved again.
+   - Developer mode (settings developerMode, main.js): this PC's own key
+     (device-key.js) is trusted too, but only here and only while developer
+     mode is on. A mod it verifies ("Signed on this device", signer
+     'device') gets what a Verified mod gets (its network list, format 2
+     game code, no Allow unsigned mods needed), but never what only official
+     mods get: bundled seeding and the mod index use trustedKeys() alone,
+     and an approval or shipped state is never carried over between
+     signers. With developer mode off, such a mod has a problem and is off.
    - Switching a mod on asks first: a signed mod shows the network addresses
      its manifest declares; an unsigned mod is refused unless "Allow
      unsigned mods" is on, and then shows a warning listing what it asks
-     for. Unsigned mods never get network access; a network list in their
+     for. Unsigned mods get no network access but the game's public API (public-api.js); a network list in their
      manifest is shown as ignored.
    - Each running mod gets its own isolated world (never the game's own
      world), only on the game page: the prelude from scriptmod-runtime.js,
@@ -41,6 +51,16 @@
      tells mods.js which keys every new game document starts with).
    - The bundled mods (builtin-mods\<id>\) are put into the mods folder at
      every start (seedBuiltins(), mod-folder.js), before the launcher shows.
+   - System mods (manifest "system": true): a bundled mod that says so,
+     signed with the official key, whose installed copy is exactly the
+     bundled one (isSystem). Part of the app: left out of list() (so of the
+     launcher's mod list, its counts, Browse and Logs), its game code always
+     runs (no switch, no approval, not the removed index), and setEnabled,
+     remove, installFromIndex and removeForIndex refuse it. The mod index is
+     told it is installed (indexInstalled: system) and never removes it.
+     seed() puts it back at the next start if its folder goes. The flag on
+     any other mod (installed by the player, from the index, signed on this
+     PC, unsigned) means nothing.
 
    Changes reach the game page at its next load: switching a mod on or off
    says { applies: 'reload' } while the game is open (or 'restart' for a mod
@@ -58,10 +78,12 @@
      setEnabled(id, on, { confirm, parent }) -> Promise<{ ok, enabled, applies?, error?, cancelled?, needsApproval?, needsAllowUnsigned? }>
      getAllowUnsigned()                    -> boolean
      setAllowUnsigned(on, parent)          -> Promise<{ ok, allowUnsigned, applies?, cancelled? }>
+     setDeviceKey(store)                   -> this PC's key (device-key.js create()), before init
+     setDeveloperMode(on)                  -> trusts this PC's key or stops doing so (mods read again)
      onChange(fn)                          -> unsubscribe function
      confirmInstall(parent, plan)          -> Promise<boolean>
      approvalDialog(parent, id)            -> Promise<boolean>
-   and for main.js, preload and the broker: preloadArgument(), runnable(id),
+   and for main.js, preload and the broker: preloadArgument(), runnable(id), storageCall(id, op, key, json),
    anyRunning(), themeChanged(), installablePath(p); for mods.js:
    activePatches(), perfOffKeys(). */
 const { app, dialog } = require('electron');
@@ -74,6 +96,7 @@ const paths = require('./paths.js');
 const format = require('./scriptmod-format.js');
 const runtime = require('./scriptmod-runtime.js');
 const modFolder = require('./mod-folder.js');
+const modStorage = require('./mod-storage.js');
 const { PUBLIC_KEY_PEM } = require('./mod-signing-key.js');
 
 const { ModError } = format;
@@ -83,6 +106,11 @@ const stateFile = path.join(modsRoot, 'mods.json');
 const OLD_DIR = path.join(paths.userData, 'scriptmods');
 const OLD_STATE_FILE = path.join(paths.userData, 'scriptmods.json');
 const EXTENSION = '.asciimod';
+// Each mod's own storage (asciiwraps.storage, mod-storage.js): kept when a
+// mod is switched off or updated, deleted with the mod.
+const storage = modStorage.create({ dir: path.join(paths.userData, 'mod-storage') });
+// For the broker: a storage call from a running mod (runnable() checked there).
+const storageCall = (id, op, key, json) => storage.call(id, op, key, json);
 
 // ---------------------------------------------------------------- trusted keys
 // The official key, plus (run from source only) a test key named by
@@ -101,8 +129,21 @@ function trustedKeys() {
   return keysCache;
 }
 
+// This PC's own key (developer mode): read with every installed mod so a
+// device-signed mod is recognised, but trusted only while developer mode is
+// on (readInstalled gives it a problem otherwise). Never passed to the
+// bundled seeding or the mod index.
+let deviceKeyStore = null;
+let developerMode = false;
+function deviceKeys() {
+  const pem = deviceKeyStore && deviceKeyStore.publicPem();
+  return pem ? [pem] : null;
+}
+const DEVICE_OFF = 'it was signed on this PC, and Developer mode is off (Recommended settings)';
+const signerOf = info => (info && info.verified ? info.signer || 'official' : null);
+
 // ---------------------------------------------------------------- state file
-let state = { allowUnsigned: false, mods: {}, builtins: {} };
+let state = { allowUnsigned: false, mods: {}, builtins: {}, indexed: {} };
 let stateLoaded = false;
 function loadState() {
   let saved = null;
@@ -114,7 +155,7 @@ function loadState() {
       try { saved = JSON.parse(fs.readFileSync(OLD_STATE_FILE, 'utf8')); old = true; } catch {}
     }
   }
-  const out = { allowUnsigned: false, mods: {}, builtins: {} };
+  const out = { allowUnsigned: false, mods: {}, builtins: {}, indexed: {} };
   if (saved && typeof saved === 'object') {
     out.allowUnsigned = saved.allowUnsigned === true;
     if (saved.mods && typeof saved.mods === 'object') {
@@ -124,6 +165,8 @@ function loadState() {
           enabled: entry.enabled === true,
           approvedHash: typeof entry.approvedHash === 'string' && /^[0-9a-f]{64}$/.test(entry.approvedHash) ? entry.approvedHash : null,
           approvedSigned: entry.approvedSigned === true,
+          // Older files have no approvedSigner: Verified then meant the official key.
+          approvedSigner: ['official', 'device'].includes(entry.approvedSigner) ? entry.approvedSigner : entry.approvedSigned === true ? 'official' : null,
         };
       }
     }
@@ -134,6 +177,17 @@ function loadState() {
           seeded: typeof entry.seeded === 'string' && /^[0-9a-f]{64}$/.test(entry.seeded) ? entry.seeded : null,
           deleted: entry.deleted === true,
           modified: entry.modified === true,
+        };
+      }
+    }
+    // Mods the mod index installed (mod-folder.js installFromIndex).
+    if (saved.indexed && typeof saved.indexed === 'object') {
+      for (const [id, entry] of Object.entries(saved.indexed)) {
+        if (!format.isModId(id) || !entry || typeof entry !== 'object') continue;
+        out.indexed[id] = {
+          version: typeof entry.version === 'string' ? entry.version.slice(0, 32) : '',
+          hash: typeof entry.hash === 'string' && /^[0-9a-f]{64}$/.test(entry.hash) ? entry.hash : null,
+          deleted: entry.deleted === true,
         };
       }
     }
@@ -161,9 +215,31 @@ function saveState() {
     return false;
   }
 }
-const entryFor = id => (state.mods[id] = state.mods[id] || { enabled: false, approvedHash: null, approvedSigned: false });
-// Approved in exactly this form: the same files and the same Verified state.
-const isApproved = (entry, info) => !!entry && !!info && entry.approvedHash === info.hash && entry.approvedSigned === !!info.verified;
+const entryFor = id => (state.mods[id] = state.mods[id] || { enabled: false, approvedHash: null, approvedSigned: false, approvedSigner: null });
+// The signer an approval was given for ('official', 'device' or null). An
+// entry written without one (mod-folder.js, older files) counts Verified as official.
+const approvedSignerOf = entry => (entry.approvedSigner !== undefined ? entry.approvedSigner : entry.approvedSigned ? 'official' : null);
+// Approved in exactly this form: the same files, the same Verified state and the same signer.
+const isApproved = (entry, info) => !!entry && !!info && entry.approvedHash === info.hash && entry.approvedSigned === !!info.verified
+  && approvedSignerOf(entry) === signerOf(info);
+
+// ---------------------------------------------------------------- removed by the mod index
+// Ids in the removed index (mod-index.js; set at start from the cached copy,
+// then from the fetched one): never installed (inspect, install, the index,
+// seeding) and never run, whatever is on disk.
+let removedIds = new Map();         // id -> { reason, date }
+function setRemoved(map) { removedIds = new Map(map || []); }
+const removedText = id => {
+  const r = removedIds.get(id);
+  return `it was removed from the mod index${r && r.reason ? ` (${r.reason})` : ''} and cannot be installed`;
+};
+// An id a system mod has: nothing else is installed in its place.
+const refuseSystem = id => {
+  if (systemBundled.has(id)) throw new ModError(`The id "${id}" belongs to a part of the app; it cannot be installed or removed.`);
+};
+const refuseRemoved = id => {
+  if (removedIds.has(id)) throw new ModError(`This mod ("${id}") was removed from the mod index${removedIds.get(id).reason ? `: ${removedIds.get(id).reason}` : ''}. It cannot be installed.`);
+};
 
 // ---------------------------------------------------------------- installed mods
 // id -> { id, dir, info (scriptmod-format describe()) or null, problem, world, scripts }
@@ -195,9 +271,10 @@ function readInstalled(id) {
   let info = null;
   let problem = null;
   try {
-    info = format.readFolder(dir, trustedKeys());
+    info = format.readFolder(dir, trustedKeys(), { deviceKeys: deviceKeys() });
     if (info.manifest.id !== id) problem = `Its manifest says id "${info.manifest.id}", but it is installed as "${id}".`;
     else if (info.signed && !info.verified) problem = 'Its signature does not match: it was changed after it was signed, or signed with another key.';
+    else if (info.signer === 'device' && !developerMode) problem = DEVICE_OFF[0].toUpperCase() + DEVICE_OFF.slice(1) + '.';
     else problem = format.gameCodeProblem(info) || syntaxProblem(info);
   } catch (err) {
     problem = err instanceof ModError ? err.message : `It could not be read: ${err.message}`;
@@ -272,10 +349,16 @@ function gameStopCode(id) {
 function gameCodeRuns(id) {
   const rec = installed.get(id);
   const m = manifestOf(rec);
+  // A system mod: always, without a switch or an approval.
+  if (isSystem(id)) return !!m && m.changesGameCode && !rec.problem;
   const entry = state.mods[id];
   return !!m && (m.changesGameCode || m.offKeys.length > 0) && !blockedBy(rec) && !!rec.info.verified
     && !!entry && entry.enabled && isApproved(entry, rec.info);
 }
+// The app's own services for particular official mods (photo-save.js for
+// screenshot-camera, far-buildings.js for far-terrain): only for the copy
+// signed with the official key, never one signed on this PC (developer mode).
+const officialGameCodeRuns = id => gameCodeRuns(id) && signerOf(installed.get(id).info) === 'official';
 // For mods.js: the patches of every mod whose game code runs, mods in id
 // order, each mod's patches in its own order. Each is { id, file, edits,
 // append?, mod, offKeys }.
@@ -317,20 +400,22 @@ function scriptsFor(id) {
   const rec = installed.get(id);
   if (!rec || !rec.info || !rec.info.manifest.main) return null;
   const { info } = rec;
-  if (!builtCache.has(info.hash)) {
+  const cacheKey = info.hash + (info.verified ? ':signed' : '');
+  if (!builtCache.has(cacheKey)) {
     const m = info.manifest;
-    builtCache.set(info.hash, runtime.build({
+    builtCache.set(cacheKey, runtime.build({
       id, name: m.name, signed: info.verified,
       main: info.scripts[m.main].toString('utf8'),
       worker: m.worker ? info.scripts[m.worker].toString('utf8') : null,
     }));
   }
-  return builtCache.get(info.hash);
+  return builtCache.get(cacheKey);
 }
 
 // Why an installed mod cannot run, or null.
 function blockedBy(rec) {
   if (!rec) return 'it is not installed';
+  if (removedIds.has(rec.id) && !isSystem(rec.id)) return removedText(rec.id);
   if (rec.problem || !rec.info) return rec.problem || 'it could not be read';
   if (!rec.info.signed && !state.allowUnsigned) return 'it is unsigned, and "Allow unsigned mods" is off';
   return null;
@@ -367,6 +452,22 @@ function scan() {
   }
   for (const id of [...installed.keys()]) if (!names.includes(id)) installed.delete(id);
   if (changed) saveState();
+}
+
+// ---------------------------------------------------------------- developer mode
+function setDeviceKey(store) { deviceKeyStore = store || null; }
+const getDeveloperMode = () => developerMode;
+// Called by main.js at start (before init) and whenever the setting
+// changes, and after a new key is made: every installed mod is read again,
+// so device-signed mods start or stop being trusted (and are switched off,
+// with the reason, when they stop).
+function setDeveloperMode(on) {
+  developerMode = on === true;
+  if (!modsApi) return;
+  ensureState();
+  scan();
+  for (const id of installed.keys()) updateGameCode(id);
+  emit();
 }
 
 function emit() {
@@ -408,11 +509,23 @@ function prepare() {
 // matching mods off when they are first put in.
 let bundled = [];
 let bundledIds = new Set();
+// id -> contentHash of the bundled copy, for the system mods among them.
+let systemBundled = new Map();
+// Whether id is a system mod: bundled as one (official key) and the
+// installed copy is exactly that bundled copy.
+function isSystem(id) {
+  const want = systemBundled.get(id);
+  const rec = want && installed.get(id);
+  return !!rec && !!rec.info && !rec.problem && rec.info.manifest.system === true && rec.info.verified && signerOf(rec.info) === 'official'
+    && modFolder.contentHash(rec.info) === want;
+}
+const SYSTEM_TEXT = 'It is part of the app: it is always on and cannot be switched off or deleted.';
 function seedBuiltins({ legacySettings = {}, dir = paths.builtinModsDir } = {}) {
   ensureState();
   const errors = [];
   bundled = modFolder.listBundled(dir, trustedKeys(), errors);
   bundledIds = new Set(bundled.map(b => b.id));
+  systemBundled = new Map(bundled.filter(modFolder.isSystem).map(b => [b.id, b.contentHash]));
   for (const e of errors) console.error('scriptmods: bundled mod not read:', e);
   const legacyOff = id => {
     const key = modFolder.LEGACY_SETTINGS[id];
@@ -421,7 +534,9 @@ function seedBuiltins({ legacySettings = {}, dir = paths.builtinModsDir } = {}) 
   let actions = [];
   try {
     fs.mkdirSync(modsRoot, { recursive: true });
-    actions = modFolder.seed({ bundled, modsDir: modsRoot, keys: trustedKeys(), state, legacyOff });
+    actions = modFolder.seed({ bundled, modsDir: modsRoot, keys: trustedKeys(), state, legacyOff, removed: new Set(removedIds.keys()) });
+    // An index mod deleted outside the app counts as deleted by the player.
+    for (const id of modFolder.noteMissingIndexed(state, modsRoot, bundledIds)) console.log(`scriptmods: ${id} (from the mod index) was deleted; it is not downloaded again on its own`);
   } catch (err) {
     console.error('scriptmods: could not put the bundled mods in the mods folder:', err.message);
   }
@@ -442,7 +557,9 @@ function init(options) {
   modsApi = options.mods;
   getGameContents = options.getGameContents || getGameContents;
   ensureState();
-  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys, dataFile, gameCodeRuns });
+  if (modsApi.setGameMods) modsApi.setGameMods({ activePatches, perfOffKeys, dataFile, gameCodeRuns, officialGameCodeRuns });
+  // Pending storage writes reach the disk before the app quits.
+  if (app && typeof app.on === 'function') app.on('will-quit', () => storage.flush());
   scan();
   require('./mod-broker.js').register({
     scriptmods: module.exports, getGameContents, isGamePage: modsApi.isGamePage,
@@ -456,7 +573,7 @@ function init(options) {
 }
 
 function summary(rec) {
-  const entry = state.mods[rec.id] || { enabled: false, approvedHash: null, approvedSigned: false };
+  const entry = state.mods[rec.id] || { enabled: false, approvedHash: null, approvedSigned: false, approvedSigner: null };
   const info = rec.info;
   const m = info ? info.manifest : null;
   const approved = isApproved(entry, info);
@@ -475,8 +592,11 @@ function summary(rec) {
     script: !!(m && m.main),
     builtin,
     modifiedBuiltin: builtinNote(rec.id),
+    fromIndex: !!state.indexed[rec.id] && !state.indexed[rec.id].deleted,
     signed: !!(info && info.signed),
     verified: !!(info && info.verified),
+    // 'official' (Verified) or 'device' (Signed on this device), else null.
+    signer: signerOf(info),
     enabled: entry.enabled,
     approved,
     needsApproval: !approved,
@@ -488,7 +608,8 @@ function summary(rec) {
     running: runs(rec.id) || (gameCodeRuns(rec.id) && gameOpen()),
   };
 }
-const list = () => [...installed.values()].sort((a, b) => a.id.localeCompare(b.id)).map(summary);
+// System mods are not listed (nor counted) anywhere the player sees mods.
+const list = () => [...installed.values()].filter(rec => !isSystem(rec.id)).sort((a, b) => a.id.localeCompare(b.id)).map(summary);
 
 // What would be installed from an .asciimod file:
 //   { id, name, version, author, description, signed, verified, network,
@@ -499,11 +620,14 @@ async function inspect(file) {
   let st;
   try { st = await fsp.stat(source); } catch { throw new ModError('The file could not be found.'); }
   if (!st.isFile()) throw new ModError('That is not a file.');
-  const info = await format.readPackage(source, trustedKeys());
+  const info = await format.readPackage(source, trustedKeys(), { deviceKeys: deviceKeys() });
   if (info.signed && !info.verified) throw new ModError('It carries a signature that does not match: it was changed after it was signed, or signed by someone else. It was not installed.');
+  if (info.signer === 'device' && !developerMode) throw new ModError('It was signed on this PC with its own signing key, which is trusted only while Developer mode is on (Recommended settings). It was not installed.');
   const gameCode = format.gameCodeProblem(info);
   if (gameCode) throw new ModError(`${gameCode} It was not installed.`);
   if (!modFolder.isUsableId(info.manifest.id)) throw new ModError(`The id "${info.manifest.id}" is kept for the mods folder's own files; it was not installed.`);
+  refuseRemoved(info.manifest.id);
+  refuseSystem(info.manifest.id);
   const problem = syntaxProblem(info);
   if (problem) throw new ModError(problem);
   const m = info.manifest;
@@ -511,7 +635,7 @@ async function inspect(file) {
   return {
     id: m.id, name: m.name, version: m.version, author: m.author, description: m.description,
     type: m.type, details: m.details, experimental: m.experimental, changesGameCode: m.changesGameCode, script: !!m.main,
-    signed: info.signed, verified: info.verified, network: m.network.slice(),
+    signed: info.signed, verified: info.verified, signer: signerOf(info), network: m.network.slice(),
     networkIgnored: !info.verified && m.network.length > 0, worker: !!m.worker,
     hash: info.hash, bytes: info.bytes, source, target, exists: fs.existsSync(target),
   };
@@ -530,8 +654,11 @@ async function renameRetry(from, to) {
 // Installs what inspect() saw. The file is read again and must be the same.
 async function install(plan) {
   if (!plan || !format.isModId(plan.id)) throw new ModError('Nothing to install.');
-  const info = await format.readPackage(plan.source, trustedKeys());
-  if (info.hash !== plan.hash || info.manifest.id !== plan.id || info.verified !== plan.verified) throw new ModError('The file changed after it was looked at; it was not installed.');
+  refuseRemoved(plan.id);
+  refuseSystem(plan.id);
+  const info = await format.readPackage(plan.source, trustedKeys(), { deviceKeys: deviceKeys() });
+  if (info.signer === 'device' && !developerMode) throw new ModError('Developer mode is off, so a mod signed on this PC is not installed.');
+  if (info.hash !== plan.hash || info.manifest.id !== plan.id || info.verified !== plan.verified || signerOf(info) !== plan.signer) throw new ModError('The file changed after it was looked at; it was not installed.');
   const gameCode = format.gameCodeProblem(info);
   if (gameCode) throw new ModError(`${gameCode} It was not installed.`);
   const target = path.join(modsRoot, plan.id);
@@ -545,8 +672,8 @@ async function install(plan) {
     await fsp.writeFile(path.join(temp, format.MANIFEST), info.manifestBytes, { flag: 'wx' });
     for (const [name, data] of Object.entries(info.scripts)) await fsp.writeFile(path.join(temp, name), data, { flag: 'wx' });
     if (info.signature) await fsp.writeFile(path.join(temp, format.SIGNATURE), info.signature + '\n', { flag: 'wx' });
-    const check = format.readFolder(temp, trustedKeys());
-    if (check.hash !== info.hash || check.verified !== info.verified) throw new ModError('The installed copy does not match the file; it was not installed.');
+    const check = format.readFolder(temp, trustedKeys(), { deviceKeys: deviceKeys() });
+    if (check.hash !== info.hash || check.verified !== info.verified || check.signer !== info.signer) throw new ModError('The installed copy does not match the file; it was not installed.');
     if (fs.existsSync(target)) { await renameRetry(target, backup); backedUp = true; }
     await renameRetry(temp, target);
   } catch (err) {
@@ -562,15 +689,19 @@ async function install(plan) {
   if (entry && entry.enabled && !isApproved(entry, info)) entry.enabled = false;
   // A bundled mod's id: the installed one is the player's now.
   if (state.builtins[plan.id]) state.builtins[plan.id].modified = true;
+  // An index mod's id: the player's file, not the index's copy (updates
+  // from the index replace only a Verified copy with a lower version).
+  if (state.indexed[plan.id]) delete state.indexed[plan.id];
   saveState();
   updateGameCode(plan.id);
   emit();
-  console.log(`scriptmods: installed ${plan.id} ${info.manifest.version} (${info.verified ? 'verified' : 'unsigned'})`);
+  console.log(`scriptmods: installed ${plan.id} ${info.manifest.version} (${signerOf(info) === 'device' ? 'signed on this device' : info.verified ? 'verified' : 'unsigned'})`);
   return { id: plan.id, replaced: backedUp, applies: appliesFor(plan.id) };
 }
 
 async function remove(id) {
   if (!format.isModId(id) || !installed.has(id)) return { ok: false, error: 'No script mod with that id is installed.' };
+  if (isSystem(id)) return { ok: false, error: SYSTEM_TEXT };
   const dir = path.join(modsRoot, id);
   if (path.dirname(dir) !== path.resolve(modsRoot)) return { ok: false, error: 'Bad id.' };
   const applies = appliesFor(id);
@@ -578,10 +709,13 @@ async function remove(id) {
   installed.delete(id);
   // A bundled mod the player removed is not put back at the next start.
   if (bundledIds.has(id) || state.builtins[id]) state.builtins[id] = { ...(state.builtins[id] || { seeded: null }), deleted: true, modified: false };
+  // One from the mod index likewise: not downloaded again on its own.
+  if (state.indexed[id]) state.indexed[id].deleted = true;
   saveState();
   updateGameCode(id);
   try { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
   catch (err) { emit(); return { ok: false, error: `The folder could not be removed: ${err.message}`, applies }; }
+  storage.deleteMod(id);            // its asciiwraps.storage data goes with it
   emit();
   console.log('scriptmods: removed', id);
   return { ok: true, applies };
@@ -590,6 +724,7 @@ async function remove(id) {
 async function setEnabled(id, on, { confirm = true, parent = null } = {}) {
   const rec = installed.get(id);
   if (!rec) return { ok: false, enabled: false, error: 'No script mod with that id is installed.' };
+  if (isSystem(id)) return { ok: false, enabled: true, error: SYSTEM_TEXT };
   const entry = entryFor(id);
   if (!on) {
     const was = entry.enabled;
@@ -600,24 +735,28 @@ async function setEnabled(id, on, { confirm = true, parent = null } = {}) {
     return { ok: true, enabled: false, applies: was ? appliesFor(id) : 'now' };
   }
   if (rec.problem || !rec.info) return { ok: false, enabled: false, error: rec.problem || 'It could not be read.' };
+  if (removedIds.has(id)) return { ok: false, enabled: false, error: 'It ' + removedText(id) + '.' };
   if (!rec.info.signed && !state.allowUnsigned) {
     return { ok: false, enabled: false, needsAllowUnsigned: true, error: 'It is unsigned. Turn on "Allow unsigned mods" first.' };
   }
   const approved = isApproved(entry, rec.info);
   if (!confirm && !approved) return { ok: false, enabled: false, needsApproval: true, error: 'It has to be approved first.' };
-  // A bundled mod as the app ships it was approved with the app.
-  const shipped = approved && bundledIds.has(id) && !builtinNote(id) && rec.info.verified;
+  // A bundled mod as the app ships it was approved with the app; a mod as
+  // the mod index installed it likewise.
+  const fromIndex = !!state.indexed[id] && !state.indexed[id].deleted && state.indexed[id].hash === modFolder.contentHash(rec.info);
+  const shipped = approved && (bundledIds.has(id) || fromIndex) && !builtinNote(id) && signerOf(rec.info) === 'official';
   if (confirm && !shipped) {
     const yes = await approvalDialog(parent, id);
     if (!yes) return { ok: false, enabled: entry.enabled, cancelled: true };
     entry.approvedHash = rec.info.hash;
     entry.approvedSigned = !!rec.info.verified;
+    entry.approvedSigner = signerOf(rec.info);
   }
   entry.enabled = true;
   saveState();
   updateGameCode(id);
   emit();
-  console.log(`scriptmods: ${id} switched on (${rec.info.verified ? 'verified' : 'unsigned'})`);
+  console.log(`scriptmods: ${id} switched on (${signerOf(rec.info) === 'device' ? 'signed on this device' : rec.info.verified ? 'verified' : 'unsigned'})`);
   return { ok: true, enabled: true, applies: appliesFor(id) };
 }
 
@@ -640,7 +779,7 @@ async function setAllowUnsigned(on, parent = null) {
       '',
       'An unsigned mod you switch on runs inside the game page. It can read and change what the page shows, '
         + 'and it could click or type in the game for you.',
-      'It never gets network access: the app refuses every network request from an unsigned mod.',
+      'It can reach nothing online but the game\'s public API (https://asciilands.io/api/v1/public/, read only); the app refuses every other network request from an unsigned mod.',
       '',
       'Each unsigned mod still has to be approved on its own before it runs.',
     ].join('\n'),
@@ -668,19 +807,20 @@ function showBox(parent, options) {
 }
 const asks = ({ worker, network, verified, script = true, changesGameCode = false }) => {
   const lines = [];
-  if (changesGameCode) lines.push('- change the game\'s own code and page as they load (only Verified mods may)');
+  if (changesGameCode) lines.push('- change the game\'s own code and page as they load (only Verified or device-signed mods may)');
   if (!script) return lines.join('\n') || '- nothing';
   lines.push(
-    '- read your region, position and the theme in use (read-only)',
+    '- read your region, position, the theme in use, the world time, the camera view, whether you are indoors or in the menu, and the window size (read-only)',
     '- add its own display over the game',
+    '- keep its own saved data on this PC (up to 256 KB, deleted with the mod)',
   );
   if (worker) lines.push('- run a background worker');
   if (verified) {
     lines.push(network.length
-      ? `- connect to these addresses, and no others:\n    ${network.join('\n    ')}`
-      : '- no network access');
+      ? `- connect to these addresses, and no others but the game's public API (read only):\n    ${network.join('\n    ')}`
+      : '- no network access but the game\'s public API (read only)');
   } else {
-    lines.push('- no network access (unsigned mods never get any)');
+    lines.push('- no network access but the game\'s public API (read only; unsigned mods get nothing else)');
     if (network.length) lines.push(`  It lists network addresses, which are ignored because it is unsigned:\n    ${network.join('\n    ')}`);
   }
   return lines.join('\n');
@@ -697,7 +837,9 @@ async function approvalDialog(parent, id) {
     title: 'Script mod',
     message: `Turn on "${s.name}"?`,
     detail: [
-      `${head}\nVerified: signed with the Asciiwraps mod key.`,
+      s.signer === 'device'
+        ? `${head}\nSigned on this device: signed with this PC's own signing key (Developer mode), not checked by anyone else.`
+        : `${head}\nVerified: signed with the Asciiwraps mod key.`,
       s.description && `\n${s.description}`,
       `\nIt can:\n${asks(s)}`,
       s.script
@@ -734,7 +876,8 @@ async function confirmInstall(parent, plan) {
     `Name: ${plan.name}`,
     `Version: ${plan.version}`,
     `Author: ${plan.author}`,
-    plan.verified ? 'Verified: signed with the Asciiwraps mod key.' : 'Unsigned: nobody has checked this mod.',
+    plan.signer === 'device' ? 'Signed on this device: signed with this PC\'s own signing key (Developer mode). It runs only on this PC.'
+      : plan.verified ? 'Verified: signed with the Asciiwraps mod key.' : 'Unsigned: nobody has checked this mod.',
     plan.description && `\n${plan.description}`,
     `\nIf you turn it on, it can:\n${asks(plan)}`,
     `\nInstalls to: ${plan.target}`,
@@ -795,9 +938,65 @@ function installablePath(p) {
   try { return fs.statSync(p).isFile(); } catch { return false; }
 }
 
+// ---------------------------------------------------------------- for the mod index (mod-index.js "host")
+// What is installed, as the index compares it: { id: { name, version,
+// verified, modified } }. modified: a bundled mod the player changed, or a
+// copy that is not the index's own (the player's file), which updates leave alone.
+function indexInstalled() {
+  const out = {};
+  for (const rec of installed.values()) {
+    const m = manifestOf(rec);
+    const ix = state.indexed[rec.id];
+    const b = state.builtins[rec.id];
+    const hash = rec.info ? modFolder.contentHash(rec.info) : null;
+    const mine = !!ix && !ix.deleted && ix.hash === hash;
+    // Bundled now, or bundled by an older release and unchanged since (far-terrain, screenshot-camera,
+    // which releases do not bundle: they then update from the index).
+    const asShipped = (bundledIds.has(rec.id) && !builtinNote(rec.id)) || (!!b && !b.deleted && !b.modified && b.seeded === hash);
+    // A system mod: installed, never updated or removed by the index (mod-index.js plan).
+    if (isSystem(rec.id)) { out[rec.id] = { name: m.name, version: m.version, verified: true, modified: true, system: true }; continue; }
+    out[rec.id] = {
+      // Only the official key counts here: a mod signed on this PC is the player's own.
+      name: m ? m.name : rec.id, version: m ? m.version : '', verified: signerOf(rec.info) === 'official',
+      modified: !(mine || asShipped),
+    };
+  }
+  return out;
+}
+const indexDeclined = id => modFolder.isDeclined(state, id);
+async function installFromIndex(info, fromDir) {
+  ensureState();
+  refuseSystem(info.manifest.id);
+  refuseRemoved(info.manifest.id);
+  const id = info.manifest.id;
+  const applies = installed.has(id) ? appliesFor(id) : 'reload';
+  modFolder.installFromIndex({ info, fromDir, modsDir: modsRoot, state, keys: trustedKeys() });
+  saveState();
+  register(readInstalled(id));
+  updateGameCode(id);
+  emit();
+  console.log(`scriptmods: ${id} ${info.manifest.version} installed from the mod index`);
+  return { id, applies };
+}
+async function removeForIndex(id) {
+  ensureState();
+  refuseSystem(id);
+  const applies = installed.has(id) ? appliesFor(id) : 'now';
+  delete state.mods[id];
+  installed.delete(id);
+  modFolder.removeForIndex({ id, modsDir: modsRoot, state });
+  storage.deleteMod(id);
+  saveState();
+  updateGameCode(id);
+  emit();
+  return { ok: true, applies };
+}
+
 module.exports = {
+  indexInstalled, indexDeclined, installFromIndex, removeForIndex, setRemoved,
+  setDeviceKey, setDeveloperMode, getDeveloperMode,
   prepare, seedBuiltins, init, list, inspect, install, remove, setEnabled, getAllowUnsigned, setAllowUnsigned, onChange,
   confirmInstall, approvalDialog,
   preloadArgument, runnable, anyRunning, themeChanged, installablePath, trustedKeys, ModError, EXTENSION,
-  activePatches, perfOffKeys, dataFile, gameCodeRuns, modsDir: modsRoot,
+  activePatches, perfOffKeys, dataFile, gameCodeRuns, officialGameCodeRuns, isSystem, modsDir: modsRoot, storageCall, storage,
 };

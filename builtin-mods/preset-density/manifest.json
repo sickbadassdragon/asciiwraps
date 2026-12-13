@@ -2,13 +2,12 @@
   "format": 2,
   "id": "preset-density",
   "name": "Optimization Mod #23",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Draws fewer pixels: the High and Ultra presets no longer raise Glyph density.",
   "details": "High and Ultra otherwise draw 2.25 to 4 times as many cells, all on the CPU; the presets still set everything else, and you can raise density by hand. Evidence: checked in the game's code; the CPU saving is an estimate. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "presetDensity",
   "patches": "patches.json"
 }

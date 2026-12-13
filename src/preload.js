@@ -1,6 +1,6 @@
 'use strict';
 /* The main window's preload. It runs in its own isolated world before the
-   page's scripts; the page cannot see or call it. Three jobs, nothing else:
+   page's scripts; the page cannot see or call it. Six jobs, nothing else:
 
    1. The app's own Ctrl+Shift shortcuts. Its listener on the window is the
       first to see a key press. A press of exactly Ctrl+Shift+<one of the
@@ -22,16 +22,34 @@
       name, and the game's own world gets nothing. The mod's prelude takes
       it and deletes the global. Every call goes to the app's broker
       (mod-broker.js), which checks the mod, its signature and the address
-      again; a mod that is off, unapproved or unsigned gets an error.
+      again; a mod that is off, unapproved or unsigned gets an error
+      (storage, asciimod:storage, is for every mod that runs, signed or not).
       The global is a function that gives the bridge once, to the prelude,
       and null after that.
 
-   4. Photos from far-terrain's camera (builtin-mods/far-terrain/CAMERA.md):
+   4. Photos from the screenshot-camera mod
+      (builtin-mods/screenshot-camera/CAMERA.md):
       on the game page only, window.__asciiwrapsPhoto.save(bytes) in the
       page's main world (the mod's page script runs there) hands PNG bytes to
       the app's one photo channel (photo-save.js), which checks the sender,
-      that far-terrain runs and that the bytes are a whole PNG, and writes it
-      into Pictures\Asciilands under a name of its own. Nothing else. */
+      that screenshot-camera runs and that the bytes are a whole PNG, and writes it
+      into Pictures\Asciilands under a name of its own. Nothing else.
+
+   5. The screenshot camera's keys (screenshot-camera 1.1.0). While the camera
+      is up its keys are its own, even those bound to the game's world
+      controls, which may see a key before the camera does. The mod's page
+      script lists them in the data-asciiwraps-camera-keys attribute of the
+      page's root element (only while the camera is up). A listed key with no
+      Ctrl, Alt or Meta held, outside a text field, is kept from the page here,
+      with its release, and handed back to the page as an
+      asciiwraps-camera-key event on the document (the code and whether it
+      repeats in the data-asciiwraps-camera-key attribute). Only key codes
+      (letters and digits) are taken from the page; nothing goes to the app.
+
+   6. The app's version: on the game page only, window.__asciiwrapsVersion
+      (a read-only string such as "1.3.0", from --asciiwraps-version=), which
+      the asciiwraps-report system mod adds to the user agent line of
+      /fpsreport. Nothing else reads it, and it opens nothing. */
 const { ipcRenderer, webUtils, contextBridge } = require('electron');
 
 // ---------------------------------------------------------------- shortcuts
@@ -67,6 +85,34 @@ window.addEventListener('keyup', event => {
 
 window.addEventListener('blur', () => held.clear());
 
+// ---------------------------------------------------------------- the screenshot camera's keys
+const cameraHeld = new Set();       // codes of camera presses kept from the page, until released
+const cameraKeys = () => {
+  const el = document.documentElement;
+  const v = el ? el.getAttribute('data-asciiwraps-camera-keys') : null;
+  return v ? v.split(' ').filter(k => /^[A-Za-z0-9]{1,24}$/.test(k)) : [];
+};
+window.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.altKey || event.metaKey || !event.isTrusted) return;
+  const code = String(event.code || '');
+  if (!code || !cameraKeys().includes(code)) return;
+  const t = event.target;
+  if (t && t.closest && t.closest('input,select,textarea,[contenteditable="true"]')) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  cameraHeld.add(code);
+  const el = document.documentElement;
+  el.setAttribute('data-asciiwraps-camera-key', code + ' ' + (event.repeat ? 1 : 0));
+  document.dispatchEvent(new Event('asciiwraps-camera-key'));
+}, true);
+window.addEventListener('keyup', event => {
+  if (!cameraHeld.has(event.code)) return;
+  cameraHeld.delete(event.code);
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+window.addEventListener('blur', () => cameraHeld.clear());
+
 // ---------------------------------------------------------------- dropped files
 const carriesFiles = event => {
   const types = event.dataTransfer && event.dataTransfer.types;
@@ -99,13 +145,25 @@ window.addEventListener('drop', event => {
 }, true);
 
 // ---------------------------------------------------------------- photos
-// far-terrain's camera saves its photos through the app (photo-save.js checks everything again).
+// The screenshot-camera mod saves its photos through the app (photo-save.js checks everything again,
+// including that screenshot-camera's game code runs).
 if (/^https:\/\/(www\.)?asciilands\.io\/play(?:[/?#]|$)/.test(location.href)) {
   try {
     contextBridge.exposeInMainWorld('__asciiwrapsPhoto', Object.freeze({
       save: bytes => (bytes instanceof Uint8Array ? ipcRenderer.invoke('asciiwraps:save-photo', bytes) : Promise.resolve({ error: 'not bytes' })),
     }));
   } catch (err) { console.error('photo bridge failed:', err && err.message); }
+}
+
+// ---------------------------------------------------------------- the app's version
+// For the asciiwraps-report system mod's /fpsreport line (job 6 above).
+{
+  const versionArg = (process.argv || []).find(a => a.startsWith('--asciiwraps-version='));
+  const version = versionArg ? versionArg.slice('--asciiwraps-version='.length) : '';
+  if (/^[0-9A-Za-z.+-]{1,32}$/.test(version) && /^https:\/\/(www\.)?asciilands\.io\/play(?:[/?#]|$)/.test(location.href)) {
+    try { contextBridge.exposeInMainWorld('__asciiwrapsVersion', version); }
+    catch (err) { console.error('version for the game page failed:', err && err.message); }
+  }
 }
 
 // ---------------------------------------------------------------- script mod bridge
@@ -132,6 +190,8 @@ const bridgeFor = modId => ({
     socketListeners.get(modId).add(fn);
   },
   theme: () => ipcRenderer.invoke('asciimod:theme'),
+  // asciiwraps.storage: op is get, set, remove, keys or clear; json is the value as JSON text (set).
+  storage: (op, key, json) => ipcRenderer.invoke('asciimod:storage', modId, String(op), typeof key === 'string' ? key : undefined, typeof json === 'string' ? json : undefined),
   onTheme: fn => { if (typeof fn === 'function') themeListeners.add(fn); },
 });
 for (const entry of Array.isArray(modList) ? modList.slice(0, 64) : []) {

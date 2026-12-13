@@ -17,7 +17,9 @@
    (scripts/mod-signing.js). It is never printed or copied anywhere. The app trusts only the public key in
    src/mod-signing-key.js (and, run from source, a test key named by
    ASCIIWRAPS_TEST_MOD_PUBKEY), so a mod signed with another key installs
-   only where that key is trusted.
+   only where that key is trusted. A PC's own key (Configure > Developer >
+   Copy signing key, developer mode) works here too: the mod then runs only
+   on that PC, while developer mode is on there.
 
    scripts\ is not part of the released app. */
 const fs = require('fs');
@@ -67,7 +69,9 @@ async function main() {
   console.log(`  approval hash: ${back.hash}`);
   console.log(official
     ? '  signed with the official key (src/mod-signing-key.js): it shows as Verified in every build'
-    : '  NOT signed with the official key: it shows as Verified only where this key is trusted (a test key, run from source)');
+    : '  signed with a device key, not the official one: if this is the key from Configure > Developer > Copy signing key,\n'
+      + '  it runs only on the PC that key came from, while Developer mode is on there ("Signed on this device").\n'
+      + '  (A test key named by ASCIIWRAPS_TEST_MOD_PUBKEY, run from source, shows it as Verified.)');
 }
 
 main().catch(err => fail(err && err.stack || String(err)));

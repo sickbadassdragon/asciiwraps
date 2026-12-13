@@ -2,13 +2,12 @@
   "format": 2,
   "id": "effect-overlay",
   "name": "Optimization Mod #3",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "The effect overlay is redrawn and uploaded only when something on it changed.",
   "details": "Fires, sky treasures and the target lock made the full-screen overlay redraw every frame, even with nothing to show; the game's own code puts that at about 5 ms a frame in Firefox at 2560x1314. Evidence: checked in the game's code. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "effectOverlay",
   "patches": "patches.json"
 }

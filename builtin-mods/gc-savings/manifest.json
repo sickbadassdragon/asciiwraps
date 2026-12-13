@@ -2,13 +2,12 @@
   "format": 2,
   "id": "gc-savings",
   "name": "Optimization Mod #21",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Less garbage from the frame-rate telemetry and the mesh pass.",
   "details": "Reuses one buffer instead of making new arrays every frame. The gain is small: garbage collection already took about 0.3% of frame time. Evidence: partly measured offline. Not yet measured in the world. Nothing that is sent to the game's server changes.",
   "defaultEnabled": true,
-  "experimental": true,
   "offKey": "gcSavings",
   "patches": "patches.json"
 }

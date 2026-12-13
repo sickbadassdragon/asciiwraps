@@ -1,0 +1,78 @@
+[
+  {
+    "id": "screenshot-camera-view",
+    "file": "browserlands/camera-lab.js",
+    "edits": [
+      {
+        "find": "  let mode=0, tilt=30, tiltChosen=false, panel, mask, cleanPhoto=true, cleanPlay=false, held=new Set(), dragging=false, last=0, zone='';",
+        "replace": "  let mode=0, tilt=30, tiltChosen=false, panel, mask, cleanPhoto=true, cleanPlay=false, held=new Set(), dragging=false, last=0, zone='';\n  // asciiwraps screenshot-camera: the camera is the telescope (mode 1) with a rectangular view (corner marks, not the\n  // oval). Drawn: the shape the mask has now. Hold: when a photo began (0: none); a reset waits for it (20 s at most).\n  let asciiwrapsRect=false,asciiwrapsDrawn=false,asciiwrapsHold=0,asciiwrapsPending=false;\n  const asciiwrapsCorner=(x,y,cols,rows)=>{\n    const dx=x<cols/2?x:cols-1-x,dy=y<rows/2?y:rows-1-y,ax=Math.max(3,Math.round(cols*.05)),ay=Math.max(2,Math.round(rows*.07));\n    if(dx===1&&dy===1)return['scope-rim','+'];\n    if(dy===1&&dx>1&&dx<=ax)return['scope-rim','-'];\n    if(dx===1&&dy>1&&dy<=ay)return['scope-rim','|'];\n    return['scope-clear',' '];\n  };\n  // 1.1.0: the camera in the free camera (mode 2, F9) is that mode with its key list and HUD hidden (Free); zoom: the\n  // camera's zoom in the telescope's mode (in mode 2 the free camera's own); up: the camera is up, in either.\n  let asciiwrapsFree=false,asciiwrapsZoom=1,asciiwrapsFreePending=false;\n  const asciiwrapsUp=()=>(mode===1&&asciiwrapsRect)||(mode===2&&asciiwrapsFree);"
+      },
+      {
+        "find": "  function frame(){\n    if(!mask)return;",
+        "replace": "  function frame(){\n    if(!mask)return;\n    asciiwrapsDrawn=asciiwrapsRect;"
+      },
+      {
+        "find": "        const radius=Math.hypot((x+.5-cols/2)/(cols*.49),(y+.5-rows/2)/(rows*.49));",
+        "replace": "        if(asciiwrapsRect){const c=asciiwrapsCorner(x,y,cols,rows);if(c[0]!==previous){flush();previous=c[0];}run+=c[1];continue;}\n        const radius=Math.hypot((x+.5-cols/2)/(cols*.49),(y+.5-rows/2)/(rows*.49));"
+      },
+      {
+        "find": "    if(mask)mask.hidden=mode!==1;",
+        "replace": "    if(mask)mask.hidden=mode!==1;\n    // asciiwraps screenshot-camera: the camera's hint (page.js) shows with its view.\n    if(window.__asciiwrapsCamera&&!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.screenshotCamera)))try{window.__asciiwrapsCamera.shown(asciiwrapsUp());}catch{}"
+      },
+      {
+        "find": "    mode=next;window.akCameraInspect=!!mode;",
+        "replace": "    // asciiwraps screenshot-camera: the rectangle only while the camera is up; the mask redrawn when the shape changes.\n    // Any change of mode puts the camera's zoom back (the engine's zoom resets natively, AK_SetCameraExperiment).\n    if(next!==1)asciiwrapsRect=false;if(next!==2){asciiwrapsFree=false;asciiwrapsFreePending=false;}asciiwrapsZoom=1;\n    if(next===1&&asciiwrapsDrawn!==asciiwrapsRect)frame();\n    mode=next;window.akCameraInspect=!!mode;"
+      },
+      {
+        "find": "  function reset() {if(mode)setMode(0);}",
+        "replace": "  function reset() {if(mode&&asciiwrapsHold&&performance.now()-asciiwrapsHold<20000){asciiwrapsPending=true;return;}if(mode)setMode(0);}"
+      },
+      {
+        "find": "    if(mode===1&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}",
+        "replace": "    // asciiwraps screenshot-camera (1.2.0, held): letting go of the camera's key puts it away (the game's Controls row\n    // does too when it sees the release first; a second camera(false) does nothing).\n    if(asciiwrapsUp()&&window.__asciiwrapsCamera&&!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.screenshotCamera))&&e.code===(window.BrowserlandsBindings?.binding('asciiwrapsCamera')||'F7')){stopEvent(e);window.BrowserlandsCameraLab.camera(false);return;}\n    if(mode===1&&!asciiwrapsRect&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}"
+      },
+      {
+        "find": "    if(mode && (e.code==='Escape'||e.code==='Tab')){stopEvent(e);swallowUp=e.code;if(!e.repeat)reset();return;}",
+        "replace": "    if(mode && (e.code==='Escape'||e.code==='Tab')){stopEvent(e);swallowUp=e.code;if(!e.repeat)reset();return;}\n    // asciiwraps screenshot-camera (1.1.0: first, before F8, F9, F10 and the free camera's keys): in any camera mode the\n    // camera's key (F7, held since 1.2.0) brings the camera up; with the camera up its photo, scale and (not in the free\n    // camera, 1.2.0) zoom keys are its own (page.js reads their Controls bindings), whatever else uses them. Esc and Tab\n    // still leave, as above.\n    if(mode&&window.__asciiwrapsCamera&&!(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.screenshotCamera))){let k=false;try{k=window.__asciiwrapsCamera.key(e,asciiwrapsUp(),mode===2);}catch{}if(k){stopEvent(e);return;}}"
+      },
+      {
+        "find": "    keysPanel.hidden=mode!==2||!photo.keys;",
+        "replace": "    keysPanel.hidden=mode!==2||!photo.keys||asciiwrapsFree;"
+      },
+      {
+        "find": "    document.body.classList.toggle('camera-capture',cleanPlay||mode===1||(mode===2&&cleanPhoto));",
+        "replace": "    document.body.classList.toggle('camera-capture',cleanPlay||mode===1||(mode===2&&(cleanPhoto||asciiwrapsFree)));"
+      },
+      {
+        "find": "    scout(on){if(on&&ready()&&!mode){setMode(1);captureScoutPointer();}else if(!on&&mode===1)reset();},",
+        "replace": "    scout(on){if(on&&ready()&&!mode){setMode(1);captureScoutPointer();}else if(!on&&mode===1&&!asciiwrapsRect)reset();},\n    // asciiwraps screenshot-camera: the camera, as scout() with the rectangle; hold(true) while a photo is taken.\n    // Held (1.2.0; 1.1.0 toggled): up from play (the telescope's mode with the rectangle), from the telescope (its oval\n    // becomes the rectangle; letting go of F8 then leaves it up) or from the free camera (its key list and HUD hidden, it\n    // stays free). Down: back to play, or in the free camera back to it as it was; a photo being taken delays it (20 s\n    // at most: reset() waits, and in the free camera hold(false) finishes it).\n    camera(on){if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.screenshotCamera)))return;\n      if(on){if(asciiwrapsUp()||!ready())return;\n        if(!mode){asciiwrapsRect=true;setMode(1);if(mode!==1)asciiwrapsRect=false;else captureScoutPointer();}\n        else if(mode===1){asciiwrapsRect=true;frame();presentation();}\n        else if(mode===2){asciiwrapsFree=true;presentation();}\n      }else if(asciiwrapsUp()){\n        if(mode===2){if(asciiwrapsHold&&performance.now()-asciiwrapsHold<20000)asciiwrapsFreePending=true;else{asciiwrapsFree=false;presentation();}}else reset();\n      }},\n    cameraUp:()=>asciiwrapsUp(),\n    cameraView:()=>asciiwrapsUp()?(mode===2?'free':'telescope'):'',\n    // The camera's zoom (times the view's own, 0.25 to 4; the engine's photo zoom scale, as the free camera's wheel):\n    // only with the camera up in the telescope's mode (1.2.0: none in the free camera, which keeps its own wheel zoom).\n    zoom(z){if(!(mode===1&&asciiwrapsRect))return 0;z=Math.max(.25,Math.min(4,+z||1));call('AK_SetPhotoZoomScale',[z]);asciiwrapsZoom=z;return z;},\n    zoomNow:()=>mode===1&&asciiwrapsRect?asciiwrapsZoom:0,\n    hold(on){asciiwrapsHold=on?performance.now()||1:0;if(!on&&asciiwrapsPending){asciiwrapsPending=false;asciiwrapsFreePending=false;reset();}\n      if(!on&&asciiwrapsFreePending){asciiwrapsFreePending=false;if(mode===2&&asciiwrapsFree){asciiwrapsFree=false;presentation();}}},"
+      }
+    ]
+  },
+  {
+    "id": "screenshot-camera-checks",
+    "file": "browserlands/gpu-renderer.js",
+    "edits": [
+      {
+        "find": "  // Slow readback: time one window with the mesh pass, then one without.\n  function startMeshTrial() {",
+        "replace": "  // asciiwraps screenshot-camera: a photo is being taken (page.js, from raising the density to putting it back): its\n  // frames start no slow-readback trial, count in none, set a running trial aside, and no misdraw check uses them.\n  function asciiwrapsPhotoBusy() {\n    return typeof window !== 'undefined' && window.__asciiwrapsCameraBusy === true && !(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.screenshotCamera));\n  }\n  // Photos begun so far (a misdraw check asked for before one and read after it is dropped).\n  function asciiwrapsPhotoCount() {\n    return typeof window !== 'undefined' ? window.__asciiwrapsCameraShots | 0 : 0;\n  }\n  // Slow readback: time one window with the mesh pass, then one without.\n  function startMeshTrial() {"
+      },
+      {
+        "find": "    else if (!choice && !meshProven && !meshTrial && guard.add(readMs)) startMeshTrial();",
+        "replace": "    else if (!asciiwrapsPhotoBusy() && !choice && !meshProven && !meshTrial && guard.add(readMs)) startMeshTrial();"
+      },
+      {
+        "find": "      sync(); return;\n    }\n    const fps = trial.rate.add(now);",
+        "replace": "      sync(); return;\n    }\n    // asciiwraps screenshot-camera: a photo was taken during the trial (slow frames on purpose): no verdict, the pass back on.\n    if (asciiwrapsPhotoBusy()) {\n      meshTrial = null; if (failed === 'mesh-trial') failed = '';\n      console.info('[debug] gpu renderer trial set aside: a photo was taken (asciiwraps screenshot-camera)');\n      sync(); return;\n    }\n    const fps = trial.rate.add(now);"
+      },
+      {
+        "find": "    Module._AK_GpuParityRequest(1);",
+        "replace": "    // asciiwraps screenshot-camera: no misdraw check while a photo is taken (again 5 s later).\n    if (asciiwrapsPhotoBusy()) { setTimeout(checkTerrain, 5000); return; }\n    const asciiwrapsShots = asciiwrapsPhotoCount();\n    Module._AK_GpuParityRequest(1);"
+      },
+      {
+        "find": "      const cells = stat(0), edge = stat(2), other = stat(3);",
+        "replace": "      // asciiwraps screenshot-camera: a photo was taken since the check was asked for: dropped, again 5 s later.\n      if (asciiwrapsPhotoBusy() || asciiwrapsPhotoCount() !== asciiwrapsShots) { setTimeout(checkTerrain, 5000); return; }\n      const cells = stat(0), edge = stat(2), other = stat(3);"
+      }
+    ]
+  }
+]

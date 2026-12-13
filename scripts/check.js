@@ -16,12 +16,20 @@
    the far buildings tests (scripts/far-buildings-tests.js: far-terrain's
    bake of the wiki's map feed and its fetch schedule and cache, with a
    mocked fetch), the far terrain tests (scripts/far-terrain-tests.js:
-   far-terrain's camera, from a tree in the pass or from the camera's own
-   values when there is none), the recommended settings tests
+   far-terrain's camera model, from a tree in the pass or from the camera's own
+   values when there is none; the Screenshot camera mod and its contract
+   with far-terrain), the recommended settings tests
    (scripts/recommend-tests.js: the preset, glyph density and resolution
-   rules, and the GPU type) and the uninstaller tests
+   rules, and the GPU type), the uninstaller tests
    (scripts/uninstall-tests.js: checkTarget's refusals, shipped-files.json
-   and the .bat text). */
+   and the .bat text), the mod index's signatures (index\mods.json and
+   removed.json must verify with the app's key) and the mod index tests
+   (scripts/mod-index-tests.js: signatures, sequences, removals, auto-update,
+   hashes, hosts, offline, packages; mocked fetch), and the developer mode
+   tests (scripts/device-signing-tests.js: this PC's own signing key, its
+   trust only in developer mode and never for bundled mods or the mod
+   index, the approval's signer, per-mod storage and the state feed's
+   extra fields). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -71,6 +79,21 @@ try {
   else console.log(`bundled mods: ${mods} up to date${warnings.length ? ' (unsigned allowed)' : ' and signed'}`);
 }
 
+// The mod index (index\): both files signed with the app's key.
+{
+  const modIndex = require('../src/mod-index.js');
+  const { PUBLIC_KEY_PEM } = require('../src/mod-signing-key.js');
+  const problems = [];
+  for (const [kind, file] of Object.entries(modIndex.KINDS)) {
+    const full = path.join(ROOT, 'index', file);
+    try { modIndex.parseIndex(kind, fs.readFileSync(full), fs.readFileSync(full + '.sig', 'utf8'), [PUBLIC_KEY_PEM]); }
+    catch (err) { problems.push(`index/${file}: ${err.code === 'ENOENT' ? 'missing (or its .sig is): run node scripts/build-index.js' : err.message}`); }
+  }
+  for (const p of problems) console.error('FAIL mod index: ' + p);
+  if (problems.length) failed++;
+  else console.log('mod index: index/mods.json and index/removed.json signed');
+}
+
 (async () => {
   const install = await require('./install-tests.js').run();
   console.log(`install tests: ${install.passed} passed, ${install.failed} failed`);
@@ -78,7 +101,7 @@ try {
   console.log(`recolour tests: ${recolour.passed} passed, ${recolour.failed} failed`);
   const scriptMods = await require('./scriptmod-tests.js').run();
   console.log(`script mod tests: ${scriptMods.passed} passed, ${scriptMods.failed} failed`);
-  const builtins = require('./builtin-mods-tests.js').run();
+  const builtins = await require('./builtin-mods-tests.js').run();
   for (const s of builtins.skipped) console.log('bundled mods tests: skipped ' + s);
   console.log(`bundled mods tests: ${builtins.passed} passed, ${builtins.failed} failed`);
   const recommended = require('./recommend-tests.js').run();
@@ -92,7 +115,13 @@ try {
   const google = require('./google-signin-tests.js').run();
   for (const s of google.skipped) console.log('google sign-in tests: skipped ' + s);
   console.log(`google sign-in tests: ${google.passed} passed, ${google.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || farTerrain.failed || google.failed ? 1 : 0);
+  const publicApi = await require('./public-api-tests.js').run();
+  console.log(`public API tests: ${publicApi.passed} passed, ${publicApi.failed} failed`);
+  const index = await require('./mod-index-tests.js').run();
+  console.log(`mod index tests: ${index.passed} passed, ${index.failed} failed`);
+  const device = await require('./device-signing-tests.js').run();
+  console.log(`developer mode, storage and state tests: ${device.passed} passed, ${device.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || farTerrain.failed || google.failed || publicApi.failed || index.failed || device.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);

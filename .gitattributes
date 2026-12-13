@@ -10,3 +10,6 @@
 *.ogg binary
 # Signed bundled mods: bytes must stay exactly as signed, so no line-ending conversion.
 builtin-mods/** -text
+
+# The mod index (index/mods.json, removed.json and their .sig): signed over their exact bytes.
+index/** -text

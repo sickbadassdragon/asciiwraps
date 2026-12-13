@@ -12,7 +12,8 @@
           WebTransport, window.open, Cache.add/addAll and service worker
           registration in this world with functions that throw
         - defines the one object a mod gets, asciiwraps:
-            state.get()            a frozen copy of { inWorld, region, x, y, theme }
+            state.get()            a frozen copy of { inWorld, region, x, y, theme,
+                                   worldTime, dayPeriod, camera, indoors, menuOpen, viewport }
             state.subscribe(fn)    fn(copy) on every change; returns an unsubscribe function
             net.fetch(url, { method, headers, body })
                                    -> { status, statusText, headers, text }
@@ -21,6 +22,9 @@
                                    (both: signed mods only, and only to the
                                    addresses their signed manifest lists; the
                                    app's broker decides, see mod-broker.js)
+            storage.get(key) / set(key, value) / remove(key) / keys() / clear()
+                                   the mod's own saved data (mod-storage.js,
+                                   through the broker), every mod, signed or not
             worker()               starts the mod's worker file (manifest
                                    "worker") and returns the Worker
             ui.panel()             a new element on the page with a closed
@@ -33,7 +37,15 @@
    that removes the same network functions inside the worker, then the
    worker file. Its asciiwraps.net posts each request over a private
    MessageChannel to the mod's world, which sends it through the same bridge
-   to the same broker.
+   to the same broker; its asciiwraps.storage goes the same way, to the
+   same storage as the main script's.
+
+   The state feed reads only what the player can see on screen: the
+   position readout's attribute (position-reader.js, the game's own world),
+   the same reader's data-asciiwraps-view attribute (camera view, interior
+   view), the world clock the game shows (#zone-clock), whether the game's
+   menu is open (body.game-menu-open) and the window's size. Nothing about
+   other players, and no health, inventory or other stats.
 
    LIMITS (why unsigned mods need the player's explicit approval):
    an isolated world has its own JavaScript globals but shares the page's
@@ -104,28 +116,59 @@ function prelude(config) {
 
   // ------------------------------------------------------------ state feed
   const ATTR = 'data-position-readout';
+  const VIEW_ATTR = 'data-asciiwraps-view';
+  const CAMERAS = ['play', 'telescope', 'freecam'];
+  const PERIODS = ['Day', 'Dawn', 'Dusk', 'Night'];
   let theme = null;
   let last = null;
   const listeners = new Set();
+  const readJson = name => { try { return JSON.parse(root.getAttribute(name) || 'null'); } catch { return null; } };
+  // The world clock as the game shows it between the region name and the
+  // compass (a sun or moon glyph and "14:05", its title "Day, world time"), or nulls while hidden.
+  function clock() {
+    const node = doc.getElementById('zone-clock');
+    if (!node || node.hidden) return { worldTime: null, dayPeriod: null };
+    const m = /(\d{2}):(\d{2})/.exec(node.textContent || '');
+    const p = /^(\w+)/.exec(node.title || '');
+    return { worldTime: m ? m[1] + ':' + m[2] : null, dayPeriod: p && PERIODS.includes(p[1]) ? p[1] : null };
+  }
   function snapshot() {
-    let pos = null;
-    try { pos = JSON.parse(root.getAttribute(ATTR) || 'null'); } catch { pos = null; }
+    const pos = readJson(ATTR);
     const inWorld = !!pos && typeof pos === 'object';
+    const view = readJson(VIEW_ATTR);
+    const { worldTime, dayPeriod } = clock();
+    const body = doc.body;
     return freeze({
       inWorld,
       region: inWorld && typeof pos.zone === 'string' ? pos.zone : null,
       x: inWorld && Number.isFinite(pos.x) ? pos.x : null,
       y: inWorld && Number.isFinite(pos.y) ? pos.y : null,
       theme,
+      worldTime,
+      dayPeriod,
+      camera: view && CAMERAS.includes(view.camera) ? view.camera : null,
+      indoors: !!(view && view.indoors === true),
+      menuOpen: !!body && body.classList.contains('game-menu-open'),
+      viewport: freeze({ width: Math.round(g.innerWidth) || 0, height: Math.round(g.innerHeight) || 0 }),
     });
   }
+  const same = (a, b) => a.inWorld === b.inWorld && a.region === b.region && a.x === b.x && a.y === b.y && a.theme === b.theme
+    && a.worldTime === b.worldTime && a.dayPeriod === b.dayPeriod && a.camera === b.camera && a.indoors === b.indoors
+    && a.menuOpen === b.menuOpen && a.viewport.width === b.viewport.width && a.viewport.height === b.viewport.height;
   function changed() {
     const now = snapshot();
-    if (last && last.inWorld === now.inWorld && last.region === now.region && last.x === now.x && last.y === now.y && last.theme === now.theme) return;
+    if (last && same(last, now)) return;
     last = now;
     for (const fn of [...listeners]) { try { fn(now); } catch (err) { log('state listener failed:', err); } }
   }
-  new MutationObserver(changed).observe(root, { attributes: true, attributeFilter: [ATTR] });
+  new MutationObserver(changed).observe(root, { attributes: true, attributeFilter: [ATTR, VIEW_ATTR] });
+  // The clock, the menu and the window size are looked at 4 times a second,
+  // only while someone subscribes; a change of any of them counts.
+  let poll = 0;
+  const follow = () => {
+    if (listeners.size && !poll) { last = snapshot(); poll = setInterval(changed, 250); }
+    if (!listeners.size && poll) { clearInterval(poll); poll = 0; }
+  };
   last = snapshot();
   const setTheme = id => { theme = typeof id === 'string' ? id : null; changed(); };
   if (bridge) {
@@ -136,14 +179,16 @@ function prelude(config) {
   // ------------------------------------------------------------ network
   const noNet = () => new Error(config.signed
     ? 'the app has no bridge for this mod yet; restart the app to give it network access'
-    : 'unsigned mods have no network access');
+    : 'unsigned mods have no network access, except GET https://asciilands.io/api/v1/public/...');
+  // Any mod may GET the game's public API (the app checks the address again).
+  const publicApiUrl = url => { try { const u = new URL(String(url)); return u.protocol === 'https:' && u.hostname === 'asciilands.io' && u.pathname.startsWith('/api/v1/public/'); } catch { return false; } };
   const unwrap = result => {
     if (!result || typeof result !== 'object') throw new Error('no answer from the app');
     if (result.error) throw new Error(String(result.error));
     return result.value;
   };
   async function netFetch(url, init) {
-    if (!config.signed || !bridge) throw noNet();
+    if (!bridge || (!config.signed && !publicApiUrl(url))) throw noNet();
     const i = init && typeof init === 'object' ? init : {};
     const request = {
       method: i.method === undefined ? 'GET' : String(i.method),
@@ -151,7 +196,7 @@ function prelude(config) {
       body: i.body === undefined || i.body === null ? null : String(i.body),
     };
     const value = unwrap(await bridge.fetch(String(url), request));
-    return freeze({ status: value.status, statusText: value.statusText, headers: freeze({ ...value.headers }), text: value.text, url: value.url });
+    return freeze({ status: value.status, statusText: value.statusText, headers: freeze({ ...value.headers }), text: value.text, url: value.url, cached: !!value.cached });
   }
 
   // Sockets: the app holds the real connection; events come back by id.
@@ -203,6 +248,31 @@ function prelude(config) {
     return socket;
   }
 
+  // ------------------------------------------------------------ storage
+  // The mod's own saved data, kept by the app (mod-storage.js): JSON values,
+  // keys of 1 to 128 characters, 256 KB per mod. Every call is async.
+  const noStorage = () => new Error('the app has no bridge for this mod yet; restart the app to use storage');
+  const storageKey = key => {
+    if (typeof key !== 'string' || !key.length || key.length > 128) throw new TypeError('a storage key is text of 1 to 128 characters');
+    return key;
+  };
+  async function storageOp(op, key, value) {
+    if (!bridge || typeof bridge.storage !== 'function') throw noStorage();
+    let json;
+    if (op === 'set') {
+      try { json = JSON.stringify(value); } catch (err) { throw new TypeError('the value must be JSON: ' + (err && err.message)); }
+      if (json === undefined) throw new TypeError('the value must be JSON (not undefined or a function)');
+    }
+    return unwrap(await bridge.storage(op, key, json));
+  }
+  const storage = freeze({
+    async get(key) { const v = await storageOp('get', storageKey(key)); return typeof v === 'string' ? JSON.parse(v) : undefined; },
+    async set(key, value) { await storageOp('set', storageKey(key), value); },
+    async remove(key) { await storageOp('remove', storageKey(key)); },
+    async keys() { const v = await storageOp('keys'); return Array.isArray(v) ? v.slice() : []; },
+    async clear() { await storageOp('clear'); },
+  });
+
   // ------------------------------------------------------------ worker
   function startWorker() {
     if (!config.hasWorker) throw new Error('this mod has no worker (manifest "worker")');
@@ -235,6 +305,12 @@ function prelude(config) {
       } else if (m.op === 'close') {
         const s = workerSockets.get(m.socket);
         if (s) s.close(m.code, m.reason);
+      } else if (m.op === 'storage') {
+        try {
+          const fn = storage[m.method];
+          if (typeof fn !== 'function') throw new Error('no such storage call');
+          port.postMessage({ reply: m.id, value: await fn(...(Array.isArray(m.args) ? m.args : [])) });
+        } catch (err) { port.postMessage({ reply: m.id, error: String(err && err.message || err) }); }
       }
     };
     worker.postMessage({ __asciimodInit: true }, [channel.port2]);
@@ -259,10 +335,12 @@ function prelude(config) {
       subscribe(fn) {
         if (typeof fn !== 'function') throw new TypeError('subscribe takes a function');
         listeners.add(fn);
-        return () => { listeners.delete(fn); };
+        follow();
+        return () => { listeners.delete(fn); follow(); };
       },
     }),
     net: freeze({ fetch: netFetch, socket: netSocket }),
+    storage,
     worker: startWorker,
     ui: freeze({ panel }),
   });
@@ -355,8 +433,21 @@ function workerPrelude() {
     post({ op: 'socket', id, url: String(url) });
     return socket;
   };
+  // The same storage as the mod's main script, through its world.
+  const storageCall = (method, args) => new Promise((resolve, reject) => {
+    const id = next++;
+    pending.set(id, { resolve, reject });
+    post({ op: 'storage', id, method, args });
+  });
+  const storage = Object.freeze({
+    get: key => storageCall('get', [key]),
+    set: (key, value) => storageCall('set', [key, value]),
+    remove: key => storageCall('remove', [key]),
+    keys: () => storageCall('keys', []),
+    clear: () => storageCall('clear', []),
+  });
   defineProperty(g, 'asciiwraps', {
-    value: Object.freeze({ worker: true, net: Object.freeze({ fetch: netFetch, socket: netSocket }) }),
+    value: Object.freeze({ worker: true, net: Object.freeze({ fetch: netFetch, socket: netSocket }), storage }),
     writable: false, configurable: false, enumerable: false,
   });
 }

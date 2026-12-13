@@ -1,0 +1,12 @@
+[
+  {
+    "id": "fps-report-ua",
+    "file": "browserlands/render-telemetry.js",
+    "edits": [
+      {
+        "find": "      gpu: rawGpu(), ua: navigator.userAgent,",
+        "replace": "      gpu: rawGpu(), ua: navigator.userAgent + ' Asciiwraps' + (typeof window.__asciiwrapsVersion === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(window.__asciiwrapsVersion) ? '/' + window.__asciiwrapsVersion : ''),"
+      }
+    ]
+  }
+]

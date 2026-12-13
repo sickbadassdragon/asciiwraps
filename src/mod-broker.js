@@ -17,12 +17,21 @@
         subdomains), not local, not a private, loopback or link-local IP
         (mod-policy.js), and every address it resolves to (dns lookup, and
         the session's own resolver where Electron has one) is public too
+   The one exception (public-api.js): any mod, signed or not, may GET
+   https://asciilands.io/api/v1/public/<...>, nothing else on the game's
+   site and nothing else at all for an unsigned mod. Checks 1 and 2 (minus
+   the signature) still apply; answers are shared through a 15 s cache and
+   each mod may send 3 requests that miss it in any 5 s.
    Fetches go through net.request on their own in-memory session
    ("asciimod-broker", nothing kept on disk, never the game's), with
    credentials omitted and no cookies, redirects followed by hand only to
    declared origins (at most 5, each checked as above), a 10 MB answer cap
    and 30 s in all. Sockets use Node's WebSocket in this process, relayed
    over IPC, with the same checks and a 1 MB cap per message.
+   Storage (asciimod:storage, storageCall): any mod that runs, signed or
+   not, may use its own storage (mod-storage.js through scriptmods.js);
+   checks 1 and 2 (minus the signature) apply, and the id is always the one
+   built into the calling world's bridge, so a mod reaches only its own data.
    Left open: the name is resolved again by the network stack after the
    check, so a host that changes its DNS answer in between (rebinding)
    could still reach a private address; the session resolver check narrows
@@ -45,6 +54,7 @@ const { ipcMain, net, session } = require('electron');
 const nodeNet = require('net');
 const dns = require('dns');
 const policy = require('./mod-policy.js');
+const publicApi = require('./public-api.js');
 
 const LIMITS = {
   response: 10 * 1024 * 1024, timeoutMs: 30000, body: 1024 * 1024, redirects: 5,
@@ -83,6 +93,32 @@ function modOk(modId) {
   if (!r.ok) return { reason: r.reason };
   if (!r.mod.signed) return { reason: 'unsigned mods have no network access' };
   return { mod: r.mod };
+}
+
+// The public API: runnable is enough, signed or not.
+function modRuns(modId) {
+  const r = ctx.scriptmods.runnable(modId);
+  return r.ok ? { mod: r.mod } : { reason: r.reason };
+}
+let publicApiCache = null;
+function publicApiFor() {
+  if (!publicApiCache) {
+    publicApiCache = publicApi.create({
+      request: async url => {
+        const dnsWhy = await resolvedOk(publicApi.HOST);
+        if (dnsWhy) throw new Error(dnsWhy);
+        return requestOnce(url, 'GET', { Accept: 'application/json' }, null, Date.now() + LIMITS.timeoutMs);
+      },
+    });
+  }
+  return publicApiCache;
+}
+async function publicApiFetch(modId, urlText, init) {
+  const { mod, reason } = modRuns(modId);
+  if (!mod) return refusal(modId, 'fetch', urlText, reason);
+  const result = await publicApiFor().get(modId, urlText, init);
+  if (result.error) return refusal(modId, 'fetch', urlText, result.error);
+  return result;
 }
 
 // 4. After DNS.
@@ -155,6 +191,7 @@ function requestOnce(url, method, headers, body, deadline) {
 const inFlight = new Map();         // mod id -> number of fetches running
 async function brokerFetch(event, modId, urlText, init) {
   if (!senderOk(event)) return refusal(modId, 'fetch', urlText, 'not from the game page');
+  if (publicApi.isPublicApiAddress(urlText)) return publicApiFetch(modId, String(urlText), init && typeof init === 'object' ? init : {});
   const { mod, reason } = modOk(modId);
   if (!mod) return refusal(modId, 'fetch', urlText, reason);
   const i = init && typeof init === 'object' ? init : {};
@@ -274,6 +311,17 @@ function socketClose(event, modId, id, code, reason) {
   return { value: true };
 }
 
+// ---------------------------------------------------------------- storage
+// asciiwraps.storage (mod-storage.js): every mod that runs, signed or not,
+// from the game page only; the id is the one built into the mod's bridge.
+function storageCall(event, modId, op, key, json) {
+  if (!senderOk(event)) return { error: 'not from the game page' };
+  const { mod, reason } = modRuns(modId);
+  if (!mod) return { error: reason };
+  if (!['get', 'set', 'remove', 'keys', 'clear'].includes(op)) return { error: 'no such storage call' };
+  return ctx.scriptmods.storageCall(mod.id, op, typeof key === 'string' ? key : undefined, typeof json === 'string' ? json : undefined);
+}
+
 // ---------------------------------------------------------------- register
 let registered = false;
 function register(context) {
@@ -289,6 +337,7 @@ function register(context) {
   ipcMain.handle('asciimod:socket-send', safe((event, modId, id, data) => socketSend(event, String(modId), Number(id), data)));
   ipcMain.handle('asciimod:socket-close', safe((event, modId, id, code, reason) => socketClose(event, String(modId), Number(id), code, reason)));
   ipcMain.handle('asciimod:theme', event => (senderOk(event) ? ctx.themeId() : null));
+  ipcMain.handle('asciimod:storage', safe((event, modId, op, key, json) => storageCall(event, String(modId), String(op), key, json)));
 }
 
 // ---------------------------------------------------------------- backstop
@@ -320,4 +369,4 @@ function installBackstop(contents) {
   });
 }
 
-module.exports = { register, installBackstop, backstopStats, LIMITS };
+module.exports = { storageCall, register, installBackstop, backstopStats, LIMITS, publicApiStats: () => (publicApiCache ? publicApiCache.stats() : null) };

@@ -830,11 +830,13 @@ function serveModData(request, rel, refuse) {
   const origin = request.headers.get('origin');
   if (origin && !isGamePage(origin + '/play')) { modDataStats.refused++; return refuse(403); }
   // far-terrain's buildings (far-buildings.js): asciiwraps-theme://mod/far-terrain/buildings/<realm>.bin, baked by
-  // the app from the wiki's map feed; only for far-terrain, only while its game code runs. Not a data folder file.
+  // the app from the wiki's map feed; only for far-terrain, only while its game code runs (the officially
+  // signed copy, not one signed on this PC in developer mode). Not a data folder file.
   if (parts[1] === 'far-terrain' && parts[2] === 'buildings') {
     const m = /^([a-z]{2,8})\.bin$/.exec(parts[3]);
     let got = null;
-    try { got = m && gameMods.gameCodeRuns && gameMods.gameCodeRuns('far-terrain') ? farBuildings.request(m[1]) : null; } catch { got = null; }
+    const officialRuns = gameMods.officialGameCodeRuns || gameMods.gameCodeRuns;
+    try { got = m && officialRuns && officialRuns('far-terrain') ? farBuildings.request(m[1]) : null; } catch { got = null; }
     if (!got) { modDataStats.refused++; return refuse(404); }
     modDataStats.requests++; modDataStats.bytes += got.bytes.length;
     return new Response(request.method === 'HEAD' ? null : got.bytes, { status: 200, headers: {
@@ -1133,9 +1135,26 @@ function ensureModsDir() {
   return modsDir;
 }
 
+// Bundled themes the player deleted (Configure, Delete): the app's own copy
+// is read-only, so they are hidden instead, listed in the mods folder's
+// hidden-themes.json. Installing that theme again (Add files...) shows it.
+const HIDDEN_FILE = 'hidden-themes.json';
+function readHidden() {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(modsDir, HIDDEN_FILE), 'utf8'));
+    return new Set(Array.isArray(data.hidden) ? data.hidden.filter(themes.isThemeId) : []);
+  } catch { return new Set(); }
+}
+function writeHidden(set) {
+  ensureModsDir();
+  fs.writeFileSync(path.join(modsDir, HIDDEN_FILE), JSON.stringify({ hidden: [...set].sort() }, null, 2) + '\n');
+}
+
 function readThemes() {
-  themeList = themes.listThemes(store);
+  const hidden = readHidden();
+  themeList = themes.listThemes(store).filter(t => !hidden.has(t.id));
   activeTheme = themes.readActive(store, defaultTheme);
+  if (activeTheme && hidden.has(activeTheme)) activeTheme = null;
   packList = soundPacks.listPacks(soundsDir);
   activePack = chosenPack && packList.some(p => p.id === chosenPack) ? chosenPack : null;
 }
@@ -1208,6 +1227,51 @@ function setTheme(id) {
 function setSoundPack(id) {
   chosenPack = soundPacks.isPackId(id) ? id : null;
   return refresh();
+}
+
+// Configure > Delete. A theme: its installed folder (themes\<id>) is
+// deleted; if the app also bundles it, it is hidden (see HIDDEN_FILE). In
+// use, Original takes over first. A sound pack: its folder (sounds\<id>) is
+// deleted; main.js switches to None first when it is in use. Original and
+// None are not themes or packs, so they cannot be deleted. Returns
+// { ok, error? }.
+const inside = (dir, id) => {
+  const full = path.resolve(dir, id);
+  return path.dirname(full) === path.resolve(dir) ? full : null;
+};
+async function removeTheme(id) {
+  if (!themes.isThemeId(id) || !themeList.some(t => t.id === id)) return { ok: false, error: 'No such theme.' };
+  if (activeTheme === id) themes.writeActive(modsDir, null);
+  const installed = inside(themesDir, id);
+  try {
+    if (installed && fs.existsSync(installed)) fs.rmSync(installed, { recursive: true, force: true });
+    const bundled = inside(bundledThemesDir, id);
+    if (bundled && fs.existsSync(bundled)) { const hidden = readHidden(); hidden.add(id); writeHidden(hidden); }
+  } catch (err) {
+    console.error('mods: could not delete the theme', id, err.message);
+    await rescan();
+    return { ok: false, error: 'The theme could not be deleted: ' + err.message };
+  }
+  await rescan();
+  return { ok: true };
+}
+// After a theme is installed again: show it even if it was a hidden bundled one.
+function unhideTheme(id) {
+  const hidden = readHidden();
+  if (!hidden.delete(id)) return;
+  try { writeHidden(hidden); } catch (err) { console.error('mods: could not update', HIDDEN_FILE, err.message); }
+}
+async function removePack(id) {
+  if (!soundPacks.isPackId(id) || !packList.some(p => p.id === id)) return { ok: false, error: 'No such sound pack.' };
+  const folder = inside(soundsDir, id);
+  try { if (folder) fs.rmSync(folder, { recursive: true, force: true }); }
+  catch (err) {
+    console.error('mods: could not delete the sound pack', id, err.message);
+    await rescan();
+    return { ok: false, error: 'The sound pack could not be deleted: ' + err.message };
+  }
+  await rescan();
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------- live reload
@@ -1324,7 +1388,7 @@ module.exports = {
   registerSchemes, serveThemeAudio,
   init, track, attach, setEnabled, served, modsDir, themesDir, bundledThemesDir, soundsDir, cssFile, ensureModsDir, ensureSoundsDir, recolorState,
   themeState, setTheme, setThemeListener, setThemeAudio, audioState, setPositionReadout, setStateFeed,
-  packState, setSoundPack, rescan,
+  packState, setSoundPack, rescan, removeTheme, removePack, unhideTheme,
   setFrameCap, addInjection, updateInjection, allocateWorld, onAsset, assetPath, isGamePage,
   setGameMods, gameModsChanged, setFarBuildings,
   setDefaultTheme, MIN_FRAME_CAP,
