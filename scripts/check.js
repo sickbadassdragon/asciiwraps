@@ -29,7 +29,12 @@
    tests (scripts/device-signing-tests.js: this PC's own signing key, its
    trust only in developer mode and never for bundled mods or the mod
    index, the approval's signer, per-mod storage and the state feed's
-   extra fields). */
+   extra fields), the loader's update list (index\loader.json, when there
+   is one, must verify with the app's key) and the loader update tests
+   (scripts/loader-update-tests.js: the list's signature and label,
+   sequences, versions and channels, addresses, sizes and hashes, zip
+   names, the app's side, and the helper's swap and rollback in a temporary
+   folder). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -94,6 +99,24 @@ try {
   else console.log('mod index: index/mods.json and index/removed.json signed');
 }
 
+// The loader's update list (index\loader.json): signed with the app's key
+// when it is there (scripts/build-loader-index.js).
+{
+  const loaderUpdate = require('../src/loader-update.js');
+  const { PUBLIC_KEY_PEM } = require('../src/mod-signing-key.js');
+  const full = path.join(ROOT, 'index', loaderUpdate.INDEX_FILE);
+  if (!fs.existsSync(full)) console.log('loader index: index/loader.json not published yet');
+  else {
+    try {
+      const index = loaderUpdate.parseIndex(fs.readFileSync(full), fs.readFileSync(full + '.sig', 'utf8'), [PUBLIC_KEY_PEM]);
+      console.log(`loader index: index/loader.json signed (${Object.entries(index.channels).map(([c, e]) => c + ' ' + e.version).join(', ') || 'no channels'})`);
+    } catch (err) {
+      failed++;
+      console.error('FAIL loader index: index/loader.json: ' + (err.code === 'ENOENT' ? 'its .sig is missing: run node scripts/build-loader-index.js' : err.message));
+    }
+  }
+}
+
 (async () => {
   const install = await require('./install-tests.js').run();
   console.log(`install tests: ${install.passed} passed, ${install.failed} failed`);
@@ -121,7 +144,9 @@ try {
   console.log(`mod index tests: ${index.passed} passed, ${index.failed} failed`);
   const device = await require('./device-signing-tests.js').run();
   console.log(`developer mode, storage and state tests: ${device.passed} passed, ${device.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || farTerrain.failed || google.failed || publicApi.failed || index.failed || device.failed ? 1 : 0);
+  const loaderUpdate = await require('./loader-update-tests.js').run();
+  console.log(`loader update tests: ${loaderUpdate.passed} passed, ${loaderUpdate.failed} failed`);
+  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || farTerrain.failed || google.failed || publicApi.failed || index.failed || device.failed || loaderUpdate.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);

@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld('launcher', {
   reloadGame: () => call('reloadGame'),
   restartApp: () => call('restartApp'),
   uninstall: () => call('uninstall'),
+  // The loader's own update (home screen): main.js asks first, then downloads and swaps.
+  updateLoader: () => call('updateLoader'),
+  openLoaderDownloadPage: () => call('openLoaderDownloadPage'),
   proposeSettings: () => call('proposeSettings'),
   applySettings: () => call('applySettings'),
   undoSettings: () => call('undoSettings'),

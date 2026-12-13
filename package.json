@@ -2,6 +2,7 @@
   "name": "asciilands-desktop",
   "productName": "Asciilands Desktop",
   "version": "1.3.0",
+  "asciiwrapsChannel": "experimental",
   "description": "Unofficial desktop window for the Asciilands web game, with themes. Not made by or affiliated with the Asciilands developers.",
   "main": "src/main.js",
   "private": true,
@@ -15,7 +16,8 @@
     "leak-check:repo": "node scripts/leak-check.js --repo",
     "sign-mod": "node scripts/sign-mod.js",
     "sign-builtin-mods": "node scripts/build-builtin-mods.js --sign",
-    "build-index": "node scripts/build-index.js"
+    "build-index": "node scripts/build-index.js",
+    "build-loader-index": "node scripts/build-loader-index.js"
   },
   "dependencies": {
     "css-tree": "3.2.1"

@@ -103,6 +103,7 @@
   async function refresh() {
     try { state = await api.state(); } catch (err) { return; }
     $('version').textContent = 'Version ' + state.version;
+    renderLoaderUpdate();
     renderConfigure();
   }
 
@@ -610,6 +611,59 @@
   $('btn-reload-game').addEventListener('click', () => api.reloadGame());
 
   // ------------------------------------------------------------ home
+  // The loader's own update (main.js, loader-update.js): a warning line with
+  // Update when a newer release is out on this channel; the download's
+  // progress and any error in the same place.
+  let updating = false;
+  const mbText = n => (n / 1048576).toFixed(1);
+  function renderLoaderUpdate() {
+    const u = state && state.loaderUpdate;
+    const box = $('loader-update');
+    const shown = !!u && (['available', 'downloading', 'verifying', 'installing', 'quitting', 'blocked'].includes(u.state) || (u.state === 'error' && !!u.error));
+    box.hidden = !shown;
+    if (!shown) return;
+    const outdated = u.latest ? `This loader is out of date: ${u.current} → ${u.latest}.` : '';
+    const bar = $('loader-update-progress');
+    const button = $('btn-update-loader');
+    let text = outdated;
+    bar.hidden = true;
+    button.hidden = false;
+    button.textContent = 'Update';
+    button.disabled = updating;
+    $('btn-loader-page').hidden = true;
+    if (u.state === 'downloading') {
+      const part = u.total ? u.received / u.total : 0;
+      text = `Downloading ${u.latest}… ${Math.floor(part * 100)}% (${mbText(u.received)} of ${mbText(u.total)} MB)`;
+      bar.hidden = false;
+      bar.value = part;
+      button.disabled = true;
+    } else if (u.state === 'verifying') {
+      text = `Checking the download of ${u.latest}…`;
+      button.disabled = true;
+    } else if (u.state === 'installing' || u.state === 'quitting') {
+      text = `Installing ${u.latest}: the app closes and starts again…`;
+      button.disabled = true;
+    } else if (u.state === 'blocked') {
+      text = `${outdated} ${u.error}`.trim();
+      button.hidden = true;
+      $('btn-loader-page').hidden = false;
+    } else if (u.state === 'error') {
+      text = (outdated ? outdated + ' ' : '') + 'The update did not work: ' + u.error;
+      button.textContent = 'Try again';
+      button.hidden = !u.latest;
+    }
+    box.classList.toggle('error', u.state === 'error');
+    $('loader-update-text').textContent = text;
+  }
+  $('btn-update-loader').addEventListener('click', async () => {
+    if (updating) return;
+    updating = true;
+    $('btn-update-loader').disabled = true;
+    try { await api.updateLoader(); } catch {}
+    finally { updating = false; await refresh(); }
+  });
+  $('btn-loader-page').addEventListener('click', () => api.openLoaderDownloadPage());
+
   $('btn-play').addEventListener('click', () => { $('btn-play').disabled = true; api.play(); });
   $('btn-configure').addEventListener('click', () => show('configure'));
   $('btn-recommend').addEventListener('click', () => show('recommend'));

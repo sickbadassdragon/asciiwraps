@@ -127,6 +127,17 @@ fieldset legend, .panel > legend { padding: 0 4px; font: 13px var(--ui); }
   .menu button { min-height: 24px; padding-top: 2px; padding-bottom: 2px; }
   .menu #btn-play { min-height: 28px; font-size: 14px; }
 }
+/* The loader's own update: a warning line with Update, above the menu. */
+.update-box {
+  flex: none; display: flex; flex-direction: column; gap: 6px;
+  color: var(--warn); background: var(--warn-bg); border: 1px solid #b08a2a; padding: 6px 9px;
+}
+.update-box.error { color: var(--bad); background: #ffe4e1; border-color: var(--bad); }
+.update-row { display: flex; align-items: center; gap: 10px; }
+.update-text { flex: 1; min-width: 0; user-select: text; }
+.update-row button { flex: none; }
+.update-box progress { width: 100%; height: 12px; }
+@media (max-height: 470px) { .update-box { padding: 3px 8px; } .update-row button { min-height: 22px; padding-top: 1px; padding-bottom: 1px; } }
 .home-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--shadow); box-shadow: inset 0 1px var(--hi);

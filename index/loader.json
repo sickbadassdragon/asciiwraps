@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "kind": "loader",
+  "sequence": 2,
+  "generated": "2026-12-13T06:47:59.064Z",
+  "channels": {
+    "experimental": {
+      "version": "1.3.0",
+      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.0/Asciilands-Desktop-1.3.0-win-x64.zip",
+      "sha256": "d0d940ef7856e8c4c8620b069e30a97ec6c311d6adf91cd61585730f38371724",
+      "size": 182480399
+    },
+    "stable": {
+      "version": "2.2.1",
+      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.1/Asciilands-Desktop-2.2.1-win-x64.zip",
+      "sha256": "b5e439d92b471b54fe7c9ae92f2ed9513ee66d86db7d8ce041565b27b26c8b05",
+      "size": 161814506
+    }
+  }
+}

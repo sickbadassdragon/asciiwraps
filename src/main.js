@@ -29,6 +29,10 @@
    optimization mods are downloaded when missing and kept up to date, and
    with "Auto update mods" on (the default) the other index mods the player
    downloaded are updated. Offline, it starts with what is installed.
+   The loader's own updates (loader-update.js, docs/loader-updates.md): at
+   each launch of the released app, a signed list of the latest release on
+   its channel; when it is newer, the launcher's home screen says so and has
+   an Update button. Nothing is downloaded or replaced until it is pressed.
    The app starts with the launcher (launcher/): Play, Configure themes and
    mods, Recommended settings (recommend.js: the game's own video settings,
    written only when the player presses Apply) and Uninstall. The Configure
@@ -57,6 +61,7 @@ const modIndexLib = require('./mod-index.js');
 const broker = require('./mod-broker.js');
 const recommend = require('./recommend.js');
 const uninstall = require('./uninstall.js');
+const loaderUpdateLib = require('./loader-update.js');
 const { pathToFileURL } = require('url');
 const { version } = require('../package.json');
 
@@ -438,6 +443,7 @@ const LAUNCHER_PAGE = path.join(__dirname, 'launcher', 'launcher.html');
 const LAUNCHER_URL = pathToFileURL(LAUNCHER_PAGE).href.toLowerCase();
 let launcherWindow = null;
 let modIndex = null;                // mod-index.js, made at start
+let loaderUpdate = null;            // loader-update.js, made at start
 let deviceKey = null;               // device-key.js: this PC's own mod signing key, made at start
 let configureWindow = null;
 let launcherNarrowBounds = null;   // the launcher's size before Configure widened it
@@ -534,6 +540,8 @@ function launcherState(win) {
       notices: modIndex.notices(),
       status: modIndex.status(),
     } : null,
+    // The loader's own update (home screen: the out-of-date line and Update).
+    loaderUpdate: loaderUpdate ? (({ state, current, latest, notes, size, received, total, error }) => ({ state, current, latest, notes, size, received, total, error }))(loaderUpdate.status()) : null,
   };
 }
 
@@ -823,6 +831,39 @@ function registerLauncherIpc() {
     return { ok: true };
   });
   handle('restartApp', () => { restart(); return { ok: true }; });
+  // The home screen's Update: asked first (the game closes), then
+  // loader-update.js downloads, checks and unpacks it and starts the helper,
+  // and the app quits. A folder the app cannot write to gets the download
+  // page instead.
+  handle('updateLoader', async win => {
+    if (!loaderUpdate) return { ok: false, error: 'There is no update to install.' };
+    const s = loaderUpdate.status();
+    if (s.state === 'blocked') return offerDownloadPage(win, s.error);
+    if (!['available', 'error'].includes(s.state) || !s.latest) return { ok: false, error: 'There is no update to install.' };
+    const gameOpen = !!liveWindow(mainWindow);
+    const { response } = await box(win, {
+      type: 'question',
+      title: 'Update',
+      message: `Update Asciiwraps from ${s.current} to ${s.latest}?`,
+      detail: [
+        `The new version (${(s.size / 1048576).toFixed(0)} MB) is downloaded and checked, then ${gameOpen ? 'the game and the app close; the app' : 'the app closes,'} replaces its own files and starts again.`,
+        '',
+        'Your settings, themes, sound packs and mods are kept. If the new version does not start, the old one is put back.',
+      ].join('\n'),
+      buttons: [gameOpen ? 'Close the game and update' : 'Update', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response !== 0) return { ok: false, cancelled: true };
+    const result = await loaderUpdate.update({ quit: quitForUpdate });
+    if (result.blocked) return offerDownloadPage(win, result.error);
+    return result;
+  });
+  handle('openLoaderDownloadPage', () => {
+    if (loaderUpdate) openOutside(loaderUpdate.downloadPage());
+    return { ok: true };
+  });
   handle('uninstall', async win => { await uninstall.start(win); return { ok: true }; });
   // The launcher is a narrow column, but Configure themes and mods needs room
   // for a mod's name, its tags and its button on one line. Only the launcher
@@ -1136,6 +1177,30 @@ function restart() {
   app.exit(0);
 }
 
+// The loader update's helper is running: every window goes at once (no page
+// may hold the app open), then the app quits; the helper waits for it.
+function quitForUpdate() {
+  setTimeout(() => app.exit(0), 10000);
+  for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch {} }
+  app.quit();
+}
+// This copy cannot update itself (a folder it cannot write to, say): the
+// release page in the browser instead, if the player wants it.
+async function offerDownloadPage(win, problem) {
+  const { response } = await box(win, {
+    type: 'warning',
+    title: 'Update',
+    message: 'This copy of Asciiwraps cannot update itself.',
+    detail: `${problem}\n\nDownload the new version from its release page and unzip it somewhere you can write to (your settings, themes and mods are kept).`,
+    buttons: ['Open the download page', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response === 0 && loaderUpdate) openOutside(loaderUpdate.downloadPage());
+  return { ok: false, blocked: true, error: problem };
+}
+
 // Performance > Frame rate limit. Default and the numbers switch live; only
 // "Unlimited" (which turns V-Sync off with Chromium switches) needs a restart.
 async function setFrameCap(value) {
@@ -1409,6 +1474,20 @@ if (!app.requestSingleInstanceLock()) {
       log: text => console.log(text),
     });
     modIndex.loadCached();
+    // The loader's own updates: checked in the background below, released app only.
+    loaderUpdate = loaderUpdateLib.create({
+      userData: paths.userData,
+      appDir: path.dirname(process.execPath),
+      execPath: process.execPath,
+      pid: process.pid,
+      version,
+      channel: loaderUpdateLib.channelOf(require('../package.json')),
+      isPackaged: app.isPackaged,
+      keys: [require('./mod-signing-key.js').PUBLIC_KEY_PEM],   // the official key only
+      extraArgs: process.argv.filter(a => a.startsWith('--user-data-dir=')),
+      log: text => console.log(text),
+      onChange: () => launcherChanged(),
+    });
     // This PC's own mod signing key (developer mode): made on the first
     // start. Trusted by scriptmods only while developer mode is on.
     try {
@@ -1437,6 +1516,7 @@ if (!app.requestSingleInstanceLock()) {
       if (result.removed.length || result.installed.length) Menu.setApplicationMenu(buildMenu());
       launcherChanged();
     });
+    loaderUpdate.check().catch(() => {});
     // far-terrain's far buildings: the wiki's map feed of the player's realm, fetched and baked here (far-buildings.js),
     // served to the mod's page only (mods.js). Nothing is fetched while far-terrain's game code does not run.
     {
@@ -1465,6 +1545,9 @@ if (!app.requestSingleInstanceLock()) {
     // The launcher first; Play opens the game. Closing the launcher without
     // Play leaves no window, so the app quits (window-all-closed).
     createLauncherWindow('launcher');
+    // After an update: tells the helper this version is up (or shows why
+    // the old one was put back), then clears earlier updates' leftovers.
+    loaderUpdate.started(process.argv);
   });
   app.on('window-all-closed', () => app.quit());
 }

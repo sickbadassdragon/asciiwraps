@@ -21,6 +21,15 @@
         <div class="wordmark">ASCIIWRAPS</div>
         <div class="edition">Desktop</div>
       </div>
+      <!-- The loader's own update (loader-update.js): shown only when a newer release is out on this channel -->
+      <div id="loader-update" class="update-box" role="status" aria-live="polite" hidden>
+        <div class="update-row">
+          <span id="loader-update-text" class="update-text"></span>
+          <button type="button" id="btn-update-loader">Update</button>
+          <button type="button" id="btn-loader-page" hidden>Download page</button>
+        </div>
+        <progress id="loader-update-progress" max="1" value="0" hidden></progress>
+      </div>
       <fieldset class="group menu">
         <legend>Start</legend>
         <button type="button" id="btn-play" class="primary" data-launcher-only>Play</button>

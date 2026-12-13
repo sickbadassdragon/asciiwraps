@@ -1052,3 +1052,29 @@ changes; `navigator.userAgent` itself is left as it is. Details: CHANGES.md,
   and "… Asciiwraps" without). Not tried in the running game: no `/fpsreport` was sent.
 - **Tests:** `scripts/builtin-mods-tests.js` (system mods part, and the live-client test with
   `ASCIIWRAPS_CLIENT_DIR`).
+
+## Loader updates (13 Dec 2026)
+
+Not an optimization. The released app now tells the player when a newer loader is out on its
+channel and can update itself: the home screen shows **This loader is out of date: <current> →
+<new>.** with an **Update** button. Nothing is downloaded or replaced until the player presses it.
+Details: CHANGES.md, [Loader updates](CHANGES.md#loader-updates), and
+[docs/loader-updates.md](docs/loader-updates.md).
+
+- **Code:** `src/loader-update.js` (the signed list `index/loader.json`, label
+  `asciiwraps-loader-v1`; the check at launch; the download, its checks and unpacking) and
+  `src/loader-update-helper.js` (the swap after the app has quit, run by the staged new exe as
+  Node, with rollback); `src/main.js` (the check in the background, the `updateLoader` and
+  `openLoaderDownloadPage` launcher calls), the home screen in `src/launcher/`.
+- **Channel:** `package.json` now has `"asciiwrapsChannel": "experimental"`; without it, 1.x counts
+  as experimental and anything else as stable, so 1.x and 2.x never update into each other.
+- **Publishing:** `npm run build-loader-index -- --channel experimental --zip dist\Asciilands-Desktop-<version>-win-x64.zip`,
+  then push `index/` to `modloader` (docs/loader-updates.md, Publishing an update). The first
+  `index/loader.json` lists experimental 1.3.0 and stable 2.2.1 (the current releases).
+- **Evidence:** the tests swap fake app folders in a temporary folder (success, a new exe that fails
+  to start and is rolled back, a file in the way, an app that does not close) and run the app's
+  side end to end with a mocked fetch and spawn; the real 1.3.0 release zip unpacks and checks
+  with the same code. **Not tried:** a real update of a real install (there is no newer release
+  yet), so the RunAsNode probe, the wait for the real app's exit and the real exe's marker are
+  untested on a real install.
+- **Tests:** `scripts/loader-update-tests.js` (in `npm run check`).

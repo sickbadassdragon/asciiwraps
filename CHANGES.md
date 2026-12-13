@@ -105,7 +105,7 @@ The rest is under [Found but not changed](#found-but-not-changed-suggestions-for
 Contents: [In short](#in-short) · [Game performance patches](#game-performance-patches) ·
 [Open panels instantly](#open-panels-instantly) · [App and Chromium settings](#app-and-chromium-settings) ·
 [Themes and mods](#themes-and-mods) · [Launcher and data location](#launcher-and-data-location) ·
-[Recommended settings](#recommended-settings) · [Script mods](#script-mods) · [Mod index](#mod-index) · [Measurements](#measurements) ·
+[Recommended settings](#recommended-settings) · [Script mods](#script-mods) · [Mod index](#mod-index) · [Loader updates](#loader-updates) · [Measurements](#measurements) ·
 [Found but not changed](#found-but-not-changed-suggestions-for-the-game-itself)
 
 ## Game performance patches
@@ -709,6 +709,31 @@ or its servers.
   send no cookies and nothing about the player. Offline, or when GitHub does not answer within 8 s,
   the app starts with what is installed and the last good copies (`userData\mod-index\`) and tries
   again at the next launch.
+
+## Loader updates
+
+Home screen: **This loader is out of date: <current> → <new>.** and **Update**, only when a newer
+release is out on the app's own channel. How it works and how to publish an update:
+[docs/loader-updates.md](docs/loader-updates.md). Nothing here touches the game or its servers.
+
+- **What:** at each launch the released app reads `index/loader.json` from this repository (beside
+  the mod index): the latest release of each channel (experimental, stable) with its zip's address,
+  sha256 and size. Run from source, nothing is checked.
+- **Only when asked:** nothing is downloaded or replaced until the player presses **Update** and
+  confirms (the game closes when it is open). The download's progress and any error show in the
+  same place. A copy in a folder the app cannot write to (Program Files, say) offers the release's
+  download page instead.
+- **Why it is safe to trust:** the list carries an Ed25519 signature by the mods' key under its own
+  label (a mod index signature never passes for it) and a sequence that only goes up. Only a higher
+  version on the app's own channel is offered (experimental 1.x and stable 2.x never cross). The
+  zip must be a release asset of this repository on GitHub, have exactly the signed size and
+  sha256, unpack with the app's own zip reader (no `..`, absolute or drive names) to exactly the
+  files its `shipped-files.json` lists, and hold that version and channel.
+- **The swap:** after the app quits, a helper (run by the new exe as Node) moves the old app's own
+  files (those in its `shipped-files.json`) to a backup in the app's folder, copies the new ones in
+  and starts the new version; if it does not start, the old one is put back and started. Settings,
+  logins, themes, sound packs and mods in `%APPDATA%\Asciilands Desktop` and any file the old list
+  does not name are never touched.
 
 ## The /fpsreport user agent
 
