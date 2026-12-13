@@ -1,14 +1,15 @@
 {
   "format": 1,
   "kind": "loader",
-  "sequence": 4,
-  "generated": "2026-12-13T07:06:48.117Z",
+  "sequence": 5,
+  "generated": "2026-12-13T18:34:44.869Z",
   "channels": {
     "experimental": {
-      "version": "1.3.3",
-      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.3/Asciilands-Desktop-1.3.3-win-x64.zip",
-      "sha256": "f0250b28c6f35636429dabdf2c07d3545f660159a2cb170554e04f9b2345a684",
-      "size": 162480904
+      "version": "1.3.4",
+      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.4/Asciilands-Desktop-1.3.4-win-x64.zip",
+      "sha256": "0bbbb507bcff743f7c1d9efc09446abfabfb06068b77f4f69cbe18d037c349d1",
+      "size": 162482907,
+      "notes": "Mods can read the game's public API again, on the game's real addresses for each region."
     },
     "stable": {
       "version": "2.2.1",
