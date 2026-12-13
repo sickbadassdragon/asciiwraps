@@ -388,7 +388,8 @@
     $('browse-status').textContent = !ix ? 'The mod index is not available.'
       : st && st.busy ? 'Checking the mod index…'
         : st && st.ok === false ? 'The mod index could not be checked (offline?); this is the last list the app saw.' : '';
-    const items = !ix ? [] : looks ? (ix.availableLooks || []) : ix.available;
+    // Optimizations come with the loader and update on their own: not offered here.
+    const items = !ix ? [] : looks ? (ix.availableLooks || []) : ix.available.filter(m => m.type !== 'Game Optimization');
     const list = $('browse-list');
     if (!items.length) {
       list.replaceChildren(el('li', { class: 'empty', text: looks ? 'No themes or sound packs to download yet.' : 'No mods to download yet.' }));

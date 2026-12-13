@@ -240,6 +240,7 @@ button.group-fold:focus-visible { outline: 1px dotted var(--text); outline-offse
 .hint.caution { color: var(--warn); background: var(--warn-bg); border: 1px solid #b08a2a; padding: 6px 9px; margin: 0 0 10px; }
 .browse-buttons { margin: 0 0 12px; }
 .browse-list { margin: 0; }
+#view-browse { padding-bottom: 16px; }
 .browse-list .empty { list-style: none; color: var(--muted); }
 .index-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .index-list li { display: flex; align-items: center; gap: 8px; }
