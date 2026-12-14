@@ -12,12 +12,13 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 - **Crossing** rows give the frozen time per region crossing: the sum of all frames longer than 50 ms from just before the crossing until 3 seconds after it. The patch was switched after every second crossing, so each state has both directions.
 - The crossing, menu, creature and forge rows come from a second run that recorded frame times only, not main-thread time.
 - Rows given as "ms/s in CPU profiles" are the time spent in the patched function itself and what it calls, per second of play, from profiles taken with the patch off and on.
+- Rows marked retired are patches the game has since taken in itself (client build `4b156bd0c5b3`, 13 Dec 2026); they are no longer in the app and are kept here as a record.
 - "No clear difference" means the rounds disagreed or the difference was inside the noise. "Not exercised" means the run never reached the situation the patch acts in.
 
 | Patch | What was measured | Before | After | Change |
 | --- | --- | --- | --- | --- |
 | `auto-half-resolution` | Not measured: it changes a setting, and does not apply at this window size | | | |
-| `character-uploads` | Walking, fps | 68.4 | 110.1 | +41.7 fps (rounds: +6, +59, +60) |
+| `character-uploads` (retired: adopted by the game, build `4b156bd0c5b3`) | Walking, fps | 68.4 | 110.1 | +41.7 fps (rounds: +6, +59, +60) |
 | | Standing, ms/s | 607 | 604 | No clear difference |
 | `combat-calls` | Standing with 3 creatures in view, fps (eight rounds); the frame rate was at the screen's limit, and main-thread time was not recorded in this run | 119.7 | 119.8 | No clear difference |
 | | Walking, fps; no creatures in the run | 109.9 | 106.1 | No clear difference |
@@ -43,7 +44,7 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | Walking, fps; key presses were not steady and the connection dropped once | 71.8 | 81.3 | No clear difference |
 | `lake-mesh-memo` | Standing, ms/s | 652 | 622 | -30 ms/s |
 | | Walking, fps; it only acts while standing | 72.2 | 74.1 | No clear difference |
-| `lazy-state` | Standing, ms/s | 622 | 620 | No clear difference |
+| `lazy-state` (retired: adopted by the game, build `4b156bd0c5b3`) | Standing, ms/s | 622 | 620 | No clear difference |
 | | Walking, fps | 75.3 | 79.4 | No clear difference (rounds: +10, +2, 0) |
 | `mesh-cache` | Standing, ms/s | 607 | 612 | No clear difference |
 | | Walking, fps | 74.9 | 73.9 | No clear difference |
@@ -68,7 +69,7 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | The same offline, on a made-up town with a hall wider than the game's 150-unit window: positions that differ, of 4,303 (760 in a room) | | 0 | |
 | `sign-paths` | Sign drawing while walking with 3 or 4 signs in reading range, ms/s in CPU profiles (three of 20 seconds each way) | 136 | 25 | -111 ms/s (rounds off: 128, 143, 139; on: 30, 27, 18) |
 | `structure-kinds` | One update of the room code (which room, which roof pieces to hide) on the town's 7,367 real structures, ms; the game's own functions called at 120 positions around the character, 18 rounds each way | 1.80 | 1.51 | -0.29 ms (-16%), every round |
-| `structure-updates` | Not measured: it has no switch | | | |
+| `structure-updates` (retired: adopted by the game, build `4b156bd0c5b3`) | Not measured: it has no switch | | | |
 | `torch-list` | Torch flames while walking with 10 to 17 lit torches within 60 units, ms/s in the same CPU profiles | 11.9 | 6.5 | -5.5 ms/s (rounds off: 13.1, 11.0, 11.7; on: 6.5, 7.2, 5.7) |
 | `world-effects` | Standing, ms/s | 632 | 624 | No clear difference |
 | | Walking, fps | 77.2 | 75.9 | No clear difference |

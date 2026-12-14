@@ -24,7 +24,6 @@ Patch ids (the names the console notes as applied) are in quotes.
 
 | Optimization | Game file | What it does |
 |---|---|---|
-| `structure-updates` | `game_web_app.js` | "structure-compare": structures in a state message are compared field by field instead of with two `JSON.stringify` calls each. |
 | `hud-updates` | `index.js`, `ui-game.js` | HUD setters called every frame are skipped when they would write what is already on the page; floating labels and harvest popups write only what differs; "hud-tidy" skips the label measuring when no label changed. |
 | `interior-view` | `interiors.js` | Five patches against flicker and repeated work in interiors and Dollhouse. See below. |
 | `interior-geometry` | `interiors.js` | The corners the indoor mask is painted from are worked out once and kept while the room and the hidden pieces are the same, instead of on every frame the view moves. See below. |
@@ -34,7 +33,6 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `structure-kinds` | `interiors.js` | "kind-by-type": a structure's kind is looked up by its type text instead of once per structure, which makes every pass of the room code over a town cheaper. |
 | `game-menu` | `game_web_app.js`, `game-menu.js` | "menu-close": closers of windows that are not open are skipped. "menu-focus": focus goes back in the next frame. "menu-refresh": the cursor hint is written only when the pointer lock changes. |
 | `region-edge-guide` | `zone-boundary.js` | "zone-rect": the game's cached canvas rect instead of a layout query every frame. |
-| `lazy-state` | `game_web_app.js` | "lazy-state": the full state copy made on every state change is made only if something reads it. |
 | `world-effects` | `world-effects.js` | "effects-emitters": one depth test per fire instead of 25-30, so a fire is hidden or shown as a whole (as torches already are). "rune-glow": the glow is drawn with three faint strokes instead of a canvas blur. |
 | `ground-wear` | `ground-wear.js` | "ground-wear-diff": the region's worn cells are not copied and compared every frame while a trail fades. "ground-wear-slices": on arrival they go to the engine in slices of 2,048. See below. |
 | `region-crossing` | `game_web_app.js` | "travel-push": structures are not pushed into the engine twice on a crossing. "minimap-defer": the minimap rebuild runs one frame later. See below. |
@@ -42,7 +40,6 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `paint-containment` | injected CSS | CSS containment on the full-screen label layers, only while each is checked to fill the window exactly. |
 | `instant-panels` | `game_web_app.js` | A chest, station or stall window appears at once with a loading line until the server answers. It only shows something: clicks on it are dropped. |
 | `effect-overlay` | `scene-effects.js`, `sky-treasures.js`, `combat.js` | "overlay-skip": an empty effect overlay is not cleared and uploaded again. "sky-treasures-range" and "target-lock-stamp": these two layers repaint only when their picture changes. |
-| `character-uploads` | `character-renderer.js` | Character art and mask go to the GPU only when their bytes changed (full comparison). |
 | `readback-copy` | `gpu-renderer.js` | The mesh readback copy makes its checks once a row instead of once a sample. Same writes, same order. |
 | `readback-async` | `gpu-renderer.js` | Off unless the app is started with `--async-readback`. The mesh pass is read back without stopping the main thread; the engine gets the pass before. See below. |
 | `mesh-cache` | `gpu-renderer.js` | Meshes are dropped after 60 s unused instead of 600 passes (5 s at 120 Hz). Costs some graphics memory. |
@@ -51,6 +48,17 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `gc-savings` | `render-telemetry.js`, `gpu-renderer.js` | "telemetry-ring": one reused buffer for telemetry frames. "mesh-instance-copy": no temporary view per mesh draw. |
 | `key-handlers` | `game-menu.js` | Key and wheel handlers ask the game state for the one field they use, and find an open trade dialog by id and class instead of searching the whole page on every key event. |
 | `lake-mesh-memo` | `gpu-renderer.js` | Lake reflection mesh passes are reused while camera and buildings are still. See below. |
+
+### Retired: now in the game
+
+The game took these in as of client build `4b156bd0c5b3` (13 Dec 2026), so they were removed from
+the app. Their measurements stay in [MEASUREMENTS.md](MEASUREMENTS.md), marked retired.
+
+- **`structure-updates`** ("structure-compare"): the game compares structures with its own
+  `sameAsJson` instead of two `JSON.stringify` calls.
+- **`lazy-state`**: the game's `publishBrowserlandsState` makes the state copy only when it is read.
+- **`character-uploads`**: `character-renderer.js` uploads character art and mask only when their
+  bytes changed.
 
 ### Details
 

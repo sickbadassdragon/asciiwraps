@@ -17,7 +17,7 @@ be detected safely. So the engine's work can only be made faster in the engine's
 
 ## Where a frame's time goes
 
-Measured on 2026-12-10 with all 27 patches on, walking through a town of about 7,400 structures
+Measured on 2026-12-10 with all 27 patches of that time on, walking through a town of about 7,400 structures
 (60 seconds of CPU profile; 2134x1131, preset medium, GPU renderer on). The shares are of the main
 thread's time, which the game used almost completely.
 
