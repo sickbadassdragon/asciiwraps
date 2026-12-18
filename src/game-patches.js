@@ -1,6 +1,6 @@
 'use strict';
 /* Small, local changes to the game's own client code, applied as it
-   loads: the engine only.
+   loads; the engine only.
 
    The engine (scriptPatterns, forUrl, apply, applyAll) takes a list of
    patches: { id, file, edits: [{ find, replace }], append?, match? }. The
