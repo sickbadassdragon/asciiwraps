@@ -2,12 +2,14 @@
 /* Where the app's folders are.
 
    Everything the app writes lives in Electron's profile folder (userData,
-   normally %APPDATA%\Asciilands Desktop, or --user-data-dir=...):
-   settings.json, logins and caches. Optional local extras may keep their
-   own files in extras\ there.
+   normally %APPDATA%\Asciilands Desktop Stable, or --user-data-dir=...;
+   identity.js): settings.json, logins and caches. Optional local extras
+   may keep their own files in extras\ there. The one exception is the game
+   account shared with the modloader build, in %APPDATA%\Asciiwraps Shared
+   (shared-account.js).
 
-   main.js sets userData from --user-data-dir before this file is required,
-   so the folders below follow it. */
+   boot.js (or main.js) sets userData before this file is required, so the
+   folders below follow it. */
 const { app } = require('electron');
 const path = require('path');
 

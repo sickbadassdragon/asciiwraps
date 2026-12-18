@@ -1,16 +1,43 @@
 # Asciilands Desktop
 
 A Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the game from
-`https://asciilands.io/play/` and applies 25 performance patches as the game's scripts load. All of
+`https://asciilands.io/play/` and applies 24 performance patches as the game's scripts load. All of
 them are always on. Nothing that is sent to the game's server changes (unless you start it with `--redirect-reports`, below), and no patch lowers the
 resolution or detail of the picture.
 
-One more patch, `readback-async`, is off unless the app is started with a flag. See
-[Optional patch](#optional-patch).
+The optional `readback-async` patch (`--async-readback`) is gone: the game now has it as its own
+setting, **Async readback** under Settings > Video (off by default).
 
 - What each patch does: [PATCHES.md](PATCHES.md)
 - What each was measured to save: [MEASUREMENTS.md](MEASUREMENTS.md)
 - What is left to optimize, and why most of it is out of reach: [DeveloperNote.md](DeveloperNote.md)
+- How updates work and how to publish one: [docs/updates.md](docs/updates.md)
+- Running it beside the modloader build, and the shared game account: [docs/side-by-side.md](docs/side-by-side.md)
+
+## Download
+
+Each release on the releases page has three ways to get the same app:
+
+- `Asciilands-Desktop-Setup-<version>.exe`: the installer. It installs for your Windows user only
+  (no admin prompt) into `%LOCALAPPDATA%\Programs\Asciilands Desktop`, adds Start menu and desktop
+  shortcuts, and can be removed under Settings > Apps (your settings and logins are kept).
+- `Asciilands-Desktop-<version>-portable.exe`: one exe; save it anywhere and run it.
+- `Asciilands-Desktop-<version>-win-x64.zip`: unzip it anywhere and start `Asciilands Desktop.exe`.
+
+The exes are not code-signed, so Windows SmartScreen may warn the first time: **More info > Run
+anyway**. `SHA256SUMS.txt` has the checksum of each file. The release also has
+`Asciilands-Desktop-<version>-app.asar`: that is the automatic update of the app's code, not
+something to download.
+
+## Updates
+
+At each start the app checks for a newer version (a signed list on GitHub; nothing about you is
+sent). If there is one, a box asks whether to update, at every start until you do. Most updates
+only replace the app's own code (well under 1 MB): **Update** takes a few seconds and the game
+restarts by itself, for every kind of copy (the new code is checked again at every start, and the
+app goes back to its own code if the new one ever fails to start). When a release also changes
+Electron, **Update** downloads it in the background and restarts on the new version (installer and
+portable exe), or opens the download page (zip). Details: [docs/updates.md](docs/updates.md).
 
 ## Build
 
@@ -19,11 +46,12 @@ You need Windows (64-bit) and [Node.js](https://nodejs.org/) 22 or newer.
 1. Download or clone this repository.
 2. Double-click `build.bat`.
 
-The first run downloads the build tools, which takes a few minutes. The result is
-`dist\Asciilands-Desktop-2.2.1-win-x64.zip`, with its checksum in `dist\SHA256SUMS.txt`. Unzip it
-anywhere and start `Asciilands Desktop.exe`.
+The first run downloads the build tools, which takes a few minutes. The result is in `dist\`: the
+zip (`Asciilands-Desktop-2.2.1-win-x64.zip`), the installer (`Asciilands-Desktop-Setup-2.2.1.exe`)
+and the portable exe (`Asciilands-Desktop-2.2.1-portable.exe`), plus the code update
+(`Asciilands-Desktop-2.2.1-app.asar`), with their checksums in `dist\SHA256SUMS.txt`.
 
-`build.bat --copy-to-documents` also puts a copy of the zip in your Documents folder.
+`build.bat --copy-to-documents` also puts a copy of the three files in your Documents folder.
 
 To run it without building:
 
@@ -46,28 +74,21 @@ on screen says which happened.
 
 From source: `npm start -- --redirect-reports`.
 
-## Optional patch
-
-`readback-async` fetches the graphics card's result without stopping the game, which saved about
-1.5 to 1.9 ms per frame where it was measured. It is off unless you start the app with a flag:
-
-```
-"Asciilands Desktop.exe" --async-readback
-```
-
-From source: `npm start -- --async-readback`.
-
-**Warning:** with this patch on, the rendered picture of the world (terrain and buildings) is
-always one frame behind. The higher frame rate could make up for that, since each frame is then
-shorter, but this has not been confirmed: it should be tested on a low-end device before it is
-turned on by default.
-Details are in [PATCHES.md](PATCHES.md).
-
 ## Signing in
 
 Press Google or Discord in the game's sign-in window, then **Open sign-in page**. The page opens
 in your own browser; enter the code shown in the app there and sign in. The app picks the session
 up by itself and keeps you signed in between starts.
+
+## Next to the modloader build
+
+This app and the modloader build can be installed and run at the same time. Each has its own
+profile folder (this app: `%APPDATA%\Asciilands Desktop Stable`; the first start after 2.2.1
+copies your settings and logins over from `%APPDATA%\Asciilands Desktop`, the folder
+the two used to share, and leaves that folder as it is). The game account is shared: sign in or out in
+one, and the other follows at its next start. It is kept in `%APPDATA%\Asciiwraps Shared`,
+encrypted so only your Windows user can read it. Start with `--no-shared-account` to keep this app
+out of it. Details, and the contract the other app follows: [docs/side-by-side.md](docs/side-by-side.md).
 
 ## How much faster
 

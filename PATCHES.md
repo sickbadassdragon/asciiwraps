@@ -1,8 +1,7 @@
 # Asciilands Desktop: patches
 
 Asciilands Desktop is a Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the
-game from `https://asciilands.io/play/` and applies the patches below, all always on except
-`readback-async`, which needs a start-up flag. Measurements
+game from `https://asciilands.io/play/` and applies the patches below, all always on. Measurements
 are logged in [MEASUREMENTS.md](MEASUREMENTS.md). The full reasoning for each patch is in its
 `optimizations/<id>/patches.src.js` and `manifest.json`.
 
@@ -40,8 +39,6 @@ Patch ids (the names the console notes as applied) are in quotes.
 | `paint-containment` | injected CSS | CSS containment on the full-screen label layers, only while each is checked to fill the window exactly. |
 | `instant-panels` | `game_web_app.js` | A chest, station or stall window appears at once with a loading line until the server answers. It only shows something: clicks on it are dropped. |
 | `effect-overlay` | `scene-effects.js`, `sky-treasures.js`, `combat.js` | "overlay-skip": an empty effect overlay is not cleared and uploaded again. "sky-treasures-range" and "target-lock-stamp": these two layers repaint only when their picture changes. |
-| `readback-copy` | `gpu-renderer.js` | The mesh readback copy makes its checks once a row instead of once a sample. Same writes, same order. |
-| `readback-async` | `gpu-renderer.js` | Off unless the app is started with `--async-readback`. The mesh pass is read back without stopping the main thread; the engine gets the pass before. See below. |
 | `mesh-cache` | `gpu-renderer.js` | Meshes are dropped after 60 s unused instead of 600 passes (5 s at 120 Hz). Costs some graphics memory. |
 | `pose-calls` | `game_web_app.js` | "pose-receive": direct engine calls for other players' poses. "pose-send-key": the own pose is not turned into JSON again when unchanged. No send is skipped or changed. |
 | `combat-calls` | `combat.js` | "creature-calls": direct engine call per creature. "body-colliders": the collider list is rebuilt only when something moved. |
@@ -51,14 +48,25 @@ Patch ids (the names the console notes as applied) are in quotes.
 
 ### Retired: now in the game
 
-The game took these in as of client build `4b156bd0c5b3` (13 Dec 2026), so they were removed from
-the app. Their measurements stay in [MEASUREMENTS.md](MEASUREMENTS.md), marked retired.
+The game took these in, so they were removed from the app. Their measurements stay in
+[MEASUREMENTS.md](MEASUREMENTS.md), marked retired.
+
+As of client build `4b156bd0c5b3` (13 Dec 2026):
 
 - **`structure-updates`** ("structure-compare"): the game compares structures with its own
   `sameAsJson` instead of two `JSON.stringify` calls.
 - **`lazy-state`**: the game's `publishBrowserlandsState` makes the state copy only when it is read.
 - **`character-uploads`**: `character-renderer.js` uploads character art and mask only when their
   bytes changed.
+
+As of client build `98d0a34ba3ac` (17 Dec 2026):
+
+- **`readback-async`** (was off unless started with `--async-readback`): the game has its own
+  async readback in `gpu-renderer.js`, built on this patch's idea and measurements. It is the
+  **Async readback** setting under Settings > Video, off by default. A late result makes the
+  engine draw the pass again, so a view that stops settles on the current frame.
+- **`readback-copy`**: the game's copy of the readback into the engine's samples is now one loop
+  per case, with no tests per sample.
 
 ### Details
 
@@ -91,7 +99,9 @@ the app. Their measurements stay in [MEASUREMENTS.md](MEASUREMENTS.md), marked r
   reflection, which took 120 fps down to 15-25 fps beside buildings. While nothing changes, the
   kept result is written back and the upload, draws and blocking readback are skipped. Passes with
   GPU terrain are never reused. In the world, 688 reused passes were compared with real ones: no
-  differences. The larger part of the lake cost is in the engine and is not touched.
+  differences. The larger part of the lake cost is in the engine and is not touched. With the
+  game's own Async readback setting on, only passes read back at once are kept, so it rarely has
+  a result to reuse.
 - **`room-early`, the room cache.** Indoors the game found the room again on every half-step:
   among the structures within 150 units and, in a room that reaches the edge of that window, once
   more among every structure in the region. The result depends on the character only through the
@@ -102,26 +112,6 @@ the app. Their measurements stay in [MEASUREMENTS.md](MEASUREMENTS.md), marked r
   the next window holds exactly the same structures. The game's two-step search is unchanged.
   Walking in a hall, 56 to 61 fps; the same rooms at 445 positions in the world and 4,303 offline.
   Comparison switch: `roomMemo`.
-- **`readback-async`.** Loaded only when the app is started with `--async-readback`
-  (`"Asciilands Desktop.exe" --async-readback`, or `npm start -- --async-readback`). After drawing
-  the mesh pass the game calls `gl.readPixels`, which stops the main thread until the graphics
-  card has finished (27% of the main thread while walking through a town, see
-  [DeveloperNote.md](DeveloperNote.md)). The patch reads into a pixel buffer object, which does not
-  wait, and gives the engine the result of the pass before, fetched at the start of the next pass.
-  The first pass and a pass at a new frame size use the game's own blocking read. When the view
-  stops, the patch turns the camera by 0.002 degrees once (alternating direction), so the engine
-  draws once more, and the next pass uses the game's own blocking read: the picture left standing
-  is the game's own. (Until 2026-12-11 that pass took the earlier result; after letting go of the
-  telescope the picture then stayed the telescope's until the player moved.) The first pass after a
-  frame without one, and every pass while the telescope or photo view is up, also use the game's
-  blocking read. Measured on the game's test
-  server: about 1.5 to 1.9 ms less per frame with the camera turning. Not tried against mouse look
-  or held turn keys; with it on, `lake-mesh-memo` rarely has a result to reuse.
-
-  **Warning:** with this patch on, the rendered picture of the world (terrain and buildings) is
-  always one frame behind. The higher frame rate could make up for that, since each frame is then
-  shorter, but this has not been confirmed: it should be tested on a low-end device before it is
-  turned on by default.
 
 ## Settings that draw fewer pixels
 
@@ -150,6 +140,10 @@ always on.
 - **Links:** the game's other pages (the terms) open in an app window; everything else opens in the
   normal browser. Discord's own pages may load in the game window (linking a Discord account
   goes there and back). Permission requests are allowed for the game's own pages only.
+- **Updates (not a game patch):** at each start a released build reads a signed list of the latest
+  stable release from GitHub; when it is newer, a box asks whether to update (every start, until
+  the player does). Nothing is sent to the game's server. Release files (installer, portable exe,
+  zip) and how an update is put in: [docs/updates.md](docs/updates.md).
 
 ## Signing in
 
@@ -169,7 +163,8 @@ collects the session by itself. The code lasts 180 seconds and works once.
   it, and the button is locked for the first 3 seconds with a countdown. After 180 seconds the
   dialog says the code has expired.
 - **Staying signed in:** the login is a cookie in the app's profile
-  (`%APPDATA%\Asciilands Desktop`), written out when the window closes.
+  (`%APPDATA%\Asciilands Desktop Stable`), written out when the window closes. It is also shared
+  with the modloader build, encrypted for the Windows user ([docs/side-by-side.md](docs/side-by-side.md)).
 - **Checked live (2026-12-10, clean profiles):** Google and Discord each signed in, and the app was
   still signed in after closing and reopening.
 
@@ -185,8 +180,9 @@ Fixes in the game would help every player. Most are worked around above.
 4. `_AK_GroundWearApply` costs about 12 ms per call whatever its size.
 5. HUD setters rewrite the DOM every frame; 90-94 % of the calls change nothing.
 6. The mesh readback uses a blocking `gl.readPixels` every frame, twice near water. An async
-   readback, or drawing reflections in the same pass, would remove the stall. `readback-async`
-   above tries the first from outside; in the engine it could be done without the one-frame lag.
+   readback, or drawing reflections in the same pass, would remove the stall. The game now offers
+   the first as its Async readback setting (off by default, one frame late); in the engine it
+   could be done without the one-frame lag.
 7. Small actions (`build_delete`, harvest resync, a denied build) reapply every structure.
 8. The High and Ultra presets raise Glyph density without saying so.
 9. Water shimmer is Perlin noise on the CPU for every water cell every frame (up to 4 octaves).

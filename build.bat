@@ -1,11 +1,16 @@
 @echo off
 setlocal EnableExtensions
 rem ------------------------------------------------------------------------
-rem  Builds Asciilands Desktop from this folder into a zip in dist\.
+rem  Builds Asciilands Desktop from this folder into dist\:
+rem    Asciilands-Desktop-<version>-win-x64.zip     unzip anywhere
+rem    Asciilands-Desktop-Setup-<version>.exe       the installer (per user)
+rem    Asciilands-Desktop-<version>-portable.exe    one exe, runs anywhere
+rem    Asciilands-Desktop-<version>-app.asar        the code update (docs\updates.md)
+rem    SHA256SUMS.txt                               their checksums
 rem
-rem    build.bat                        the release zip
-rem    build.bat --copy-to-documents    also put a copy of the zip in
-rem                                     your Documents folder
+rem    build.bat                        the release files
+rem    build.bat --copy-to-documents    also put a copy of the three files
+rem                                     in your Documents folder
 rem    build.bat --no-pause             do not wait for a key at the end
 rem ------------------------------------------------------------------------
 cd /d "%~dp0"
@@ -73,14 +78,15 @@ if errorlevel 1 (
   goto failed
 )
 
-rem ---- 4-6. Build, leak check of the app, zip, checksum
+rem ---- 4-6. Build, leak check of the app, installer, portable exe, zip, checksums
 echo.
 call node scripts\build.js %*
 if errorlevel 1 goto failed
 
 echo.
 echo  ==========================================================
-echo   Finished. The zip and SHA256SUMS.txt are in the dist folder:
+echo   Finished. The zip, the Setup exe, the portable exe and
+echo   SHA256SUMS.txt are in the dist folder:
 echo      %CD%\dist
 echo  ==========================================================
 echo.

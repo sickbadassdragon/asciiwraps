@@ -8,22 +8,66 @@
    built-in sign-in patches (game-page.js, game-patches.js). The
    frame-rate limit (Performance menu) paces the game's own loop, which also
    runs its network and sends the player's position 20 times a second; so it
-   never goes below 20 frames a second. */
+   never goes below 20 frames a second.
+
+   Updates (update.js, docs/updates.md): at every launch of a released
+   build, a signed list of the latest stable release is read in the
+   background. When it is newer, a box asks the player whether to update
+   (every launch, until they do); nothing is downloaded before they agree.
+   When the newer release needs no other Electron, only its code (the
+   app.asar, a few hundred KB) is downloaded and the app restarts into it:
+   boot.js, the entry point, checks it and runs it (or this copy's own code).
+   global.asciiwrapsBoot is what boot.js decided. */
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, clipboard, session: electronSession } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-// A profile folder given on the command line (--user-data-dir=...) is used
-// for settings and logins too, so a test run never touches the real profile.
-{
-  const arg = process.argv.find(a => a.startsWith('--user-data-dir='));
-  if (arg) app.setPath('userData', path.resolve(arg.slice('--user-data-dir='.length)));
-}
+const pkgJson = require('../package.json');
+const { version } = pkgJson;
+const updateLib = require('./update.js');
+// What the entry point (boot.js) decided: { shippedVersion, version, code:
+// { version, file } | null, reason, stale, loaded() }. Null when this file is
+// started directly (not through boot.js).
+const boot = global.asciiwrapsBoot && typeof global.asciiwrapsBoot === 'object' ? global.asciiwrapsBoot : null;
+
+// A test build of the updater only (scripts/build.js --update-test, never a
+// release: build.js refuses to make a release that has it, and checks the
+// release's app.asar for it). package.json "asciiwrapsUpdateTest":
+//   { baseUrl: "http://127.0.0.1:<port>/", publicKeyPem, userData, answer?,
+//     sharedDir?, appData? }
+// the list and the assets from a local server, signed with a test key; its
+// own profile folder; always quiet (below); answer "update" or "later" takes
+// the place of the boxes. appData (side-by-side tests): a scratch folder
+// that stands in for %APPDATA%: the profile is <appData>\Asciilands Desktop
+// Stable, copied from <appData>\Asciilands Desktop, and the shared account is
+// in <appData>\Asciiwraps Shared (userData is then not used). Nothing on the command line or in the
+// environment can turn it on.
+const UPDATE_TEST = (() => {
+  const t = app.isPackaged ? pkgJson.asciiwrapsUpdateTest : null;
+  if (!t || typeof t !== 'object') return null;
+  const origin = updateLib.originOf(t.baseUrl);
+  if (!updateLib.isTestOrigin(origin) || typeof t.publicKeyPem !== 'string' || typeof t.userData !== 'string' || !path.isAbsolute(t.userData)) return null;
+  const appData = typeof t.appData === 'string' && path.isAbsolute(t.appData) ? t.appData : null;
+  const sharedDir = typeof t.sharedDir === 'string' && path.isAbsolute(t.sharedDir) ? t.sharedDir : null;
+  return { baseUrl: String(t.baseUrl), origin, publicKeyPem: t.publicKeyPem, userData: t.userData, answer: t.answer, appData, sharedDir };
+})();
+// This app's own profile folder (identity.js; docs/side-by-side.md):
+// %APPDATA%\Asciilands Desktop Stable, copied once from the folder it
+// shared with the modloader build until 2.2.1; a test build's own; or one
+// given on the command line (--user-data-dir=...), which is used for
+// settings and logins too, so a test run never touches the real profile.
+// boot.js has already set it up; started without boot.js, it is done here.
+const identity = (boot && boot.identity && boot.identity.userData) ? boot.identity
+  : require('./identity.js').apply({
+    app, argv: process.argv, testUserData: UPDATE_TEST && !UPDATE_TEST.appData ? UPDATE_TEST.userData : null,
+    testAppData: UPDATE_TEST ? UPDATE_TEST.appData : null, version, log: t => console.log(t),
+  });
+if (identity.userData && app.getPath('userData') !== identity.userData) app.setPath('userData', identity.userData);
 
 const paths = require('./paths.js');
 const gamePage = require('./game-page.js');
-const { version } = require('../package.json');
+const sharedAccount = require('./shared-account.js');
 
 const GAME_URL = 'https://asciilands.io/play/';
 const GAME_HOST = /(^|\.)asciilands\.(io|com)$/;
@@ -260,10 +304,10 @@ app.on('web-contents-created', (_event, contents) => {
 
 // ---------------------------------------------------------------- window
 // Quiet mode, from source only (ASCIIWRAPS_QUIET=1; a packaged app ignores
-// it): for test runs on a PC that is in use. The window is shown without
+// it; an updater test build is always quiet): for test runs on a PC that is in use. The window is shown without
 // taking the focus (showInactive), at 1024x640, never maximized or focused,
 // and muted.
-const QUIET = !app.isPackaged && process.env.ASCIIWRAPS_QUIET === '1';
+const QUIET = (!app.isPackaged && process.env.ASCIIWRAPS_QUIET === '1') || !!UPDATE_TEST;
 const liveWindow = w => (w && !w.isDestroyed() ? w : null);
 
 function createMainWindow() {
@@ -290,12 +334,27 @@ function createMainWindow() {
   if (QUIET) mainWindow.webContents.setAudioMuted(true);
   mainWindow.once('ready-to-show', () => {
     if (!liveWindow(mainWindow)) return;
-    if (QUIET) { mainWindow.setSize(1024, 640); mainWindow.showInactive(); return; }
+    if (QUIET) { mainWindow.setSize(1024, 640); mainWindow.showInactive(); windowShown.resolve(); return; }
     mainWindow.maximize();
     mainWindow.show();
+    windowShown.resolve();
   });
   mainWindow.on('close', flushCookies);
   mainWindow.on('closed', () => { mainWindow = null; });
+  // The start guard (boot.js): this code got as far as a game window that
+  // loaded something (the game, or an error page when offline).
+  {
+    let done = false;
+    const loaded = () => {
+      if (done) return;
+      done = true;
+      try { if (boot && typeof boot.loaded === 'function') boot.loaded(); } catch (err) { console.error('boot: loaded() failed:', err && err.message || err); }
+      appStarted.resolve();
+    };
+    mainWindow.once('ready-to-show', loaded);
+    mainWindow.webContents.once('did-finish-load', loaded);
+    mainWindow.webContents.on('did-fail-load', (_e, code, _d, _u, isMainFrame) => { if (isMainFrame && code !== -3) loaded(); });
+  }
   // On a screen with another refresh rate, a number limit moves to the
   // nearest one that divides it.
   let lastHz = 0;
@@ -325,11 +384,14 @@ function createMainWindow() {
   // The game page is loaded only once the request interception is in
   // place: its first scripts are asked for soon after the page itself, and
   // a script fetched before the interception is on goes unpatched.
+  // The account shared with the modloader build is taken in first, so the
+  // game starts signed in to it (never more than a few seconds' wait).
   const intercepting = gamePage.attach(mainWindow.webContents);
   watchShortcuts(mainWindow.webContents);
   watchReports(mainWindow.webContents);
   const win = mainWindow;
-  intercepting.then(() => { if (liveWindow(win)) win.loadURL(GAME_URL); });
+  const accountReady = shared ? Promise.race([shared.ready, new Promise(r => setTimeout(r, SHARED_WAIT_MS))]) : null;
+  Promise.all([intercepting, accountReady]).then(() => { if (liveWindow(win)) win.loadURL(GAME_URL); });
 }
 
 // The app's own shortcuts. In the world the game takes Alt (free cursor) and
@@ -437,8 +499,36 @@ async function toggleSetting(key, item) {
 
 // Logins are cookies in the app's own profile (the default session, kept on
 // disk in userData). They are written out before the app leaves, so the
-// player is still signed in at the next start.
-const flushCookies = () => electronSession.defaultSession.cookies.flushStore().catch(() => {});
+// player is still signed in at the next start. A change to the game
+// account still waiting to go to the shared store is written then too.
+const flushCookies = () => Promise.all([
+  electronSession.defaultSession.cookies.flushStore().catch(() => {}),
+  shared ? Promise.race([shared.flush(), new Promise(r => setTimeout(r, SHARED_WAIT_MS))]).catch(() => {}) : null,
+]);
+
+// ---------------------------------------------------------------- the shared account
+// The game account (its sign-in cookies only) is shared with the modloader
+// build through %APPDATA%\Asciiwraps Shared\account.json, encrypted for this
+// Windows user (shared-account.js, docs/side-by-side.md). Off with
+// --no-shared-account; --shared-account-dir=<folder> puts it elsewhere (tests).
+// An updater test build uses a folder of its own (its "sharedDir", else
+// <its appData>\Asciiwraps Shared, else "shared-account" beside its
+// profile), never the player's.
+const SHARED_WAIT_MS = 8000;
+let shared = null;
+function startSharedAccount() {
+  try {
+    const testDir = !UPDATE_TEST ? null : UPDATE_TEST.sharedDir || (UPDATE_TEST.appData ? sharedAccount.defaultDir(UPDATE_TEST.appData)
+      : path.join(path.dirname(UPDATE_TEST.userData), 'shared-account'));
+    shared = sharedAccount.attach({
+      session: electronSession.defaultSession, appData: app.getPath('appData'), argv: process.argv, userData: app.getPath('userData'),
+      writer: `asciilands-desktop ${version} (stable)`, log: t => console.log(t), testDir,
+    });
+  } catch (err) {
+    console.error('shared account: could not start:', err && err.message || err);
+    shared = null;
+  }
+}
 
 async function restart() {
   await flushCookies();
@@ -556,6 +646,159 @@ function buildMenu() {
   return Menu.buildFromTemplate(template);
 }
 
+// ---------------------------------------------------------------- updates
+// update.js does the list, the download and the checks; here are the boxes,
+// the progress in the taskbar and the quitting. Everything is logged to
+// userData\update\update.log.
+let updater = null;
+const deferred = () => { let resolve; const p = new Promise(r => { resolve = r; }); p.resolve = () => resolve(); return p; };
+const windowShown = deferred();
+const appStarted = deferred();      // the game window loaded something (the start guard's mark)
+const updateLogFile = path.join(app.getPath('userData'), 'update', 'update.log');
+function updateLog(text) {
+  console.log('update: ' + text);
+  try {
+    fs.mkdirSync(path.dirname(updateLogFile), { recursive: true });
+    try { if (fs.statSync(updateLogFile).size > updateLib.LIMITS.log) fs.renameSync(updateLogFile, updateLogFile + '.1'); } catch {}
+    fs.appendFileSync(updateLogFile, `${new Date().toISOString()}  ${version}  ${text}\n`);
+  } catch {}
+}
+// A box parented to the game window. In an updater test build with an
+// answer (ASCIIWRAPS_UPDATE_TEST_ANSWER=update|later, else the build's own),
+// no box: the answer is taken from there and logged (test runs must not
+// take the focus).
+async function updateBox(options) {
+  const answer = UPDATE_TEST ? (process.env.ASCIIWRAPS_UPDATE_TEST_ANSWER || UPDATE_TEST.answer) : '';
+  if (answer === 'update' || answer === 'later') {
+    const response = options.buttons && options.buttons.length > 1 ? (answer === 'update' ? 0 : 1) : 0;
+    updateLog(`test build: box "${options.message}" answered ${response} (${answer})${options.detail ? ' | ' + options.detail.replace(/\n+/g, ' / ') : ''}`);
+    return { response };
+  }
+  const win = liveWindow(mainWindow);
+  return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
+}
+const megabytes = bytes => `${Math.max(1, Math.round(bytes / 1048576))} MB`;
+
+function startUpdates() {
+  updater = updateLib.create({
+    userData: app.getPath('userData'),
+    execPath: process.execPath,
+    env: process.env,
+    version,
+    channel: updateLib.channelOf(pkgJson),
+    isPackaged: app.isPackaged,
+    keys: UPDATE_TEST ? [UPDATE_TEST.publicKeyPem] : [require('./update-key.js').PUBLIC_KEY_PEM],
+    ...(UPDATE_TEST ? { indexUrl: UPDATE_TEST.baseUrl + updateLib.INDEX_FILE, testOrigin: UPDATE_TEST.origin } : {}),
+    extraArgs: process.argv.filter(a => a.startsWith('--user-data-dir=') || a.startsWith('--shared-account-dir=') || a === '--no-shared-account'),
+    logFile: updateLogFile,
+    log: updateLog,
+    electron: process.versions.electron,
+    boot: boot ? { shippedVersion: boot.shippedVersion, code: boot.code, reason: boot.reason, stale: boot.stale } : null,
+  });
+  if (UPDATE_TEST) updateLog(`TEST BUILD: the list comes from ${UPDATE_TEST.baseUrl}, signed with a test key`);
+  const arrived = updater.started();
+  if (app.isPackaged) updateLog(`started ${version}${boot && boot.code ? ` (code update; shipped ${boot.shippedVersion})` : ''}, pid ${process.pid}; this copy: ${JSON.stringify(updater.install())}`);
+  // An installer copy's Apps & features entry shows the version that runs.
+  appStarted.then(() => updater.syncAppsEntry()).catch(() => {});
+  (async () => {
+    if (arrived && !arrived.ok) {
+      await windowShown;
+      await updateBox({
+        type: 'warning', title: 'Asciilands Desktop update', noLink: true, buttons: ['OK'],
+        message: `The update to ${arrived.to} did not finish, so this is still ${version}.`,
+        detail: `${arrived.why ? `The new code was not used: ${arrived.why}.\n\n` : ''}Nothing else was changed. The app offers the update again below.\n\nLog: ${updateLogFile}`,
+      });
+    }
+    const offer = await updater.check();
+    if (!offer) return;
+    await windowShown;
+    await askUpdate(offer);
+  })().catch(err => updateLog('failed: ' + (err && err.stack || err)));
+}
+
+async function askUpdate(offer) {
+  const plan = updater.plan();
+  const size = (plan.how === 'installer' ? offer.assets.installer : plan.how === 'portable' ? offer.assets.portable : null)?.size || 0;
+  const how = {
+    code: `This is a small update (${Math.max(1, Math.round((plan.size || 0) / 1024))} KB): it downloads in a few seconds, then the game restarts by itself.`,
+    installer: `The new version (${megabytes(size)}) downloads in the background while you play. Then the game closes, the new version installs itself and the game starts again.`,
+    portable: `The new version (${megabytes(size)}) downloads in the background while you play. Then the game closes, this exe is replaced with the new one and the game starts again.`,
+    page: `${plan.why || 'This copy cannot replace itself.'} Update opens the download page in your browser.`,
+  }[plan.how];
+  const { response } = await updateBox({
+    type: 'info',
+    title: 'Asciilands Desktop update',
+    message: `Asciilands Desktop is out of date: ${version} \u2192 ${offer.version}.`,
+    detail: [...(offer.notes ? [offer.notes, ''] : []), how, 'Your settings and logins are kept.', '', 'Do you want to update now?'].join('\n'),
+    buttons: ['Update', 'Not now'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response !== 0) { updateLog(`the player chose Not now (${offer.version})`); return; }
+  updateLog(`the player chose Update (${offer.version}, ${plan.how})`);
+  const progress = (received, total) => {
+    const win = liveWindow(mainWindow);
+    if (win && total) win.setProgressBar(Math.min(1, received / total));
+  };
+  const result = await updater.update({ onProgress: progress });
+  liveWindow(mainWindow)?.setProgressBar(-1);
+  if (result.how === 'page') {
+    if (UPDATE_TEST) updateLog(`test build: would open ${result.page}`);    // a test run never opens the browser
+    else openOutside(result.page);
+    return;
+  }
+  if (!result.ok) {
+    await updateBox({
+      type: 'error', title: 'Asciilands Desktop update', noLink: true, buttons: ['OK'],
+      message: 'The update could not be installed.',
+      detail: `${result.error}\n\nNothing was changed; the app asks again at the next start.\n\nLog: ${updateLogFile}`,
+    });
+    return;
+  }
+  // A code update: stored and checked; the app starts again and boot.js runs it.
+  if (result.how === 'code') {
+    try {
+      await result.run();
+      updateLog(`the code update ${offer.version} is stored; restarting`);
+      await flushCookies();
+      await updater.relaunch(app);
+    } catch (err) {
+      updateLog(`the app could not start again by itself: ${err && err.message || err}`);
+      await updateBox({
+        type: 'info', title: 'Asciilands Desktop update', noLink: true, buttons: ['OK'],
+        message: `The update to ${offer.version} is ready.`,
+        detail: `Close the game and start it again to finish it.\n\nLog: ${updateLogFile}`,
+      });
+      return;
+    }
+    for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch {} }
+    app.exit(0);
+    return;
+  }
+  // The installer, or the portable exe's helper: started, then the app quits.
+  try { await result.run(); }
+  catch (err) {
+    updateLog(`the ${result.how === 'installer' ? 'installer' : 'helper'} did not start: ${err.message}`);
+    await updateBox({
+      type: 'error', title: 'Asciilands Desktop update', noLink: true, buttons: ['OK'],
+      message: 'The update could not be installed.',
+      detail: `${err.message}\n\nNothing was changed; the app asks again at the next start.\n\nLog: ${updateLogFile}`,
+    });
+    return;
+  }
+  updateLog(`the ${result.how === 'installer' ? 'installer' : 'helper'} runs; the app quits now`);
+  quitForUpdate();
+}
+// Logins written out, every window closed (so nothing holds the app open),
+// and out; at worst after 10 s.
+async function quitForUpdate() {
+  setTimeout(() => app.exit(0), 10000);
+  await flushCookies();
+  for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch {} }
+  app.quit();
+}
+
 // ---------------------------------------------------------------- lifecycle
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -574,7 +817,18 @@ if (!app.requestSingleInstanceLock()) {
     saveSettings();                 // writes out an updated or new settings file
     gamePage.setFrameCap(/^\d+(\.\d+)?$/.test(settings.frameCap) ? Number(settings.frameCap) : null);
     Menu.setApplicationMenu(buildMenu());
+    startSharedAccount();
     createMainWindow();
+    startUpdates();
   });
   app.on('window-all-closed', () => app.quit());
+  // A game account change still waiting (a sign-out just before quitting)
+  // goes to the shared store first.
+  let quitting = false;
+  app.on('before-quit', event => {
+    if (quitting || !shared || !shared.pending()) return;
+    event.preventDefault();
+    quitting = true;
+    Promise.race([shared.flush(), new Promise(r => setTimeout(r, SHARED_WAIT_MS))]).catch(() => {}).finally(() => app.quit());
+  });
 }

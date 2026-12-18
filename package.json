@@ -3,12 +3,14 @@
   "productName": "Asciilands Desktop",
   "version": "2.2.1",
   "description": "Desktop window for the Asciilands web game, with performance optimizations.",
-  "main": "src/main.js",
+  "main": "src/boot.js",
   "private": true,
   "author": "Asciilands Desktop contributors",
+  "asciiwrapsChannel": "stable",
   "scripts": {
     "start": "electron .",
     "build": "node scripts/build.js",
+    "build-update-index": "node scripts/build-update-index.js",
     "leak-check": "node scripts/leak-check.js",
     "leak-check:repo": "node scripts/leak-check.js --repo",
     "build-optimizations": "node scripts/build-optimizations.js"
@@ -44,6 +46,23 @@
         }
       ],
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "packElevateHelper": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Asciilands Desktop",
+      "uninstallDisplayName": "Asciilands Desktop",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "include": "build/installer.nsh",
+      "artifactName": "Asciilands-Desktop-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Asciilands-Desktop-${version}-portable.${ext}"
     }
   }
 }
