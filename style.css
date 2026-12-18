@@ -64,6 +64,14 @@ p { margin: 0 0 18px; }
 .fields dt { flex: 0 0 32%; color: var(--muted); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; padding-top: 2px; }
 .fields dd { margin: 0; flex: 1; min-width: 0; }
 
+/* ---- the big "Coming soon" */
+.soon { min-height: calc(100vh - 64px); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.soon h1 {
+  margin: 0; text-align: center;
+  font: 600 clamp(44px, 11vw, 132px)/1 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--gold); text-shadow: 0 6px 0 var(--gold-lo), 0 18px 40px rgba(0, 0, 0, .55);
+}
+
 /* ---- buttons: square, gold, with a hard bottom edge that presses in */
 .actions { display: flex; gap: 16px; flex-wrap: wrap; margin: 24px 0 22px; }
 .button {
