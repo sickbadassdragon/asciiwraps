@@ -1,31 +1,31 @@
 {
   "format": 1,
   "kind": "stable",
-  "sequence": 1,
-  "generated": "2026-12-18T02:18:17.347Z",
-  "version": "2.2.2",
+  "sequence": 2,
+  "generated": "2026-12-18T02:25:06.564Z",
+  "version": "2.2.3",
   "notes": "A new version of Asciilands Desktop is ready.",
   "assets": {
     "installer": {
-      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.2/Asciilands-Desktop-Setup-2.2.2.exe",
-      "sha256": "9ce7c07670865b488d21ea9fbb580e7652868603d0465355102ae49e1b6bec39",
-      "size": 121441519
+      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.3/Asciilands-Desktop-Setup-2.2.3.exe",
+      "sha256": "d3c679a90289146a9dad32d341843457dfa1d6e0c443e7999cff39eb1b209120",
+      "size": 121441386
     },
     "portable": {
-      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.2/Asciilands-Desktop-2.2.2-portable.exe",
-      "sha256": "f20adbe2eb25e2761ff32d266bd65307c5c93ca4cdeb96a7f4162faf58436d0a",
-      "size": 110579046
+      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.3/Asciilands-Desktop-2.2.3-portable.exe",
+      "sha256": "62e1530cfee3a8ae83cebf136d304fb63d9d409abb7a0dce7ca305a02e4c4080",
+      "size": 110577910
     },
     "zip": {
-      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.2/Asciilands-Desktop-2.2.2-win-x64.zip",
-      "sha256": "2223a90993f24fe4833eaa9e035710fc13367f53ff13bb6475bcc5796f374a07",
-      "size": 161905897
+      "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.3/Asciilands-Desktop-2.2.3-win-x64.zip",
+      "sha256": "3d8e78e27e3765b470e8ae26e75985455cf8803ad2de27c5ebeec5b99b02880f",
+      "size": 161905958
     }
   },
   "code": {
-    "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.2/Asciilands-Desktop-2.2.2-app.asar",
-    "sha256": "d09198f993e0ce950ab3cfb6b6834d40205cfc6856218fe01722fb6f87d040d8",
-    "size": 360038,
+    "url": "https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.3/Asciilands-Desktop-2.2.3-app.asar",
+    "sha256": "2e94ebc7a45f652eb1f2d31986198951328454bb112d4e2d05ebbc1a9ff47d2c",
+    "size": 360944,
     "electron": "45.5.0"
   }
 }
