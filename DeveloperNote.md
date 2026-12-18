@@ -24,28 +24,29 @@ thread's time, which the game used almost completely.
 | # | Where | Share | Can a patch here reach it? |
 | --- | --- | --- | --- |
 | 1 | The engine (WebAssembly): drawing the world, fitting the characters, lighting | 35% | No |
-| 2 | Waiting for the graphics card to return the mesh pass (`readPixels` in `gpu-renderer.js`) | 27% | Only by showing terrain and buildings a frame late. `readback-async` does that; it is off by default. |
+| 2 | Waiting for the graphics card to return the mesh pass (`readPixels` in `gpu-renderer.js`) | 27% | Only by showing terrain and buildings a frame late. The game now offers that itself as its Async readback setting (Settings > Video, off by default), so the app's `readback-async` was retired. |
 | 3 | The browser itself: compositing, memory management, timers | 9% | Hardly |
 | 4 | Preparing and uploading the frame's data for the graphics card (`gpu-renderer.js`, texture uploads) | 7% | No. It is the real data for the frame. |
 | 5 | All the rest of the game's scripts together: HUD, effects, signs, sailing, menus | 19% | Partly. No single file is over 3%; the larger ones are already patched. |
 | | Idle: the main thread waiting for the next frame | 3% | |
 | | **Total** | **100%** | |
 
-Items 1, 2 and 4 are the engine and its graphics-card pass: 69% of the frame. For item 2 there is
-now an optional patch, described below. Item 5 is where
+Items 1, 2 and 4 are the engine and its graphics-card pass: 69% of the frame. For item 2 the game now
+has its own optional async readback, described below. Item 5 is where
 the patches work, and what is left of it is many small pieces.
 
-## The optional read-back patch
+## Async readback, now in the game
 
-`readback-async` (started with `--async-readback`, see [PATCHES.md](PATCHES.md))
-reads the mesh pass into a buffer without waiting and gives the engine the pass before. Measured
-on the game's test server it took about 1.5 to 1.9 ms off each frame while the camera turned. It
-stays off by default for two reasons: the rendered picture of the world is always one frame
-behind, and to refresh the picture after a stop it turns the camera by 0.002 degrees, which was not
-tried against mouse look. The higher frame rate could make up for the late frame, but that should
-be tested on a low-end device first.
-The engine could do the same without either cost, because it knows which frame a result belongs
-to.
+The app's `readback-async` patch (it was started with `--async-readback`) read the mesh pass
+into a buffer without waiting and gave the engine the pass before. Measured on the game's test
+server it took about 1.5 to 1.9 ms off each frame while the camera turned. As of client build
+`98d0a34ba3ac` (17 Dec 2026) the game does this itself, built on that patch's idea and
+measurements: the **Async readback** setting under Settings > Video, off by default. A late result
+makes the engine draw the pass again, so a view that stops settles on the current frame without
+the patch's camera nudge. The picture of the world is still one frame behind while the view
+moves. The patch was retired (see [PATCHES.md](PATCHES.md)).
+The engine could do the same without the late frame, because it knows which frame a result
+belongs to.
 
 ## What could still be done here
 

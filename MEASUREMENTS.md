@@ -12,7 +12,7 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 - **Crossing** rows give the frozen time per region crossing: the sum of all frames longer than 50 ms from just before the crossing until 3 seconds after it. The patch was switched after every second crossing, so each state has both directions.
 - The crossing, menu, creature and forge rows come from a second run that recorded frame times only, not main-thread time.
 - Rows given as "ms/s in CPU profiles" are the time spent in the patched function itself and what it calls, per second of play, from profiles taken with the patch off and on.
-- Rows marked retired are patches the game has since taken in itself (client build `4b156bd0c5b3`, 13 Dec 2026); they are no longer in the app and are kept here as a record.
+- Rows marked retired are patches the game has since taken in itself (client build `4b156bd0c5b3`, 13 Dec 2026, or `98d0a34ba3ac`, 17 Dec 2026, as each row says); they are no longer in the app and are kept here as a record.
 - "No clear difference" means the rounds disagreed or the difference was inside the noise. "Not exercised" means the run never reached the situation the patch acts in.
 
 | Patch | What was measured | Before | After | Change |
@@ -53,7 +53,7 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | `pose-calls` | Standing, ms/s | 606 | 591 | -15 ms/s, at the edge of the noise |
 | | Walking, fps | 73.7 | 74.2 | No clear difference |
 | `preset-density` | Not measured: it changes what a preset selects | | | |
-| `readback-copy` | Standing, ms/s, eight rounds | 556 | 556 | No clear difference |
+| `readback-copy` (retired: adopted by the game, build `98d0a34ba3ac`) | Standing, ms/s, eight rounds | 556 | 556 | No clear difference |
 | | Walking, fps | 75.7 | 74.4 | No clear difference |
 | `region-crossing` | Crossing into the town's region (7,367 structures): frozen time per crossing, ms | 773 | 534 | -239 ms (3 crossings each) |
 | | The same: longest single frame, ms | 697 | 414 | -283 ms |
@@ -79,9 +79,12 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 | | Walking, the game's own 30-second report: fps | 60.5 | 74.3 | +13.8 fps |
 | | Walking, the same report: time outside the render and lighting, ms per frame | 9.71 | 5.82 | -3.89 ms |
 
-## `readback-async` (off by default)
+## `readback-async` (retired: adopted by the game, build `98d0a34ba3ac`)
 
-This patch is loaded only with `--async-readback` and is not in any number above. It was measured
+The game now has its own async readback, the Async readback setting under Settings > Video (off
+by default, client build `98d0a34ba3ac`, 17 Dec 2026), so this patch is no longer in the app. The
+numbers below are kept as a record. The patch was loaded only with `--async-readback` and is not in
+any number above. It was measured
 on 2026-12-10 on the game's test server (same engine and scripts as the live game, version
 `d02a5a24655e`), in a window of 1011x604 CSS pixels (render buffer 356x214 samples) at a spot with
 about 10,700 terrain triangles and 180 mesh draws in view, no other players.

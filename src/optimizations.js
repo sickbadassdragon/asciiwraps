@@ -1,7 +1,7 @@
 'use strict';
 /* The game optimizations: optimizations\<id>\, one folder each, all always
-   on, except one whose manifest names a "flag": that one is loaded only when
-   the app is started with --<flag>. No Electron here, so the checks and
+   on. One whose manifest names a "flag" (none does now) would be loaded only
+   when the app is started with --<flag>. No Electron here, so the checks and
    tests read them the same way.
 
    Each folder holds manifest.json (name, description, details, and which of
