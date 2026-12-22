@@ -1,12 +1,11 @@
-/* Christmas look, layered over style.css. To end it, revert the commit that
-   added this file. */
+/* Christmas look, layered over style.css. python _tools/theme.py default takes it
+   off every page, and python _tools/theme.py christmas puts it back. */
 :root { --berry: #cf3a34; --berry-hi: #ee6a5c; --berry-lo: #7d1d21; --snow: #f6f4ea; }
 
 /* the logo with its hat: 48x48, with the 32x32 logo inside at 12,16 */
 .brand-mark { width: 48px; height: 48px; margin: -10px -4px 0 -12px; background: url("logo-christmas.svg?v=3") center / 48px 48px no-repeat; }
 
 /* string of lights under the top bar, in two sets that take turns */
-.topbar { position: relative; }
 .topbar::before, .topbar::after {
   content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 28px; pointer-events: none;
   background: url("christmas-lights-a.svg") 0 0 repeat-x;
@@ -14,8 +13,8 @@
 .topbar::after { background-image: url("christmas-lights-b.svg"); animation: twinkle 2.4s steps(1) infinite; }
 @keyframes twinkle { 50% { opacity: .35; } }
 
-/* falling snow, behind everything */
-body { display: flex; flex-direction: column; overflow-x: hidden; }
+/* falling snow, behind everything but the hero scene */
+body { overflow-x: hidden; }
 body::before, body::after {
   content: ""; position: fixed; z-index: -1; left: 0; right: 0; bottom: 0; pointer-events: none;
 }
@@ -24,13 +23,29 @@ body::after { top: -960px; background: url("christmas-snow-near.svg"); animation
 @keyframes snow-far { to { transform: translateY(640px); } }
 @keyframes snow-near { to { transform: translateY(960px); } }
 
-.soon { flex: 1; min-height: 0; flex-direction: column; background: url("christmas-ground.svg") bottom / 640px 40px repeat-x; }
+/* snow on the scene, the lettering and along the bottom */
+:root { --look: christmas-; --town: url("christmas-town.webp"); --river: url("christmas-river.webp"); }
+.wordmark { background-image: url("christmas-wordmark.png?v=2"); }
 .soon h1 { text-shadow: 0 -.045em 0 var(--snow), 0 .045em 0 var(--gold-lo), 0 18px 40px rgba(0, 0, 0, .55); }
-.greeting { margin: 36px 0 0; color: var(--snow); font-size: clamp(16px, 2.4vw, 22px); letter-spacing: .08em; text-align: center; }
+.hero-inner::after { content: "Merry Christmas from asciiwraps"; margin-top: 14px; color: #ffc4b8; font-weight: 600; }
+.foot { padding-bottom: 74px; background: linear-gradient(var(--ink), var(--ink)) 0 calc(100% - 36px) / 100% 6px no-repeat, url("christmas-ground.svg") 0 calc(100% + 1px) / 640px 40px repeat-x var(--ink); }  /* the strip hides a hairline at the picture's top edge on scaled screens */
 
 .button.primary { background: var(--berry); color: #fff; border-color: var(--berry-hi); box-shadow: 0 4px 0 var(--berry-lo), 0 10px 24px rgba(0, 0, 0, .45); }
 .button.primary:hover { background: #b92f2b; color: #fff; }
 .button.primary:active { box-shadow: 0 1px 0 var(--berry-lo); }
+
+/* the downloads: berry red and pine green, with snow lying on top */
+.app-button { --face: var(--berry); --lit: var(--berry-hi); --lip: var(--berry-lo); --words: #fff; }
+.app-button.for-mods { --face: #2c6e42; --lit: #58a468; --lip: #123c24; --words: #fff; }
+.app-button::after { content: ""; position: absolute; left: 4px; right: 4px; top: -7px; height: 24px; background: url("christmas-cap.svg") 0 0 / 192px 24px repeat-x; pointer-events: none; }
+.app-button.for-mods::after { background-position-x: -84px; }
+.app-button { padding-top: 22px; }
+.app-more { top: 18px; color: #fff; }
+.choices { row-gap: 26px; }
+
+/* share-link pages: snow lying on the map's frame */
+.map-frame { margin-top: 32px; }
+.map-frame::before { content: ""; position: absolute; z-index: 1; left: -4px; right: -4px; top: -13px; height: 18px; background: url("christmas-ground.svg") 0 -16px / 640px 40px repeat-x; pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .topbar::after, body::before, body::after { animation: none; }

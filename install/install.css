@@ -1,0 +1,82 @@
+/* The install guide, on top of ../style.css. The choices at the top are radio
+   buttons, and the :has() rules show only what fits them, so it works without scripts. */
+.guide { flex: 1; width: 100%; max-width: 1040px; margin: 0 auto; padding: clamp(40px, 7vh, 72px) var(--gutter) 72px; }
+.guide h1 { margin: 0; font: 600 clamp(32px, 5vw, 52px)/1.15 var(--mono); }
+.guide h2 { margin: 0; font: 600 22px/1.3 var(--mono); color: var(--gold); }
+.started { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 24px; padding: 14px 20px; background: #1d2b1c; border: 1px solid #58a468; }
+.started[hidden] { display: none; }
+.started a { cursor: pointer; }
+
+.choose { margin-top: 24px; padding: 22px 28px 24px; background: var(--panel); border: 1px solid var(--edge); box-shadow: 0 5px 0 rgba(0, 0, 0, .5); }
+.picks { display: flex; flex-wrap: wrap; gap: 18px 40px; }
+.picks fieldset { display: flex; margin: 0; padding: 0; border: 0; }
+.picks legend { padding: 0; margin-bottom: 8px; color: var(--muted); font-size: 14px; }
+.picks input { position: absolute; opacity: 0; pointer-events: none; }
+.picks label { padding: 0 20px; line-height: 44px; font-weight: 600; color: var(--muted); background: #1a2521; border: 1px solid var(--edge); box-shadow: 0 3px 0 rgba(0, 0, 0, .55); cursor: pointer; }
+.picks label + input + label { border-left: 0; }
+.picks label:hover { color: var(--paper); }
+.picks input:checked + label { background: var(--gold); border-color: var(--gold); color: #1b1a0f; }
+.picks input:focus-visible + label { outline: 2px solid var(--gold-hi); outline-offset: 3px; z-index: 1; }
+.about-kind { margin-top: 20px; }
+
+.guide:has(#app-main:checked) [data-app]:not([data-app~="main"]),
+.guide:has(#app-modloader:checked) [data-app]:not([data-app~="modloader"]),
+.guide:has(#kind-installer:checked) [data-kind]:not([data-kind~="installer"]),
+.guide:has(#kind-portable:checked) [data-kind]:not([data-kind~="portable"]),
+.guide:has(#kind-zip:checked) [data-kind]:not([data-kind~="zip"]) { display: none; }
+
+.steps { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.05fr); gap: 0 20px; align-items: center; padding: 28px; background: var(--panel); border: 1px solid var(--edge); box-shadow: 0 5px 0 rgba(0, 0, 0, .5); }
+.steps > li + li { margin-top: 20px; }
+.steps > li::before { content: counter(step); align-self: start; width: 44px; background: var(--gold); color: #1b1a0f; font: 600 22px/44px var(--mono); text-align: center; }
+.words { align-self: start; padding-top: 7px; }
+.words p { margin-top: 10px; }
+.words .aside { color: var(--muted); font-size: 14px; }
+.step-get .button:not([href]) { background: var(--panel-hi); border-color: var(--edge); color: var(--muted); box-shadow: none; cursor: default; }
+.step-get .app-size { margin-left: 6px; color: inherit; font-size: 13px; opacity: .85; }
+
+/* the pictures: drawn here, so they stay sharp and there is nothing to retake */
+.pic { padding-left: 12px; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+.pic img { width: 100%; height: auto; border: 1px solid #000; }
+.pic p { margin: 0; }
+.win { position: relative; background: #f4f3ee; color: #1c1f1e; border: 1px solid #000; box-shadow: 0 4px 0 rgba(0, 0, 0, .45); }
+.win-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; padding: 6px 12px; background: #dcd9cd; font-size: 12px; }
+.win-bar i { width: 44px; height: 10px; background: linear-gradient(#555, #555) 0 100% / 10px 2px no-repeat, linear-gradient(#555, #555) 17px 0 / 10px 10px no-repeat, linear-gradient(#a33a32, #a33a32) 100% 0 / 10px 10px no-repeat; }
+.win .row { display: flex; align-items: center; gap: 12px; margin: 0 10px; padding: 8px 10px; }
+.win .row:last-child { margin-bottom: 14px; }
+.win .row + .row { margin-top: 2px; }
+.win .row > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.win small { display: block; color: #1f5fa8; font-size: 12px; }
+.ico { flex: none; width: 32px; height: 32px; background: url("../favicon.svg") center / contain no-repeat; }
+.ico.folder { background-image: url("../icon-folder.svg"); }
+.guide:has(#kind-zip:checked) .ico:not(.app, .folder) { background-image: url("../icon-zip.svg"); }
+.menu { width: 190px; margin: -4px 0 16px 62px; padding: 4px 0; background: #fff; border: 1px solid #b9b6ab; box-shadow: 0 4px 10px rgba(0, 0, 0, .3); }
+.menu span { display: block; padding: 5px 14px; }
+.pair { display: grid; gap: 14px; }
+.alert u { display: inline-block; margin: 10px 0 0 5px; }
+.alert { padding: 16px 18px; background: #1d5fa9; color: #fff; border: 1px solid #000; box-shadow: 0 4px 0 rgba(0, 0, 0, .45); font-size: 13px; overflow-wrap: anywhere; }
+.alert b { display: block; margin-bottom: 6px; font-size: 17px; font-weight: 400; }
+.alert .keys { display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px; }
+.alert .keys span { padding: 4px 16px; border: 2px solid #fff; }
+.signin { padding: 18px 20px; background: #0f1a14; color: var(--paper); border: 1px solid #b08d45; font: 14px/1.5 var(--mono); }
+.signin > b { display: block; margin-bottom: 8px; color: var(--gold); font-size: 17px; }
+.signin .code { margin: 10px 0 14px; font-size: 26px; font-weight: 600; }
+.signin .code span { margin-left: 10px; padding: 5px 12px; border: 1px solid #b08d45; font-size: 13px; font-weight: 400; vertical-align: 4px; }
+.signin .big { padding: 9px; background: var(--gold); color: #1b1a0f; text-align: center; font-weight: 600; }
+/* what to press */
+.here { outline: 3px solid #e8902a; outline-offset: 3px; }
+.win .here { background: #fbe8c8; outline-offset: 0; }
+
+.next { margin-top: 20px; padding: 24px 28px; background: var(--panel); border: 1px solid var(--edge); box-shadow: 0 5px 0 rgba(0, 0, 0, .5); }
+.next p { margin-top: 8px; }
+.trouble.faq { display: block; margin-top: 56px; }
+.trouble .faq-list { margin-top: 18px; }
+.home { margin-top: 44px; text-align: center; }
+
+@media (max-width: 760px) {
+  .steps > li { grid-template-columns: 36px minmax(0, 1fr); gap: 0 14px; padding: 20px 18px 22px; }
+  .steps > li::before { width: 36px; font-size: 18px; line-height: 36px; }
+  .pic { grid-column: 1 / -1; padding: 20px 0 0; }
+  .picks label { padding: 0 14px; }
+  .next, .choose { padding: 20px 18px; }
+}

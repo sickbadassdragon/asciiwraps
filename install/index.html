@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://raw.githubusercontent.com https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="How to install asciiwraps, step by step: Main or the Modloader, as an installer, a portable app or a zip.">
+<title>How to install · asciiwraps</title>
+<meta name="theme-color" content="#cf3a34">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="asciiwraps.com">
+<meta property="og:url" content="https://asciiwraps.com/install/">
+<meta property="og:title" content="How to install asciiwraps">
+<meta property="og:description" content="Step by step, with pictures. It takes about a minute.">
+<meta property="og:image" content="https://asciiwraps.com/og-christmas.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="asciiwraps in snow-capped gold pixel letters next to its logo in a Santa hat, with the tagline underneath">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../logo-christmas.svg?v=3" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css?v=11">
+<link rel="stylesheet" href="../install/install.css?v=1">
+<link rel="stylesheet" href="../christmas.css?v=10">
+<script src="../downloads.js?v=1" defer></script>
+<script src="../install/install.js?v=1" defer></script>
+<script type="module" src="../uri/topbar.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../"><span class="brand-mark" aria-hidden="true"></span>asciiwraps</a>
+  <nav class="topnav" aria-label="Site">
+    <a href="../">Home</a>
+    <a href="../#faq">FAQ</a>
+    <a href="https://github.com/sickbadassdragon/asciiwraps" target="_blank" rel="noopener noreferrer"><span class="icon icon-github" aria-hidden="true"></span>GitHub</a>
+    <a class="support" href="https://ko-fi.com/asciilands" target="_blank" rel="noopener noreferrer" title="Opens the Ko-fi page of the Asciilands developers"><span class="icon icon-heart" aria-hidden="true"></span><span class="support-text">Support Asciilands</span></a>
+    <a class="button small primary" href="../#apps">Download</a>
+  </nav>
+</header>
+<main class="guide">
+  <h1>How to install</h1>
+  <p class="started" id="started" role="status" hidden><b>Your download is starting.</b> <span>Nothing happening? <a id="again">Download it again</a></span></p>
+
+  <div class="choose">
+  <div class="picks">
+    <fieldset>
+      <legend>App</legend>
+      <input type="radio" name="app" id="app-main" checked><label for="app-main">Main</label>
+      <input type="radio" name="app" id="app-modloader"><label for="app-modloader">Modloader</label>
+    </fieldset>
+    <fieldset>
+      <legend>File</legend>
+      <input type="radio" name="kind" id="kind-installer" checked><label for="kind-installer">Installer</label>
+      <input type="radio" name="kind" id="kind-portable"><label for="kind-portable">Portable</label>
+      <input type="radio" name="kind" id="kind-zip"><label for="kind-zip">Zip</label>
+    </fieldset>
+  </div>
+  <p class="about-kind" data-kind="installer">The installer is the easiest. It adds shortcuts for you and doesn't need admin rights.</p>
+  <p class="about-kind" data-kind="portable">The portable version is one file. Nothing gets installed.</p>
+  <p class="about-kind" data-kind="zip">The zip is a folder you unpack and keep wherever you like.</p>
+  </div>
+
+  <ol class="steps">
+    <li>
+      <div class="words">
+        <h2>Download it</h2>
+        <p>Already downloading? Go to the next step.</p>
+        <p class="step-get">
+          <span data-app="main" data-kind="installer"><a class="button primary" data-get="installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-Setup-2.2.4.exe">Download <span class="app-size">116 MB</span></a></span>
+          <span data-app="main" data-kind="portable"><a class="button primary" data-get="portable" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-2.2.4-portable.exe">Download <span class="app-size">105 MB</span></a></span>
+          <span data-app="main" data-kind="zip"><a class="button primary" data-get="zip" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-2.2.4-win-x64.zip">Download <span class="app-size">154 MB</span></a></span>
+          <span data-app="modloader" data-kind="installer"><a class="button primary" data-get="mod-installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-Setup-1.3.5.exe">Download <span class="app-size">106 MB</span></a></span>
+          <span data-app="modloader" data-kind="portable"><a class="button primary" data-get="mod-portable" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-1.3.5-portable.exe">Download <span class="app-size">106 MB</span></a></span>
+          <span data-app="modloader" data-kind="zip"><a class="button primary" data-get="mod-zip" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-1.3.5-win-x64.zip">Download <span class="app-size">155 MB</span></a></span>
+        </p>
+        <p class="aside">If your browser says the file isn't commonly downloaded, choose <b>Keep</b>. In Edge it's under the three dots.</p>
+      </div>
+      <div class="pic" aria-hidden="true"><div class="win"><span class="win-bar"><span>Downloads</span><i></i></span>
+        <div class="row here"><span class="ico"></span><span><span class="file-name"></span><small>Open file</small></span></div>
+      </div></div>
+    </li>
+    <li data-kind="zip">
+      <div class="words">
+        <h2>Extract the zip</h2>
+        <p>Right-click the zip in your Downloads folder and choose <b>Extract All</b>, then <b>Extract</b>.</p>
+        <p class="aside">Don't skip this one. The app won't start from inside the zip.</p>
+      </div>
+      <div class="pic" aria-hidden="true"><div class="win"><span class="win-bar"><span>Downloads</span><i></i></span>
+        <div class="row"><span class="ico"></span><span><span class="file-name"></span></span></div>
+        <div class="menu"><span>Open</span><span class="here">Extract All...</span><span>Copy</span><span>Delete</span></div>
+      </div></div>
+    </li>
+    <li>
+      <div class="words">
+        <h2>Open it</h2>
+        <p data-kind="installer">Open the file you downloaded. It's in your Downloads folder.</p>
+        <p data-kind="installer">It installs in a few seconds, then the app opens by itself.</p>
+        <p data-kind="portable">Move the file wherever you want to keep it, such as your desktop. Then double-click it.</p>
+        <p data-kind="zip">Open the new folder, then the <b>Asciilands Desktop</b> folder inside it. Double-click <b>Asciilands Desktop.exe</b>.</p>
+      </div>
+      <div class="pic" aria-hidden="true">
+        <div class="win" data-kind="installer portable"><span data-kind="installer"><span class="win-bar"><span>Downloads</span><i></i></span></span><span data-kind="portable"><span class="win-bar"><span>Desktop</span><i></i></span></span>
+          <div class="row here"><span class="ico"></span><span><span class="file-name"></span></span></div>
+        </div>
+        <div class="win" data-kind="zip"><span class="win-bar"><span>Asciilands Desktop</span><i></i></span>
+          <div class="row"><span class="ico folder"></span><span>locales</span></div>
+          <div class="row"><span class="ico folder"></span><span>resources</span></div>
+          <div class="row here"><span class="ico app"></span><span>Asciilands Desktop.exe</span></div>
+        </div>
+      </div>
+    </li>
+    <li>
+      <div class="words">
+        <h2>If Windows shows a warning</h2>
+        <p>Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+        <p class="aside">You see this because the app isn't code-signed, so Windows doesn't recognise it. Only do this for files from this site or our GitHub page.</p>
+      </div>
+      <div class="pic pair" aria-hidden="true">
+        <div class="alert"><b>Windows protected your PC</b><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting.</p><p><u class="here">More info</u></p><p class="keys"><span>Don't run</span></p></div>
+        <div class="alert"><b>Windows protected your PC</b><p class="app-line">App: <span data-kind="installer portable" class="file-name"></span><span data-kind="zip">Asciilands Desktop.exe</span></p><p>Publisher: Unknown publisher</p><p class="keys"><span class="here">Run anyway</span><span>Don't run</span></p></div>
+      </div>
+    </li>
+    <li data-app="modloader">
+      <div class="words">
+        <h2>Press Play</h2>
+        <p>The launcher opens first. Press <b>Play</b> to start the game.</p>
+        <p>Want a new look or some mods? Press <b>Themes and mods</b> first. You can also change them later.</p>
+      </div>
+      <div class="pic"><img src="../install/launcher.webp" width="1040" height="1020" alt="The launcher, with the buttons Play, Themes and mods, Recommended settings and Uninstall"></div>
+    </li>
+    <li>
+      <div class="words">
+        <h2>Sign in and play</h2>
+        <p>Choose Google or Discord, then press <b>Open sign-in page</b>. Your browser opens.</p>
+        <p>Type in the code from the app and sign in there. Then go back to the game.</p>
+        <p class="aside">You stay signed in, so you only do this once.</p>
+      </div>
+      <div class="pic" aria-hidden="true"><div class="signin"><b>Sign in with Google</b><p>Enter your code on the opened page.</p><p class="code">123 456 <span>Copy code</span></p><p class="big here">Open sign-in page</p></div></div>
+    </li>
+  </ol>
+
+  <section class="next">
+    <h2>Next time</h2>
+    <p data-kind="installer">Open <b data-app="main">Asciilands Desktop</b><b data-app="modloader">Asciiwraps Modloader</b> from your desktop or the Start menu.</p>
+    <p data-kind="portable">Double-click the same file again.</p>
+    <p data-kind="zip">Double-click <b>Asciilands Desktop.exe</b> in the same folder. For a shortcut, right-click it and choose <b>Show more options</b>, <b>Send to</b>, then <b>Desktop</b>.</p>
+  </section>
+
+  <section class="trouble faq">
+    <h2>Something not working?</h2>
+    <div class="faq-list">
+      <details>
+        <summary>There's no "Run anyway"</summary>
+        <p>Some PCs only allow apps that are code-signed. This is common on work and school PCs, and on Windows 11 with Smart App Control turned on. The app can't run there, but you can still <a href="https://asciilands.io/play/" target="_blank" rel="noopener noreferrer">play in your browser</a>.</p>
+      </details>
+      <details data-kind="zip">
+        <summary>It says a file is missing</summary>
+        <p>The app was probably opened from inside the zip, or moved out of its folder. Extract the whole zip again and open it from the new folder.</p>
+      </details>
+      <details>
+        <summary>My sign-in code stopped working</summary>
+        <p>Each code only lasts three minutes. Go back and choose Google or Discord again to get a new one.</p>
+      </details>
+      <details>
+        <summary>Something else</summary>
+        <p>Look in the <a href="../#faq">FAQ</a>, or <a href="https://github.com/sickbadassdragon/asciiwraps/issues/new" target="_blank" rel="noopener noreferrer">tell us on GitHub</a>.</p>
+      </details>
+    </div>
+  </section>
+
+  <p class="home"><a class="button primary" href="../">Back to home</a></p>
+</main>
+<footer class="foot">
+  <div class="foot-inner">
+    <nav aria-label="Footer">
+      <a href="https://github.com/sickbadassdragon/asciiwraps/releases/latest" target="_blank" rel="noopener noreferrer">Download Main</a>
+      <a href="https://github.com/sickbadassdragon/asciiwraps/releases/tag/v1.3.5" target="_blank" rel="noopener noreferrer">Download Modloader</a>
+      <a href="../install/">How to install</a>
+      <a href="../theme/">Theme creator</a>
+      <a href="../sound/">Sound pack creator</a>
+      <a href="../#faq">FAQ</a>
+      <a href="https://github.com/sickbadassdragon/asciiwraps" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://ko-fi.com/asciilands" target="_blank" rel="noopener noreferrer">Support Asciilands</a>
+    </nav>
+    <p>Fan-made. Not made by or affiliated with the Asciilands developers. The game belongs to them.</p>
+  </div>
+</footer>
+</body>
+</html>

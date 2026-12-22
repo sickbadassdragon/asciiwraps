@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="asciiwraps: an unofficial desktop loader for Asciilands, with themes, sound packs and mods. Coming soon.">
-<title>Coming soon · asciiwraps</title>
+<meta name="description" content="asciiwraps: unofficial Windows apps for Asciilands. Play the base game made faster, or add themes, sound packs and mods.">
+<title>asciiwraps · Asciilands on your desktop</title>
 <meta name="theme-color" content="#cf3a34">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="asciiwraps.com">
@@ -19,21 +19,252 @@
 <meta property="og:image:alt" content="asciiwraps in snow-capped gold pixel letters next to its logo in a Santa hat, with the tagline underneath">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="logo-christmas.svg?v=3" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=2">
-<link rel="stylesheet" href="christmas.css?v=3">
+<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="christmas.css?v=10">
+<script src="phrases.js?v=1" defer blocking="render"></script>
+<script src="scene.js?v=1" defer></script>
+<script src="downloads.js?v=1" defer></script>
+<script type="module" src="uri/topbar.js"></script>
 </head>
 <body>
 <header class="topbar">
-  <span class="brand"><span class="brand-mark" aria-hidden="true"></span>asciiwraps</span>
-  <span class="tag">unofficial loader</span>
-  <nav class="topnav">
-    <a class="button small" href="https://asciilands.io/play/" target="_blank" rel="noopener noreferrer">Play Original</a>
-    <a class="button small primary" href="https://github.com/sickbadassdragon/asciiwraps/releases" target="_blank" rel="noopener noreferrer">Get asciiwraps</a>
+  <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"></span>asciiwraps</a>
+  <nav class="topnav" aria-label="Site">
+    <a href="./">Home</a>
+    <a href="#faq">FAQ</a>
+    <a href="https://github.com/sickbadassdragon/asciiwraps" target="_blank" rel="noopener noreferrer"><span class="icon icon-github" aria-hidden="true"></span>GitHub</a>
+    <a class="support" href="https://ko-fi.com/asciilands" target="_blank" rel="noopener noreferrer" title="Opens the Ko-fi page of the Asciilands developers"><span class="icon icon-heart" aria-hidden="true"></span><span class="support-text">Support Asciilands</span></a>
+    <a class="button small primary" href="#apps">Download</a>
   </nav>
 </header>
-<main class="soon">
-  <h1>Coming soon</h1>
-  <p class="greeting">Merry Christmas from asciiwraps</p>
+<main>
+  <section class="hero">
+    <canvas class="scene" data-scene="town" data-at=".5 .5" aria-hidden="true"></canvas>
+    <div class="hero-inner">
+      <h1 class="wordmark">asciiwraps</h1>
+      <p class="tagline">Asciilands, on your desktop.</p>
+      <div class="choices">
+        <div class="get-app has-more">
+          <a class="app-button for-main" data-get="installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-Setup-2.2.4.exe">
+            <span class="app-icon" aria-hidden="true"></span>
+            <span class="app-words"><span class="app-verb">Download</span> <span class="app-name">Main</span> <span class="app-about">The normal game, made faster</span></span>
+            <span class="app-arrow" aria-hidden="true"></span>
+          </a>
+          <button class="app-more for-main" type="button" aria-expanded="false" aria-controls="more-1" aria-label="Other versions of Main"></button>
+          <div class="app-menu" id="more-1"><ul>
+            <li><a data-get="installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-Setup-2.2.4.exe"><span class="app-kind">Installer (.exe)</span><span class="app-size">116 MB</span><span class="app-about">Recommended. Adds a Start menu shortcut.</span></a></li>
+            <li><a data-get="portable" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-2.2.4-portable.exe"><span class="app-kind">Portable (.exe)</span><span class="app-size">105 MB</span><span class="app-about">One file, nothing to install.</span></a></li>
+            <li><a data-get="zip" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-2.2.4-win-x64.zip"><span class="app-kind">Zip (.zip)</span><span class="app-size">154 MB</span><span class="app-about">Extract it, then run it.</span></a></li>
+            <li><a href="https://github.com/sickbadassdragon/asciiwraps/releases/latest" target="_blank" rel="noopener noreferrer"><span class="app-kind">All files on GitHub</span></a></li>
+          </ul></div>
+        </div>
+        <div class="get-app has-more">
+          <a class="app-button for-mods" data-get="mod-installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-Setup-1.3.5.exe">
+            <span class="app-icon" aria-hidden="true"></span>
+            <span class="app-words"><span class="app-verb">Download</span> <span class="app-name">Modloader</span> <span class="app-about">Themes, sound packs and mods</span></span>
+            <span class="app-arrow" aria-hidden="true"></span>
+          </a>
+          <button class="app-more for-mods" type="button" aria-expanded="false" aria-controls="more-3" aria-label="Other versions of Modloader"></button>
+          <div class="app-menu" id="more-3"><ul>
+            <li><a data-get="mod-installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-Setup-1.3.5.exe"><span class="app-kind">Installer (.exe)</span><span class="app-size">106 MB</span><span class="app-about">Recommended. Adds a Start menu shortcut.</span></a></li>
+            <li><a data-get="mod-portable" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-1.3.5-portable.exe"><span class="app-kind">Portable (.exe)</span><span class="app-size">106 MB</span><span class="app-about">One file, nothing to install.</span></a></li>
+            <li><a data-get="mod-zip" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-1.3.5-win-x64.zip"><span class="app-kind">Zip (.zip)</span><span class="app-size">155 MB</span><span class="app-about">Extract it, then run it.</span></a></li>
+            <li><a href="https://github.com/sickbadassdragon/asciiwraps/releases/tag/v1.3.5" target="_blank" rel="noopener noreferrer"><span class="app-kind">All files on GitHub</span></a></li>
+          </ul></div>
+        </div>
+      </div>
+      <p class="fine">Free, for 64-bit Windows. <a href="install/">How to install</a></p>
+    </div>
+    <nav class="strip" aria-label="More">
+      <a href="theme/"><span class="chip">Soon</span>Theme creator</a>
+      <a href="sound/"><span class="chip">Soon</span>Sound pack creator</a>
+      <a href="https://asciilands.io/play/" target="_blank" rel="noopener noreferrer">Play Original</a>
+    </nav>
+  </section>
+
+  <section class="section" id="apps">
+    <h2>Two apps, and two tools on the way</h2>
+    <div class="showcase">
+      <input type="radio" name="pick" id="pick-main" aria-label="Main" checked>
+      <input type="radio" name="pick" id="pick-mods" aria-label="Modloader">
+      <input type="radio" name="pick" id="pick-theme" aria-label="Theme creator">
+      <input type="radio" name="pick" id="pick-sound" aria-label="Sound pack creator">
+      <div class="tabs">
+        <label class="tab" for="pick-main"><span class="tab-name">Main</span><span class="tab-text">The normal game in its own window, made faster.</span></label>
+        <label class="tab" for="pick-mods"><span class="tab-name">Modloader</span><span class="tab-text">The game with themes, sound packs and mods. Still experimental.</span></label>
+        <label class="tab" for="pick-theme"><span class="tab-name">Theme creator <span class="chip">Soon</span></span><span class="tab-text">Give the menus your own colours, fonts and pictures.</span></label>
+        <label class="tab" for="pick-sound"><span class="tab-name">Sound pack creator <span class="chip">Soon</span></span><span class="tab-text">Swap the game's sounds and music for your own.</span></label>
+      </div>
+      <div class="stage">
+        <article class="panel p-main">
+          <div class="picture"><canvas class="scene" data-scene="river" data-at=".64 .41" data-across="200" aria-hidden="true"></canvas></div>
+          <div class="panel-body">
+            <div>
+              <h3>Main</h3>
+              <p class="about">The normal game in its own window, made faster.</p>
+              <ul>
+                <li>No themes or mods added</li>
+                <li>24 speed fixes, always on, with no loss of detail</li>
+                <li>Tells you when an update is out and installs it for you</li>
+              </ul>
+            </div>
+            <div class="get">
+              <div class="get-app has-more">
+                <a class="app-button for-main" data-get="installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-Setup-2.2.4.exe">
+                  <span class="app-icon" aria-hidden="true"></span>
+                  <span class="app-words"><span class="app-verb">Download</span> <span class="app-name">Main</span></span>
+                  <span class="app-arrow" aria-hidden="true"></span>
+                </a>
+                <button class="app-more for-main" type="button" aria-expanded="false" aria-controls="more-3" aria-label="Other versions of Main"></button>
+                <div class="app-menu" id="more-3"><ul>
+                  <li><a data-get="installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-Setup-2.2.4.exe"><span class="app-kind">Installer (.exe)</span><span class="app-size">116 MB</span><span class="app-about">Recommended. Adds a Start menu shortcut.</span></a></li>
+                  <li><a data-get="portable" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-2.2.4-portable.exe"><span class="app-kind">Portable (.exe)</span><span class="app-size">105 MB</span><span class="app-about">One file, nothing to install.</span></a></li>
+                  <li><a data-get="zip" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v2.2.4/Asciilands-Desktop-2.2.4-win-x64.zip"><span class="app-kind">Zip (.zip)</span><span class="app-size">154 MB</span><span class="app-about">Extract it, then run it.</span></a></li>
+                  <li><a href="https://github.com/sickbadassdragon/asciiwraps/releases/latest" target="_blank" rel="noopener noreferrer"><span class="app-kind">All files on GitHub</span></a></li>
+                </ul></div>
+              </div>
+          <p class="fine">64-bit Windows. Point at the button for other versions.</p>
+            </div>
+          </div>
+        </article>
+        <article class="panel p-mods">
+          <img src="card-modloader.webp?v=2" width="1800" height="800" alt="The Skills menu, half in the game's own look and half in the Arcane Moonlight theme">
+          <div class="panel-body">
+            <div>
+              <h3>Modloader</h3>
+              <p class="about">The game with themes, sound packs and mods. Still experimental.</p>
+              <ul>
+                <li>Themes for the menus and HUD, switched while you play</li>
+                <li>Sound packs that replace the game's sounds and music</li>
+                <li>Browse mods and themes in the app and add them there</li>
+              </ul>
+            </div>
+            <div class="get">
+              <div class="get-app has-more">
+                <a class="app-button for-mods" data-get="mod-installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-Setup-1.3.5.exe">
+                  <span class="app-icon" aria-hidden="true"></span>
+                  <span class="app-words"><span class="app-verb">Download</span> <span class="app-name">Modloader</span></span>
+                  <span class="app-arrow" aria-hidden="true"></span>
+                </a>
+                <button class="app-more for-mods" type="button" aria-expanded="false" aria-controls="more-4" aria-label="Other versions of Modloader"></button>
+                <div class="app-menu" id="more-4"><ul>
+                  <li><a data-get="mod-installer" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-Setup-1.3.5.exe"><span class="app-kind">Installer (.exe)</span><span class="app-size">106 MB</span><span class="app-about">Recommended. Adds a Start menu shortcut.</span></a></li>
+                  <li><a data-get="mod-portable" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-1.3.5-portable.exe"><span class="app-kind">Portable (.exe)</span><span class="app-size">106 MB</span><span class="app-about">One file, nothing to install.</span></a></li>
+                  <li><a data-get="mod-zip" href="https://github.com/sickbadassdragon/asciiwraps/releases/download/v1.3.5/Asciiwraps-Modloader-1.3.5-win-x64.zip"><span class="app-kind">Zip (.zip)</span><span class="app-size">155 MB</span><span class="app-about">Extract it, then run it.</span></a></li>
+                  <li><a href="https://github.com/sickbadassdragon/asciiwraps/releases/tag/v1.3.5" target="_blank" rel="noopener noreferrer"><span class="app-kind">All files on GitHub</span></a></li>
+                </ul></div>
+              </div>
+          <p class="fine">64-bit Windows. Point at the button for other versions.</p>
+            </div>
+          </div>
+        </article>
+        <article class="panel p-theme">
+          <img src="card-theme.webp" width="1800" height="800" alt="The theme creator: looks and colours to pick, next to the game's backpack">
+          <div class="panel-body">
+            <div>
+              <h3>Theme creator <span class="chip">Soon</span></h3>
+              <p class="about">Give the menus your own colours, fonts and pictures.</p>
+              <ul>
+                <li>Runs in your browser</li>
+                <li>Makes themes for the modloader</li>
+              </ul>
+            </div>
+            <div class="get">
+          <a class="button" href="theme/">Open theme creator</a>
+            </div>
+          </div>
+        </article>
+        <article class="panel p-sound">
+          <img src="card-sound.webp" width="1800" height="800" alt="The sound pack creator: a list of game sounds and your own sound's waveform">
+          <div class="panel-body">
+            <div>
+              <h3>Sound pack creator <span class="chip">Soon</span></h3>
+              <p class="about">Swap the game's sounds and music for your own.</p>
+              <ul>
+                <li>Runs in your browser</li>
+                <li>Makes sound packs for the modloader</li>
+              </ul>
+            </div>
+            <div class="get">
+          <a class="button" href="sound/">Open sound pack creator</a>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section faq" id="faq">
+    <div class="faq-side">
+      <h2>FAQ</h2>
+      <p>Found a bug? Tell us on GitHub.</p>
+      <a class="button" href="https://github.com/sickbadassdragon/asciiwraps/issues/new" target="_blank" rel="noopener noreferrer">Report a bug</a>
+    </div>
+    <div class="faq-list">
+      <details>
+        <summary>Is this made by the Asciilands developers?</summary>
+        <p>No, it's fan-made and unofficial. Both apps open the real game from asciilands.io, and the game belongs to its developers.</p>
+      </details>
+      <details>
+        <summary>Which one should I get?</summary>
+        <p>Get Main if you just want the game to run faster. Get Modloader if you want themes, sound packs and mods. You can install both.</p>
+      </details>
+      <details>
+        <summary>How much faster is it?</summary>
+        <p>When we tested on 10 December, walking through a busy town went from 56 to 77 frames a second in Main. The game has added some of those fixes itself since then, so expect a smaller difference now. It also depends on your PC, and you may not see a change where the game already runs as fast as your screen can show.</p>
+      </details>
+      <details>
+        <summary>Will Main always be needed?</summary>
+        <p>Maybe not. Main only makes surface-level fixes, and it won't ever patch the game's engine. The game has already added a few of the same fixes itself, and if it ever has them all, you won't need Main any more. That would be a good result: everyone gets a faster game. Our long-term focus is the Modloader.</p>
+      </details>
+      <details>
+        <summary>Why does Windows say it protected my PC?</summary>
+        <p>The apps aren't code-signed, so Windows doesn't recognise them. Choose More info, then Run anyway. Only do that for a copy from this site or our GitHub page. The <a href="install/">install guide</a> shows each step.</p>
+      </details>
+      <details>
+        <summary>Are mods safe?</summary>
+        <p>Mods we've checked are signed, and can only connect to the addresses they list. Anything else is off until you allow it, and never gets internet access. A mod can still change what you see in the game, so only allow ones you trust.</p>
+      </details>
+      <details>
+        <summary>How do I update?</summary>
+        <p>Main asks when it starts if there's a new version. Modloader shows an Update button on its home screen.</p>
+      </details>
+      <details>
+        <summary>Does it work on a Mac, Linux or a phone?</summary>
+        <p>No, only on 64-bit Windows. Everywhere else you can <a href="https://asciilands.io/play/" target="_blank" rel="noopener noreferrer">play in your browser</a>.</p>
+      </details>
+      <details>
+        <summary>How do I remove it?</summary>
+        <p>Main: use Settings, then Apps, or delete the file if you got the portable or zip version. Modloader: press Uninstall in the launcher.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="closing">
+    <canvas class="scene" data-scene="river" data-at=".5 .66" aria-hidden="true"></canvas>
+    <div class="closing-inner">
+      <div>
+        <h2>Free and open source</h2>
+        <p>All of our code is public domain. Read it, change it or build it yourself.</p>
+      </div>
+      <a class="button primary" href="https://github.com/sickbadassdragon/asciiwraps" target="_blank" rel="noopener noreferrer"><span class="icon icon-github" aria-hidden="true"></span>View on GitHub</a>
+    </div>
+  </section>
 </main>
+<footer class="foot">
+  <div class="foot-inner">
+    <nav aria-label="Footer">
+      <a href="https://github.com/sickbadassdragon/asciiwraps/releases/latest" target="_blank" rel="noopener noreferrer">Download Main</a>
+      <a href="https://github.com/sickbadassdragon/asciiwraps/releases/tag/v1.3.5" target="_blank" rel="noopener noreferrer">Download Modloader</a>
+      <a href="install/">How to install</a>
+      <a href="theme/">Theme creator</a>
+      <a href="sound/">Sound pack creator</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/sickbadassdragon/asciiwraps" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://ko-fi.com/asciilands" target="_blank" rel="noopener noreferrer">Support Asciilands</a>
+    </nav>
+    <p>Fan-made. Not made by or affiliated with the Asciilands developers. The game belongs to them.</p>
+  </div>
+</footer>
 </body>
 </html>
