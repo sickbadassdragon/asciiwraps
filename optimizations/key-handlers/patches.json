@@ -4,8 +4,8 @@
     "file": "browserlands/game-menu.js",
     "edits": [
       {
-        "find": "if (!bridge.state.snapshot().connected) return;",
-        "replace": "if (!bridge.state.snapshot((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.keyChecks))?undefined:['connected']).connected) return;"
+        "find": "if (!bridge.state.snapshot().connected) return;\n      ev.preventDefault(); toggleRest();",
+        "replace": "if (!bridge.state.snapshot((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.keyChecks))?undefined:['connected']).connected) return;\n      ev.preventDefault(); toggleRest();"
       },
       {
         "find": "!menu.hidden || !bridge.state.snapshot().connected || window.akZoneTransferActive ||",

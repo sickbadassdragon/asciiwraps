@@ -19,7 +19,11 @@
    with it; when the new pose has the same names in the same order and the
    same values, its JSON text is exactly the text kept from that send, so it
    is used as it is instead of being made again. Any difference, or any other
-   kind of value, makes the text as the game does. Whether, when and what is
+   kind of value, makes the text as the game does. While the player is down
+   the game sends its last pose again with the text kept from before, and a
+   correction from the server may have moved that pose since, so a send with
+   the same text keeps the fields that text was made from instead of reading
+   the pose again. Whether, when and what is
    sent is decided by the game's own code from that same text: no send is
    skipped, added or changed. */
 const { OFF, lines } = require('../patch-helpers.js');
@@ -77,8 +81,15 @@ const SEND_HELPERS = lines(
   "        var t = typeof v;",
   "        return v === null || t === 'number' || t === 'string' || t === 'boolean' || t === 'undefined';",
   '      }',
-  '      function asciiwrapsRememberPose(sent, pose)',
+  '      function asciiwrapsRememberPose(sent, pose, previous)',
   '      {',
+  '        // The same text as the last send: it was made from the fields kept then (a downed pose can have moved since).',
+  '        if (sent && previous && previous.key === sent.key)',
+  '        {',
+  '          sent.asciiwrapsKeys = previous.asciiwrapsKeys;',
+  '          sent.asciiwrapsValues = previous.asciiwrapsValues;',
+  '          return;',
+  '        }',
   "        if (!sent || !pose || typeof pose !== 'object') return;",
   '        var keys = Object.keys(pose), values = [];',
   '        for (var i = 0; i < keys.length; i++)',
@@ -113,8 +124,8 @@ const SEND_DEF_REPLACE = lines(SEND_HELPERS, SEND_DEF_FIND);
 const SEND_KEY_FIND = '        var now = performance.now(), key = JSON.stringify(pose), previous = poseTransmission;';
 const SEND_KEY_REPLACE = `        var now = performance.now(), previous = poseTransmission, key = (!${off} && asciiwrapsSamePose(previous, pose)) ? previous.key : JSON.stringify(pose);`;
 
-const SEND_SENT_FIND = '            key: key, sent: now, action: pose.action };';
-const SEND_SENT_REPLACE = lines(SEND_SENT_FIND, '          asciiwrapsRememberPose(poseTransmission, pose);');
+const SEND_SENT_FIND = '            key: key, sent: now, action: pose.action, pose: pose };';
+const SEND_SENT_REPLACE = lines(SEND_SENT_FIND, '          asciiwrapsRememberPose(poseTransmission, pose, previous);');
 
 module.exports = [
   {

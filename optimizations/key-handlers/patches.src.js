@@ -21,7 +21,8 @@ module.exports = [
     id: 'key-state',
     file: 'browserlands/game-menu.js',
     edits: [
-      { find: 'if (!bridge.state.snapshot().connected) return;', replace: `if (!${state}) return;` },
+      // With the line after it: the closing menu's mouse hint has the same check (once per close, left alone).
+      { find: 'if (!bridge.state.snapshot().connected) return;\n      ev.preventDefault(); toggleRest();', replace: `if (!${state}) return;\n      ev.preventDefault(); toggleRest();` },
       { find: '!menu.hidden || !bridge.state.snapshot().connected || window.akZoneTransferActive ||', replace: `!menu.hidden || !${state} || window.akZoneTransferActive ||` },
       { find: '!menu.hidden||!bridge.state.snapshot().connected||window.akZoneTransferActive||', replace: `!menu.hidden||!${state}||window.akZoneTransferActive||` },
       { find: 'if ((!bridge.state.snapshot().connected && menu.hidden) || window.akZoneTransferActive) return;', replace: `if ((!${state} && menu.hidden) || window.akZoneTransferActive) return;` },
