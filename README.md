@@ -1,5 +1,10 @@
 # asciiwraps
 
+> [!WARNING]
+> **This branch is deprecated and no longer updated.** Its successor is the
+> [`modloader`](https://github.com/sickbadassdragon/asciiwraps/tree/modloader) branch, which has the
+> current version of the loader with themes, sound packs and mods. Please use that one instead.
+
 An unofficial Windows desktop app for [Asciilands](https://asciilands.io/play/). It loads the official
 game from asciilands.io and adds themes, a custom CSS layer and performance fixes. Once installed,
 the app is called **Asciilands Desktop**.
