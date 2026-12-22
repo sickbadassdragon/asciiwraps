@@ -178,7 +178,7 @@ const PARITY_READ_REPLACE = lines(
 // the uniforms say 0 and the shader's sky branch is the game's own. The sky shader is first compiled on its own: if it
 // does not compile, the game's own shader is used.
 const SKY_GLSL = [
-  'uniform vec4 awA,awCam,awView,awT,awMet,awMet2,awAur;uniform vec3 awHor,awGlow,awTop;uniform mat3 awRot;uniform samplerCube awStars,awMilky;uniform float awFar;uniform vec4 awTor;uniform sampler2D awTorch;',
+  'uniform vec4 awA,awCam,awView,awT,awMet,awMet2,awAur;uniform vec3 awHor,awGlow,awTop;uniform mat3 awRot;uniform samplerCube awStars,awMilky;uniform float awFar;uniform vec4 awTor;uniform sampler2D awTorch;uniform float awEt;float awS=0.0,awL=255.0;',
   // The world direction (x east, y north, z up) of a point of the light map (page.js skyRay) and back (skyProject).
   'vec3 awRay(vec2 p){vec2 rt=vec2(awCam.y,-awCam.x);return normalize(vec3(awCam.xy+(p.x-awView.x)*awView.z*rt,((p.y-awView.y)*awView.w-awCam.z)/awCam.w));}',
   'vec2 awProj(vec3 d){vec2 rt=vec2(awCam.y,-awCam.x);float F=dot(d.xy,awCam.xy);if(F<1e-3)return vec2(-9.0);return vec2(awView.x+dot(d.xy,rt)/F/awView.z,awView.y+(awCam.z+awCam.w*d.z/F)/awView.w);}',
@@ -204,7 +204,7 @@ const SKY_GLSL = [
   // taken at G times the density by the Screenshot camera mod: page.js camGlyph), so a photo keeps the sky's star count and glyph size as seen in play; the
   // colour, Milky Way and aurora stay per light-map cell (finer in a dense photo). G 1: the same values as before.
   'vec3 awNight(vec2 p,vec2 ls,float shade){',
-  ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;vec3 dw=awRay((cell+.5)/ls),ds=awRot*dw;float e=asin(clamp(dw.z,-1.0,1.0));',
+  ' vec2 cell=floor(p*ls),r=fract(p*ls);r.y=1.0-r.y;vec3 dw=awRay(quiet?p:(cell+.5)/ls),ds=awRot*dw;float e=asin(clamp(dw.z,-1.0,1.0));',
   ' float am=min(1.0/(sin(max(e,0.0))+.035),28.0)-1.0,ext=exp(-.055*am),veil=awT.w;',
   ' float G=max(awT.z,1.0);vec2 lS=ls,cS=cell,rS=r;vec3 dsS=ds;float eS=e,amS=am;',
   ' if(G>1.5){lS=ls/G;cS=floor(p*lS);rS=fract(p*lS);rS.y=1.0-rS.y;vec3 dwS=awRay((cS+.5)/lS);dsS=awRot*dwS;eS=asin(clamp(dwS.z,-1.0,1.0));amS=min(1.0/(sin(max(eS,0.0))+.035),28.0)-1.0;}',
@@ -243,8 +243,12 @@ const SKY_GLSL = [
   ' float fl=1.0+.07*sin(t*(1.3+1.4*h)+h*6.283)+.04*sin(t*(3.1+2.0*h)+h*17.0);',
   ' float ink=awInkG(s>=.5?42.0:s>=.22?43.0:s>=.12?249.0:250.0,r,G);',
   ' return vec4(vec3(1.0,.80,.42)*clamp(.42+.75*s,.42,1.0)*fl,ink);}',
+  // Etched (2.2.0, ETCHED.md): the sky a far pixel goes toward: the colour the sky has right there (awL: the light map's
+  // own alpha), by day the hour's, at night the night sky's by elevation.
+  'vec3 awFade(vec2 p){vec3 d=mix(skyHorizon,skyTop,awL<119.5?smoothstep(0.0,0.5,awL/119.0):0.0)*(awL<127.5?.942:1.0);',
+  ' return awA.x>.001?mix(d,awBase(asin(clamp(awRay(p).z,-1.0,1.0)))*.954,awA.x):d;}',
 ].join('\n');
-const SKY_UNIFORMS = ['awA', 'awCam', 'awView', 'awT', 'awMet', 'awMet2', 'awAur', 'awHor', 'awGlow', 'awTop', 'awRot', 'awStars', 'awMilky', 'awFar', 'awTor', 'awTorch'];
+const SKY_UNIFORMS = ['awA', 'awCam', 'awView', 'awT', 'awMet', 'awMet2', 'awAur', 'awHor', 'awGlow', 'awTop', 'awRot', 'awStars', 'awMilky', 'awFar', 'awTor', 'awTorch', 'awEt'];
 // The game's shader lines the sky changes (each must be in it once, or the game's shader is kept as it is).
 const SKY_EDITS = [
   ['    void main(){', SKY_GLSL + '\n    void main(){'],
@@ -256,12 +260,30 @@ const SKY_EDITS = [
   // the far land drawn (awFar, 1.8.1) wholly the night sky, stars and all (the engine's dither of its silhouette left out).
   ['        color=mix(color,skyHorizon*mix(.9,1.0,day),far*far*(3.0-2.0*far)*amount*open);',
     '        float awW=far*far*(3.0-2.0*far)*amount;vec3 awTo=skyHorizon*mix(.9,1.0,day);' +
-    'if(!surface&&awA.x>.001){awTo=mix(awTo,awFar>.5?awNight(lightUV,lightSize,.714):awBase(asin(clamp(awRay((floor(lightUV*lightSize)+.5)/lightSize).z,-1.0,1.0)))*.6,awA.x);' +
+    'if(!surface&&awA.x>.001){awTo=mix(awTo,awFar>.5?awNight(lightUV,lightSize,.714):awBase(asin(clamp(awRay(quiet?lightUV:(floor(lightUV*lightSize)+.5)/lightSize).z,-1.0,1.0)))*.6,awA.x);' +
     'awW=mix(awW,max(awW,awFar>.5?1.0:.9),awA.x);}' +
-    'color=mix(color,awTo,awW*open);'],
+    'color=mix(color,awTo,awW*open);' +
+    // Etched: then the air between (awS), toward the sky.
+    'if(awS>0.0)color=mix(color,awFade(lightUV),awS*open);'],
+  // Etched (2.2.0, ETCHED.md): the far land is in the style's own picture (page.js etched.draw), its distance in alpha
+  // (page.js etchedAlpha: down to 192/255 the style's own haze, which the game reads itself, then the air down to 0.1),
+  // where the light map still says sky. awQ: a pixel with air; awK: a far torch (alpha 253/255), shown in its own colour;
+  // awH: a surface in a cell the light map calls sky, which has no shadow of its own. Only while awEt says there is far land in it.
+  // In the Terminal (quiet false) none of this does anything.
+  ['      float atm=inside>0.5?texture2D(lighting,clamp(lightUV,0.0,1.0)).a*255.0:255.0;',
+    '      float atm=inside>0.5?texture2D(lighting,clamp(lightUV,0.0,1.0)).a*255.0:255.0;awL=atm;\n' +
+    '      bool awH=quiet&&awEt>.5&&inside>.5&&awL<191.5&&base.a>.02,awQ=quiet&&awEt>.5&&inside>.5&&base.a>.02&&base.a<.75,awK=quiet&&awEt>.5&&inside>.5&&awL<191.5&&abs(base.a*255.0-253.0)<.5;'],
+  ['      float lampEnergy=light.r*inside;', '      if(awQ||awK)light=vec3(0.0,128.0/255.0,0.0);else if(awH)light.g=max(light.g,128.0/255.0);\n      float lampEnergy=light.r*inside;'],
+  ['      if(atm<254.5&&inside>0.5&&open>0.5&&(!quiet||base.a<.75)){', '      if(atm<254.5&&inside>0.5&&open>0.5&&(!quiet||base.a<.75&&!awQ)){'],
+  // At night an empty pixel of a cell the light map calls land (beside a silhouette) is sky too, not the pale clear colour.
+  ['      float shade=dot(base.rgb,vec3(.299,.587,.114));',
+    '      if(awQ){awS=clamp((.7529-base.a)/.6529,0.0,1.0);atm=192.0;}\n' +
+    '      float shade=dot(base.rgb,vec3(.299,.587,.114));\n' +
+    '      if(quiet&&awA.x>.001&&inside>.5&&base.a<.02){shade=.6407;if(atm>127.5)atm=0.0;}'],
   // The far torches (1.8.1): their glyphs over the finished cell, before the game's plant bloom; the cell stays as it was.
   ['      // Glyph-plant blooms (light map blue) keep their own colour after dark.',
-    '      if(awTor.x>.5&&inside>.5){vec4 awK=awTorchInk(lightUV,lightSize);color=mix(color,awK.rgb,awK.a*open);}\n' +
+    '      if(awTor.x>.5&&inside>.5){vec4 awI=awTorchInk(lightUV,lightSize);color=mix(color,awI.rgb,awI.a*open);}\n' +
+    '      if(awK)color=mix(color,base.rgb*(1.0+.07*sin(time*1.9+gl_FragCoord.x*.05)+.04*sin(time*4.1+gl_FragCoord.x*.11)),open);\n' +
     '      // Glyph-plant blooms (light map blue) keep their own colour after dark.'],
 ];
 const SKY_FIND = '  function texture(){const t=gl.createTexture();';
@@ -285,7 +307,7 @@ const SKY_LOC_REPLACE = lines(
   SKY_LOC_FIND,
   '      // asciiwraps far-terrain: the sky\'s uniforms (none: the game\'s shader); its cube samplers on units 12 and 13, never one of the game\'s 2D units.',
   `      asciiwrapsSkyU=gl.getUniformLocation(program,'awA')?Object.fromEntries(${JSON.stringify(SKY_UNIFORMS)}.map(k=>[k,gl.getUniformLocation(program,k)])):null;`,
-  '      if(asciiwrapsSkyU){const p=gl.getParameter(gl.CURRENT_PROGRAM);gl.useProgram(program);gl.uniform1i(asciiwrapsSkyU.awStars,12);gl.uniform1i(asciiwrapsSkyU.awMilky,13);gl.uniform1i(asciiwrapsSkyU.awTorch,11);gl.uniform4f(asciiwrapsSkyU.awA,0,0,0,0);gl.uniform4f(asciiwrapsSkyU.awTor,0,0,0,0);gl.useProgram(p);}',
+  '      if(asciiwrapsSkyU){const p=gl.getParameter(gl.CURRENT_PROGRAM);gl.useProgram(program);gl.uniform1i(asciiwrapsSkyU.awStars,12);gl.uniform1i(asciiwrapsSkyU.awMilky,13);gl.uniform1i(asciiwrapsSkyU.awTorch,11);gl.uniform4f(asciiwrapsSkyU.awA,0,0,0,0);gl.uniform4f(asciiwrapsSkyU.awTor,0,0,0,0);gl.uniform1f(asciiwrapsSkyU.awEt,0);gl.useProgram(p);}',
 );
 const SKY_DRAW_FIND = '    gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.enableVertexAttribArray(0);gl.drawArrays(gl.TRIANGLE_FAN,0,4);';
 const SKY_DRAW_REPLACE = lines(
@@ -293,14 +315,53 @@ const SKY_DRAW_REPLACE = lines(
   '    if(asciiwrapsSkyU){',
   '      let k=null;const ft=window.__asciiwrapsFarTerrain;',
   `      if(!${OFF('farTerrain')}&&ft&&ft.sky&&current.active&&!current.interior)try{k=ft.sky(gl,current,now,gpuLight?gpuLight.width:Math.max(1,lightWidth),gpuLight?gpuLight.height:Math.max(1,lightHeight));}catch(e){k=null;ft.error=String(e&&e.message||e);}`,
-  '      const u=asciiwrapsSkyU;gl.uniform4fv(u.awA,k?k.awA:[0,0,0,0]);gl.uniform4fv(u.awTor,k&&k.awTor?k.awTor:[0,0,0,0]);',
+  '      const u=asciiwrapsSkyU;gl.uniform4fv(u.awA,k?k.awA:[0,0,0,0]);gl.uniform4fv(u.awTor,k&&k.awTor?k.awTor:[0,0,0,0]);gl.uniform1f(u.awEt,k&&k.awEt?1:0);',
   "      if(k&&k.awCam){for(const n of ['awCam','awView','awT','awMet','awMet2','awAur'])gl.uniform4fv(u[n],k[n]);for(const n of ['awHor','awGlow','awTop'])gl.uniform3fv(u[n],k[n]);gl.uniformMatrix3fv(u.awRot,false,k.awRot);gl.uniform1f(u.awFar,k.awFar||0);}",
   '      if(k&&(k.awA[1]>0||k.awTor&&k.awTor[0]>0))loadSnowFont();',
   '    }',
   SKY_DRAW_FIND,
 );
 
+// "far-terrain-etched" (browserlands/quiet-world.js; 2.2.0, ETCHED.md): the world style Etched draws the land's triangles
+// into its own picture with its own depth, so the far land goes in there too (page.js etched.draw), right after the
+// game's land and before what is blended over it (crowns' letters, grass). It is given the style's fragment shader and the
+// values its uniforms have; its textures are bound on their units. The style keeps its picture while nothing changed:
+// etched.key() is one more thing that can change (far land arriving, nightfall). At night the picture is cleared to the
+// night sky's colour (etched.clear). WebGL 2 only. This script is loaded when the style is first chosen, by an ordinary
+// script tag, so the app patches it like any other.
+const FT = `(!${OFF('farTerrain')}&&window.__asciiwrapsFarTerrain?.etched||null)`;
+const Q_STATE_FIND = '    let width=0,height=0,stamp=0,revision=-1,version=-1;';
+const Q_SAME_FIND = '      const same=!resized && lastStrength===amount && version===current && revision===rev &&';
+const Q_KEPT_FIND = '      lastDrawn=now;\n      lastLook=look;';
+const Q_CLEAR_FIND = '      gl.clearColor(.53,.67,.78,0);';
+const Q_LAND_FIND = lines(
+  '      // What stands on the land hides much of it, so the land comes after.',
+  '      land(upperOnly(camera));',
+);
+const ETCHED_EDITS = [
+  { find: Q_STATE_FIND, replace: lines(Q_STATE_FIND, "    let asciiwrapsKey='';   // asciiwraps far-terrain: what the kept picture held of it") },
+  { find: Q_SAME_FIND, replace: lines(
+    `      const asciiwrapsFar=gl2?${FT}:null,asciiwrapsNow=asciiwrapsFar?asciiwrapsFar.key():'';`,
+    '      const same=asciiwrapsNow===asciiwrapsKey && !resized && lastStrength===amount && version===current && revision===rev &&') },
+  { find: Q_KEPT_FIND, replace: lines('      asciiwrapsKey=asciiwrapsNow;', Q_KEPT_FIND) },
+  { find: Q_CLEAR_FIND, replace: lines(
+    '      const asciiwrapsClear=asciiwrapsFar?asciiwrapsFar.clear():null;',
+    '      if(asciiwrapsClear)gl.clearColor(...asciiwrapsClear,0);else gl.clearColor(.53,.67,.78,0);') },
+  { find: Q_LAND_FIND, replace: lines(
+    Q_LAND_FIND,
+    '      // asciiwraps far-terrain: the land past the edge of the map, into the same picture and depth.',
+    '      if(asciiwrapsFar){',
+    '        try{',
+    '          asciiwrapsFar.draw({gl,fragment,camera,w,h,strength:amount,ground:look,time:still?0:(now||0)*.001,pitch:.5*Math.hypot(camera[0]*w,camera[1]*h),',
+    '            settings:[density,[1.05,1.15,1.25,1.4][cover],options?.water??2,options?.smooth?1:0],screen:[w,h,pixels,1.45],',
+    '            reflection:sky?[sky[0],sky[1],sky[2]]:[0,0,0],mirror:[levels[0],levels[1],waters,0],trail:[field?.left||0,field?.bottom||0,field?1:0]});',
+    '        }catch(error){asciiwrapsFar.stats.error=String(error&&error.message||error);}',
+    '        gl.useProgram(program);',
+    '      }') },
+];
+
 module.exports = [
+  { id: 'far-terrain-etched', file: 'browserlands/quiet-world.js', edits: ETCHED_EDITS },
   { id: 'far-terrain-pass', file: 'browserlands/gpu-renderer.js', edits: [{ find: FT_FIND, replace: FT_REPLACE }] },
   { id: 'far-terrain-still', file: 'browserlands/gpu-renderer.js', edits: [{ find: STILL_FIND, replace: STILL_REPLACE }] },
   { id: 'far-terrain-trial', file: 'browserlands/gpu-renderer.js', edits: [{ find: DONE_FIND, replace: DONE_REPLACE }, { find: TRIAL_FIND, replace: TRIAL_REPLACE }] },

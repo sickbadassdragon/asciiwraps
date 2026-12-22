@@ -28,7 +28,7 @@ function run() {
   });
   test('the panel keeps the 3 second wait and opens only the game sign-in page', () => {
     const r = p.edits[1].replace;
-    eq(/let wait=3;/.test(r), true, 'wait');
+    eq(/let wait=3,/.test(r), true, 'wait');
     eq(/open\.disabled=true;/.test(r), true, 'starts disabled');
     eq((r.match(/window\.open\(/g) || []).length, 2, 'window.open: the panel button and the original line');
     eq(r.includes('window.open(url.href,'), true, 'opens url');

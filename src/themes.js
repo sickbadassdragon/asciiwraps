@@ -99,7 +99,7 @@ function listTree(store, relDir, keep = () => true) {
 }
 
 // ---------------------------------------------------------------- discovery
-// theme.json (all fields optional; see docs/theme-format.md):
+// theme.json (all fields optional; see docs/making-mods/themes.md):
 //   { "id": "arcane", "name": "Arcane Moonlight", "author": "...",
 //     "version": "1.2.0" or 3, "description": "...", "format": 1 }
 // The folder name is the theme's id; an "id" that differs is only noted.
@@ -145,11 +145,23 @@ function readActive(store, fallback) {
   return themeExists(store, saved) ? saved : null;
 }
 
+// Written beside the file first (a name the folder watcher does not count),
+// then put in its place, so a write cut off half-way never leaves a broken file.
+function replaceFile(file, text) {
+  const temp = path.join(path.dirname(file), '.' + path.basename(file) + '.tmp');
+  fs.writeFileSync(temp, text);
+  try { fs.renameSync(temp, file); }
+  catch {                           // held by a virus scanner, say: straight into it instead
+    try { fs.rmSync(temp, { force: true }); } catch {}
+    fs.writeFileSync(file, text);
+  }
+}
+
 // Original is written out as "original", so it stays distinct from "never chosen".
 function writeActive(overDir, id) {
   const theme = isThemeId(id) ? id : 'original';
   fs.mkdirSync(overDir, { recursive: true });
-  fs.writeFileSync(path.join(overDir, ACTIVE_FILE), JSON.stringify({ theme }, null, 2) + '\n');
+  replaceFile(path.join(overDir, ACTIVE_FILE), JSON.stringify({ theme }, null, 2) + '\n');
 }
 
 // ---------------------------------------------------------------- layering
@@ -246,6 +258,6 @@ function fingerprint(dirs, keepAsset) {
 }
 
 module.exports = {
-  ACTIVE_FILE, MANIFEST, isThemeId, resolve, listTree, listThemes, themeInfo, themeExists, readActive, writeActive,
+  ACTIVE_FILE, MANIFEST, isThemeId, resolve, listTree, listThemes, themeInfo, themeExists, readActive, writeActive, replaceFile,
   layers, paletteFile, assetMap, imagesDiffer, isRelevant, fingerprint,
 };

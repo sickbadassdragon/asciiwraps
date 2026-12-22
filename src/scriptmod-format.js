@@ -19,8 +19,12 @@
                        system?: bool (see "System mods" below)
                      and "main" becomes optional (a mod names at least one of
                      main, patches, page and css).
+                     either format: share?: { noun, button, fields, map?,
+                     handler? } (what the mod receives and makes share links
+                     for; share-link.js checks it, and it needs "main" and an
+                     id share links can carry; handler: a .js file of its own)
      the files       only the files the manifest names (main, worker,
-                     patches, page, css)
+                     patches, page, css, share.handler)
      signature.txt   optional: base64 Ed25519 signature (signed mods)
 
    The signed message is
@@ -64,6 +68,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const policy = require('./mod-policy.js');
+const shareLink = require('./share-link.js');
 
 const FORMAT = 2;                   // the newest; 1 is still read
 const FORMATS = [1, 2];
@@ -84,13 +89,13 @@ const isDataDir = name => typeof name === 'string' && DATA_DIR.test(name) && !DE
 const isDataFile = name => typeof name === 'string' && DATA_FILE.test(name) && !DEVICE.test(name.split('.')[0]);
 const TYPES = ['Game Optimization', 'Interface', 'Utility', 'Other'];
 const LIMITS = {
-  manifest: 64 * 1024, script: 2 * 1024 * 1024, total: 4 * 1024 * 1024, signature: 1024, network: 16, entries: 7,
+  manifest: 64 * 1024, script: 2 * 1024 * 1024, total: 4 * 1024 * 1024, signature: 1024, network: 16, entries: 8,
   details: 4000, pageOff: 4000,
   // A data folder: how many files, each one's and all of them together's size.
   dataFiles: 1024, dataFile: 4 * 1024 * 1024, dataTotal: 64 * 1024 * 1024,
   patches: 64, edits: 64, find: 64 * 1024, replace: 512 * 1024,
 };
-const FIELDS_V1 = ['format', 'id', 'name', 'version', 'author', 'description', 'main', 'worker', 'network', 'license', 'homepage'];
+const FIELDS_V1 = ['format', 'id', 'name', 'version', 'author', 'description', 'main', 'worker', 'network', 'license', 'homepage', 'share'];
 const FIELDS = {
   1: new Set(FIELDS_V1),
   2: new Set([...FIELDS_V1, 'type', 'details', 'defaultEnabled', 'experimental', 'offKey', 'patches', 'page', 'pageOff', 'css', 'data', 'system']),
@@ -212,6 +217,7 @@ function validateManifest(manifest) {
     data: null,
     system: false,
     network: [],
+    share: null,
     changesGameCode: false,
   };
   if (v2) {
@@ -274,10 +280,18 @@ function validateManifest(manifest) {
       if (!out.network.includes(origin)) out.network.push(origin);
     }
   }
+  if (manifest.share !== undefined) {
+    if (out.main === null) refuse('manifest.json: "share" needs a "main" (the script that receives what is shared).');
+    if (!shareLink.isModId(out.id)) refuse('manifest.json: a mod with "share" needs an id of lower-case letters, digits and "-" only (share links cannot carry "_").');
+    try { out.share = shareLink.validateShare(manifest.share); }
+    catch (err) { refuse(`manifest.json: ${err.message}`); }
+    if (out.share.handler && named.includes(out.share.handler.toLowerCase())) refuse('manifest.json: "share.handler" must be a file of its own (not "main", "worker" or another file the manifest names).');
+  }
   return out;
 }
-// Every file a (checked) manifest names, in a fixed order.
-const fileNames = m => Object.keys(FILE_KINDS).map(kind => m[kind]).filter(Boolean);
+// Every file a (checked) manifest names, in a fixed order (the share
+// handler last).
+const fileNames = m => [...Object.keys(FILE_KINDS).map(kind => m[kind]), m.share && m.share.handler].filter(Boolean);
 const scriptNames = fileNames;
 
 // ---------------------------------------------------------------- patches.json
@@ -401,7 +415,7 @@ async function readPackage(file, keys, { deviceKeys = null } = {}) {
       if (e.name === MANIFEST || e.name === SIGNATURE) continue;
       if (!wanted.includes(e.name)) {
         refuse(path.extname(e.name).toLowerCase() === '.js'
-          ? `${e.name} is a script the manifest does not name; only the files it names ("main", "worker", "page") are allowed.`
+          ? `${e.name} is a script the manifest does not name; only the files it names ("main", "worker", "page", "share.handler") are allowed.`
           : `${e.name} is not allowed in an .asciimod (only manifest.json, the files it names and signature.txt).`);
       }
     }

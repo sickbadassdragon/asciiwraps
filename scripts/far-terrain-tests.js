@@ -335,7 +335,7 @@ function run() {
   const OFF_RE = key => new RegExp('\\(globalThis\\.__asciilandsPerfOff&&\\(globalThis\\.__asciilandsPerfOff\\.all\\|\\|globalThis\\.__asciilandsPerfOff\\.' + key + '\\)\\)');
   test('camera patch: telescope and camera keep apart; the camera off with its own mod; in screenshot-camera only', () => {
     const p = camPatches.find(x => x.id === 'screenshot-camera-view');
-    assert(p && p.file === 'browserlands/camera-lab.js' && p.edits.length === 11, 'the patch');
+    assert(p && p.file === 'browserlands/camera-lab.js' && p.edits.length === 13, 'the patch');
     const all = p.edits.map(e => e.replace).join('\n');
     assert(new RegExp('camera\\(on\\)\\{if\\(' + OFF_RE('screenshotCamera').source + '\\)return;').test(all), 'camera() off with the mod');
     assert(!/farTerrain/.test(all), 'nothing of far-terrain in it (it works without far-terrain)');
@@ -345,7 +345,7 @@ function run() {
     assert(/if\(!mode\)\{asciiwrapsRect=true;setMode\(1\);/.test(all), 'from play: the telescope\'s mode with the rectangle');
     assert(/else if\(mode===1\)\{asciiwrapsRect=true;frame\(\);presentation\(\);\}/.test(all), 'from the telescope: the oval redrawn as the rectangle');
     assert(/else if\(mode===2\)\{asciiwrapsFree=true;presentation\(\);\}/.test(all), 'from the free camera: it stays free');
-    assert(/\}else if\(asciiwrapsUp\(\)\)\{\s*if\(mode===2\)\{if\(asciiwrapsHold&&performance\.now\(\)-asciiwrapsHold<20000\)asciiwrapsFreePending=true;else\{asciiwrapsFree=false;presentation\(\);\}\}else reset\(\);/.test(all), 'down: back to play, or to the free camera as it was; mid-photo, once it is done');
+    assert(/\}else if\(asciiwrapsUp\(\)\)\{\s*if\(mode===2\)\{if\(asciiwrapsHeld\(\)\)asciiwrapsFreePending=true;else\{asciiwrapsFree=false;presentation\(\);\}\}else reset\(\);/.test(all), 'down: back to play, or to the free camera as it was; mid-photo, once it is done');
     assert(/if\(!on&&asciiwrapsFreePending\)\{asciiwrapsFreePending=false;if\(mode===2&&asciiwrapsFree\)\{asciiwrapsFree=false;presentation\(\);\}\}/.test(all), 'a release in the free camera during a photo takes effect when the photo is done');
     // Held (1.2.0): the camera's key's release puts it away (also when camera-lab sees the release before the Controls).
     assert(/if\(asciiwrapsUp\(\)&&window\.__asciiwrapsCamera&&![^\n]*e\.code===\(window\.BrowserlandsBindings\?\.binding\('asciiwrapsCamera'\)\|\|'F7'\)\)\{stopEvent\(e\);window\.BrowserlandsCameraLab\.camera\(false\);return;\}/.test(all), 'release puts it away');
@@ -353,15 +353,20 @@ function run() {
     assert(/\(mode===2&&\(cleanPhoto\|\|asciiwrapsFree\)\)/.test(all), 'the HUD hidden in the camera in the free camera');
     assert(/const asciiwrapsUp=\(\)=>\(mode===1&&asciiwrapsRect\)\|\|\(mode===2&&asciiwrapsFree\);/.test(all), 'up in either mode');
     assert(/if\(next!==1\)asciiwrapsRect=false;if\(next!==2\)\{asciiwrapsFree=false;asciiwrapsFreePending=false;\}asciiwrapsZoom=1;/.test(all), 'any change of mode (Esc, Tab, blur, F9, a crossing) puts the camera down, its zoom back');
-    // Zoom: the engine's photo zoom scale, 0.25 to 4, only with the camera up.
-    assert(/zoom\(z\)\{if\(!\(mode===1&&asciiwrapsRect\)\)return 0;z=Math\.max\(\.25,Math\.min\(4,\+z\|\|1\)\);call\('AK_SetPhotoZoomScale',\[z\]\);asciiwrapsZoom=z;return z;\}/.test(all), 'zoom within limits, only with the camera up in the telescope\'s mode (1.2.0: never in the free camera)');
+    // Zoom (1.3.0: it works): 0.25 to 4 and within the engine's detail limit, only with the camera up; put back after a Resize of the game's.
+    assert(/zoom\(z\)\{if\(!\(mode===1&&asciiwrapsRect\)\)return 0;asciiwrapsZoom=z=Math\.max\(\.25,Math\.min\(4,4\/asciiwrapsDetail\(\),\+z\|\|1\)\);asciiwrapsZoomApply\(\);return z;\}/.test(all), 'zoom within limits, only with the camera up in the telescope\'s mode (1.2.0: never in the free camera)');
+    assert(!/call\('AK_SetPhotoZoomScale'/.test(all) && /call\('AK_SetRenderDetail',\[Math\.min\(4,d\*asciiwrapsZoom\)\]\);call\('AK_SetGameplayCameraZoom',\[g\]\);call\('AK_SetRenderDetail',\[d\]\);/.test(all), 'the zoom goes through the render detail, which is put back');
+    assert(/if\(asciiwrapsZoom!==1&&mode===1&&asciiwrapsRect&&[^\n]*\)asciiwrapsZoomApply\(\);\n    hands\(now,dt\);/.test(all), 'applied again when the game put its own zoom back');
     assert(/zoomNow:\(\)=>mode===1&&asciiwrapsRect\?asciiwrapsZoom:0,/.test(all) && !/photo\.zoom=z/.test(all), 'the free camera\'s own zoom is never set by the camera');
     // The key hook: right after Esc and Tab (they still leave), before F8, F9, F10 and the free camera's own keys.
     const key = p.edits.find(e => /__asciiwrapsCamera\.key\(/.test(e.replace));
     assert(key && key.find.includes("e.code==='Escape'||e.code==='Tab'") && key.replace.indexOf(key.find) === 0, 'after Esc and Tab');
     assert(/if\(mode&&window\.__asciiwrapsCamera&&!/.test(key.replace) && /__asciiwrapsCamera\.key\(e,asciiwrapsUp\(\),mode===2\)/.test(key.replace), 'any camera mode, told whether the camera is up and free');
     assert(/if\(mode===1&&!asciiwrapsRect&&e\.code===/.test(all), 'the telescope key\'s own release check skips the camera');
-    assert(/if\(mode&&asciiwrapsHold&&performance\.now\(\)-asciiwrapsHold<20000\)\{asciiwrapsPending=true;return;\}/.test(all), 'a reset waits for a photo, 20 s at most');
+    assert(/if\(mode&&asciiwrapsHeld\(\)\)\{asciiwrapsPending=true;return;\}/.test(all) && /asciiwrapsHeld=\(\)=>!!asciiwrapsHold&&performance\.now\(\)-asciiwrapsHold<20000;/.test(all), 'a reset waits for a photo, 20 s at most');
+    // 1.3.0: F9 calls setMode itself, not reset(): it waits too, and does nothing with the camera up over the telescope's view.
+    assert(/function setMode\(next\) \{\n[^\n]*\n    if\(mode&&asciiwrapsHeld\(\)\)\{if\(!next\)asciiwrapsPending=true;return;\}/.test(all), 'no change of mode during a photo');
+    assert(/if\(e\.code==='F9'&&mode===1&&asciiwrapsRect\)\{stopEvent\(e\);return;\}/.test(all), 'F9 with the camera up');
     assert(/if\(mode!==1\)asciiwrapsRect=false;/.test(all), 'a camera that could not come up leaves no rectangle for the telescope');
     // Applied to a stand-in with the anchors in camera-lab's order: the hook comes before F8, F9 and the free camera's keys.
     const lab = ["    if(mode && (e.code==='Escape'||e.code==='Tab')){stopEvent(e);swallowUp=e.code;if(!e.repeat)reset();return;}",
@@ -379,8 +384,12 @@ function run() {
     assert(c && c.file === 'browserlands/gpu-renderer.js' && c.edits.length === 5, 'screenshot-camera-checks');
     const r = c.edits.map(e => e.replace).join('\n');
     assert(new RegExp("window\\.__asciiwrapsCameraBusy === true && !" + OFF_RE('screenshotCamera').source).test(r), 'busy, unless the mod is off');
-    assert(/else if \(!asciiwrapsPhotoBusy\(\) && !choice && !meshProven && !meshTrial && guard\.add\(readMs\)\) startMeshTrial\(\);/.test(r), 'no trial from a photo\'s frames');
-    assert(/if \(asciiwrapsPhotoBusy\(\)\) \{\n      meshTrial = null; if \(failed === 'mesh-trial'\) failed = '';/.test(r), 'a running trial set aside');
+    assert(/else if \(!asciiwrapsPhotoBusy\(\) && meshMoves\(\) && !inside\(\) && guard\.add\(readMs\)\) startMeshTrial\(\);/.test(r), 'no trial from a photo\'s frames');
+    // 1.3.0: a photo's frames are a throttled world's, for the mesh, glyph and light trials alike.
+    const light = camPatches.find(x => x.id === 'screenshot-camera-light');
+    assert(light && light.file === 'browserlands/gpu-light.js' && light.edits.length === 1, 'screenshot-camera-light');
+    for (const [name, text] of [['renderer', r], ['light', light.edits[0].replace]])
+      assert(new RegExp('const worldThrottled = \\(\\) => [^\\n]*\\(window\\.__asciiwrapsCameraBusy === true && !' + OFF_RE('screenshotCamera').source + '\\) \\|\\|').test(text), 'a running trial set aside: ' + name);
     assert(/if \(asciiwrapsPhotoBusy\(\)\) \{ setTimeout\(checkTerrain, 5000\); return; \}\n    const asciiwrapsShots = asciiwrapsPhotoCount\(\);\n    Module\._AK_GpuParityRequest\(1\);/.test(r), 'no misdraw check starts');
     assert(/if \(asciiwrapsPhotoBusy\(\) \|\| asciiwrapsPhotoCount\(\) !== asciiwrapsShots\) \{ setTimeout\(checkTerrain, 5000\); return; \}/.test(r), 'one that a photo fell in is dropped');
     assert(/function asciiwrapsPhotoBusy\(\)/.test(r) && /function asciiwrapsPhotoCount\(\)/.test(r), 'hoisted helpers (checkTerrain comes first in the file)');
@@ -392,7 +401,7 @@ function run() {
     const a = camSrc.indexOf('// <cameraPure>'), b = camSrc.indexOf('// </cameraPure>');
     assert(a > 0 && b > a, 'screenshot-camera page.js has the cameraPure block');
     return new Function(camSrc.slice(a, b) + '\nreturn { cameraScale, cameraStep, keyName, storedScale, CAM_SCALES, CAM_DEFAULT, CAM_SCALE_KEY, CAM_SCALE_OLD,' +
-      ' zoomStep, camKeyAction, camOverride, CAM_ZOOM_MIN, CAM_ZOOM_MAX, CAM_ZOOM_STEP };')();
+      ' photoPlan, zoomStep, camKeyAction, camOverride, CAM_ZOOM_MIN, CAM_ZOOM_MAX, CAM_ZOOM_STEP };')();
   }
   // far-terrain's half of the photo contract (the block between "// <glyphScale>" and "// </glyphScale>").
   function glyphScale() {
@@ -426,6 +435,43 @@ function run() {
     assert(s(1, 20000, 100, big).scale === 1, 'never under 1');
     assert(C.cameraStep(2, 1) === 3 && C.cameraStep(4, 1) === 4 && C.cameraStep(1, -1) === 1 && C.cameraStep(3, -1) === 2, 'steps');
     assert(C.keyName('Space') === 'Space' && C.keyName('Minus') === '-' && C.keyName('Equal') === '=' && C.keyName('BracketLeft') === '[' && C.keyName('BracketRight') === ']' && C.keyName('KeyP') === 'P' && C.keyName('') === 'unbound', 'key names');
+  });
+  // 1.3.0: the two broken photos players sent (Finest glyphs, 1920 x 1080): 4x asked for 1280 columns (the engine draws
+  // 1024 at most: noise) and 3x for a detail of 4.5 (over 4 it takes 1: a view 4.5 times as wide).
+  test('camera photo plan (1.3.0): the same view, never more cells, detail or zoom than the engine takes, for every window, scale and setting', () => {
+    const C = cameraPure(), size = (w, h, r) => [Math.floor(w * r), Math.floor(h * r)], none = c => c;
+    const fonts = [6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40], snapTo = c => fonts.reduce((a, b) => (Math.abs(b - c) <= Math.abs(a - c) ? b : a));
+    const at = (w, h, dpr, detail, mag, snap, half) => {
+      let cell = snap(Math.max(1, Math.ceil(h * dpr * mag / (124 * detail)))), ratio = dpr;
+      if (half) { const c = snap(Math.max(1, Math.round(cell / 2))); if (c < cell) { ratio = dpr * c / cell; cell = c; } }
+      return { width: w, height: h, dpr, detail, mag, cell, ratio, factor: Math.max(1, Math.ceil(h * ratio * mag / 124)) / cell };
+    };
+    const old = at(1920, 1080, 1, 2, 1, snapTo);
+    assert(old.cell === 6 && old.factor === 1.5 && 1920 * 4 / 6 === 1280 && old.factor * 3 === 4.5, 'the players\' cases');
+    for (const [F, cell] of [[2, 6], [3, 8], [4, 10]]) assert(C.photoPlan({ ...old, scale: F }, size, snapTo).cell === cell, F + 'x: ' + JSON.stringify(C.photoPlan({ ...old, scale: F }, size, snapTo)));
+    let n = 0, low = 0, worst = 1;
+    for (const [w, h] of [[1280, 720], [1366, 768], [1769, 1057], [1920, 1080], [2560, 1440], [3440, 1440], [3840, 2160], [900, 1400]])
+      for (const dpr of [1, 1.25, 1.75]) for (const detail of [1, 1.5, 2]) for (const mag of [1, 2]) for (const snap of [none, snapTo]) for (const half of [false, true])
+        for (const scale of [1, 2, 3, 4]) for (const zoom of [0.25, 1, 2.5]) {
+          const p = { ...at(w, h, dpr, detail, mag, snap, half), scale, zoom };
+          const s = p.factor * zoom > 4 ? 4 / p.factor : zoom, q = { ...p, zoom: s, views: [Math.min(8, 2.4 * p.factor)] }, r = C.photoPlan(q, size, snap), why = JSON.stringify([q, r]);
+          if (scale === 1 && !half) continue;   // nothing is raised
+          if (w * dpr * scale > 16384 || h * dpr * scale > 16384 || w * h * dpr * dpr * scale * scale > 64e6) continue;
+          // No authored glyph size between 40 and 80: rather a lower scale than glyphs larger than the screen's.
+          if (!r) { low++; assert(snap === snapTo && scale > 1 && [3, 2, 1].some(x => x < scale && (x === 1 || C.photoPlan({ ...q, scale: x }, size, snap))), 'a plan at a lower scale: ' + why); continue; }
+          n++;
+          assert(snap === none || fonts.includes(r.cell) || r.cell % 40 === 0, 'an authored glyph size, or 40 a whole number of times: ' + why);
+          assert(r.cols <= 1024 && r.rows <= 1024 && r.cols === Math.floor(Math.floor(w * dpr * scale) / r.cell), 'cells: ' + why);
+          assert(r.factor > 0 && r.factor * Math.max(1, s) <= 4 + 1e-8 && q.views[0] * r.factor / p.factor <= 8.01, 'detail and zoom: ' + why);
+          assert(Math.abs((r.factor * r.cell / (dpr * scale)) / (p.factor * p.cell / p.ratio) - 1) < 1e-9, 'the same view: ' + why);
+          const finer = (p.cell / p.ratio) / (r.cell / (dpr * scale)); if (finer < worst) { worst = finer; at.worst = why; }
+          assert(Number.isInteger(r.glyph) && r.glyph >= 1 && r.glyph <= 4, 'glyph scale: ' + why);
+        }
+    assert(n > 1500 && low < n / 20 && worst > 0.799, n + ' (' + low + ' lower)' + ' cases, glyphs never clearly larger than the screen\'s (' + worst.toFixed(3) + ' ' + at.worst + ')');
+    assert(C.photoPlan({ ...old, scale: 2, views: [7.9] }, size, snapTo).cell >= 12, 'a view already near the zoom limit: no finer cells');
+    // Etched: its own pixel limit.
+    const big = { maxTexture: 16384, maxRenderbuffer: 16384, maxViewport: [32767, 32767] };
+    assert(C.cameraScale(4, 1920, 1080, big, 24e6).scale === 3 && C.cameraScale(4, 1920, 1080, big).scale === 4, 'Etched: 3x at 1920 x 1080');
   });
   test('camera zoom (1.1.0): steps of 1.25 on its grid, 1x always on the way, 0.25 to 4, never past the ends', () => {
     const C = cameraPure();
@@ -519,7 +565,7 @@ function run() {
     const C = cameraPure();
     assert(C.CAM_SCALES.filter(s => s > 1).every(s => camGlyph({ __asciiwrapsCameraGlyph: s }) === s), 'every camera scale above 1');
     // The camera publishes its scale only while raised and puts it back to 1 in the restore.
-    assert(/setGlyph\(F\); raised = true;/.test(camSrc) && /setGlyph\(1\);/.test(camSrc), 'raised, then restored');
+    assert(/setGlyph\(plan\.glyph\); raised = true;/.test(camSrc) && /setGlyph\(1\);/.test(camSrc), 'raised, then restored');
   });
   test('photo contract, camera side: no far-terrain, nothing to wait for; with it, its answers', () => {
     const farLink = farLinkOf();

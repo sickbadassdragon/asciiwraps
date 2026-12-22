@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "walk-meter",
+  "name": "Walk meter",
+  "version": "1.0.0",
+  "author": "you",
+  "description": "Counts how far you have walked.",
+  "main": "mod.js",
+  "worker": "worker.js"
+}

@@ -1,0 +1,7 @@
+{
+  "volume": 1,
+  "sounds": {
+    "ui_open": "chime.wav",
+    "ui_close": { "file": "chime.wav", "rate": 0.75, "volume": 0.8 }
+  }
+}

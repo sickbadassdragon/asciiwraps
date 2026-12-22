@@ -1,7 +1,7 @@
 'use strict';
 /* Theme audio settings: reads and checks a theme's (or a sound pack's)
    sounds.json and music.json (described in the mods folder's README.txt and
-   docs/sound-pack-format.md), and lays a sound pack over the theme's audio
+   docs/making-mods/sound-packs.md), and lays a sound pack over the theme's audio
    (layer). Only files are read here;
    mods.js sends the result to theme-audio.js in the page. Kept free of
    Electron so it can be checked with plain node.

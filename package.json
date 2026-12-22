@@ -1,10 +1,10 @@
 {
   "name": "asciilands-desktop",
   "productName": "Asciilands Desktop",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "asciiwrapsChannel": "experimental",
   "description": "Unofficial desktop window for the Asciilands web game, with themes. Not made by or affiliated with the Asciilands developers.",
-  "main": "src/main.js",
+  "main": "src/boot.js",
   "private": true,
   "author": "Asciilands Desktop contributors",
   "scripts": {
@@ -27,7 +27,7 @@
     "electron-builder": "26.18.0"
   },
   "build": {
-    "appId": "io.github.sickbadassdragon.asciiwraps",
+    "appId": "io.github.sickbadassdragon.asciiwraps.modloader",
     "productName": "Asciilands Desktop",
     "copyright": "Unofficial; Asciilands belongs to its developers.",
     "directories": {
@@ -39,6 +39,8 @@
       "src/**/*",
       "mods/README.txt",
       "builtin-mods/**/*",
+      "index/uri.json",
+      "index/uri.json.sig",
       "!builtin-mods/**/patches.src.js",
       "!builtin-mods/patch-helpers.js",
       "!**/*.bak*",
@@ -54,6 +56,24 @@
         }
       ],
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "packElevateHelper": false,
+      "differentialPackage": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Asciiwraps Modloader",
+      "uninstallDisplayName": "Asciiwraps Modloader",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "include": "build/installer.nsh",
+      "artifactName": "Asciiwraps-Modloader-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Asciiwraps-Modloader-${version}-portable.${ext}"
     }
   }
 }

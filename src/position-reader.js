@@ -7,7 +7,7 @@
    position-readout.js draws the line from it.
 
      zone   the region id the game is in (ak_wsState.currentZoneId),
-            "explore-p19-m12" for the hex at 19, -12
+            "explore-p20-m11" for the hex at 20, -11
      x, y   where the player stands in that region, in metres from its
             centre, rounded to whole metres; x grows to the east, y to the
             north. The same numbers the game puts under "Local pose" on its
@@ -25,13 +25,16 @@
    window.__positionReader.stop() switches it off.
 
    It also writes data-asciiwraps-view on <html>, for script mods' state
-   feed (scriptmod-runtime.js), with two things the player sees on screen:
+   feed (scriptmod-runtime.js), with two things the player sees on screen
+   and the realm they play on:
      camera   "play", "telescope" (the game's telescope view, its
               #camera-telescope-mask shown) or "freecam" (its free camera,
               window.akCameraInspect set without the telescope mask)
      indoors  true while the game shows the inside of the building the
               player is in (its interior view, BrowserlandsInterior's active
               room; false when the player has the interior view off)
+     realm    "eu", "na" or "ap" (the page's own BROWSERLANDS_RUNTIME.realm),
+              or null
    looked at 4 times a second and written only when it changes. */
 (() => {
   if (window.__positionReader) { window.__positionReader.start(); return true; }
@@ -85,7 +88,8 @@
       try { const s = window.BrowserlandsInterior && window.BrowserlandsInterior.state && window.BrowserlandsInterior.state(); indoors = !!(s && s.active); }
       catch { indoors = false; }
     }
-    return JSON.stringify({ camera, indoors });
+    const r = window.BROWSERLANDS_RUNTIME && window.BROWSERLANDS_RUNTIME.realm;
+    return JSON.stringify({ camera, indoors, realm: ['eu', 'na', 'ap'].includes(r) ? r : null });
   }
   function updateView() {
     let value = null;

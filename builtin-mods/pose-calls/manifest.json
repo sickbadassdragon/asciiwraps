@@ -2,7 +2,7 @@
   "format": 2,
   "id": "pose-calls",
   "name": "Optimization Mod #14",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Cheaper handling of other players' poses and of your own.",

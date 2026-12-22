@@ -1,25 +1,24 @@
 'use strict';
-/* Builds the release zip (build.bat runs this).
+/* Builds the release files (build.bat runs this).
 
      node scripts/build.js                       every theme in themes\
      node scripts/build.js --public              only the themes git would share
      node scripts/build.js --copy-to-documents   also copy the zip to Documents
 
-   1. electron-builder makes the app folder (no installer, nothing signed).
-      Only package.json, src\, mods\README.txt (the copy the app writes
-      into the player's mods folder) and builtin-mods\ (the bundled mods
-      the app puts in the player's mods folder, without their
-      patches.src.js sources) go into the app; never the
-      optional local extras, and never web\ (the editors' web pages).
-      Of the bundled mods only the "Game Optimization" ones and the
-      system mods ("system": true, part of the app, e.g. asciiwraps-report)
-      ship (releaseBundledMods): they are in the download, on from the first
-      start. The others (far-terrain and screenshot-camera, type
-      "Interface": INDEX_ONLY, checked by name too) are left out of the
-      release and offered in the mod index (index\mods.json, built by
-      scripts/build-index.js) for the player to download; once downloaded
-      they update like the rest. Run from source, every bundled mod is
-      still seeded.
+   1. electron-builder makes the app folder (nothing signed). Only
+      package.json, src\, mods\README.txt (the copy the app writes into the
+      player's mods folder) and builtin-mods\ (the bundled mods the app puts
+      in the player's mods folder, without their patches.src.js sources) go
+      into the app; never the optional local extras, and never web\ (the
+      editors' web pages). Of the bundled mods only the "Game Optimization"
+      ones and the system mods ("system": true, part of the app, e.g.
+      asciiwraps-report) ship (releaseBundledMods): they are in the download,
+      on from the first start. The others (far-terrain and
+      screenshot-camera, type "Interface": INDEX_ONLY, checked by name too)
+      are left out of the release and offered in the mod index
+      (index\mods.json, built by scripts/build-index.js) for the player to
+      download; once downloaded they update like the rest. Run from source,
+      every bundled mod is still seeded.
    2. The release folder is put together:
         Asciilands Desktop\Asciilands Desktop.exe (+ Electron's files)
         Asciilands Desktop\resources\themes\   the chosen themes (read-only;
@@ -28,15 +27,29 @@
         Asciilands Desktop\resources\shipped-files.json
                                      every file and folder of the release,
                                      for the uninstaller (only these are
-                                     removed from the app's folder):
+                                     removed from a zip copy's folder) and the
+                                     updates:
                                      { "version": 1, "app": "...",
                                        "files": [relative, "/", sorted],
                                        "dirs": [relative, deepest first] }
+      Its app.asar is checked file by file against the sources: it is also
+      the code update.
    3. The leak check reads it; any problem stops the build.
-   4. It is zipped to dist\Asciilands-Desktop-<version>-win-x64.zip (with
-      --public) or ...-win-x64-local.zip (without: may hold themes that are
-      not shared, so it is named apart), and the zip's SHA256 is written to
-      dist\SHA256SUMS.txt. */
+   4. From exactly that folder, into dist\ (with --public; without it the
+      zip's, the Setup exe's and the portable exe's names end in -local: they
+      may hold themes that are not shared):
+        Asciiwraps-Modloader-Setup-<version>.exe      the installer
+        Asciiwraps-Modloader-<version>-portable.exe   one exe that runs from wherever it is saved
+        Asciiwraps-Modloader-<version>-win-x64.zip    the zip (no install)
+        Asciiwraps-Modloader-<version>-app.asar       the code update
+        SHA256SUMS.txt, and build-info.json (the version and the exact
+        Electron, which the update list needs: scripts/build-loader-index.js)
+
+   Test builds of the installer and the updates (never a release):
+     node scripts/build.js --update-test <config.json> --out <folder> [--version x.y.z]
+   <config.json> is what package.json gets as "asciiwrapsUpdateTest"
+   (src/test-build.js: a local server, a test key, its own profile, name,
+   appId and link scheme). --out must not be in dist\. */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -46,15 +59,27 @@ const { zipFolder } = require('./zip.js');
 const leakCheck = require('./leak-check.js');
 
 const ROOT = path.join(__dirname, '..');
-const DIST = path.join(ROOT, 'dist');
+const testBuild = require('../src/test-build.js');
+const loaderUpdate = require('../src/loader-update.js');
 const pkg = require(path.join(ROOT, 'package.json'));
-const APP_NAME = pkg.productName;                         // "Asciilands Desktop"
+const APP_NAME = pkg.productName;                         // "Asciilands Desktop" (inside: app-name.js)
+const { DISPLAY_NAME } = require('../src/app-name.js');
 const THEME_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-const args = new Set(process.argv.slice(2).map(a => a.toLowerCase()));
+const argv = process.argv.slice(2);
+const args = new Set(argv.map(a => a.toLowerCase()));
 const PUBLIC = args.has('--public');
 const COPY = args.has('--copy-to-documents');
-const ZIP_NAME = `Asciilands-Desktop-${pkg.version}-win-x64${PUBLIC ? '' : '-local'}.zip`;
+const value = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+const names = version => {
+  const local = PUBLIC ? '' : '-local';
+  return {
+    zip: `Asciiwraps-Modloader-${version}-win-x64${local}.zip`,
+    installer: `Asciiwraps-Modloader-Setup-${version}${local}.exe`,
+    portable: `Asciiwraps-Modloader-${version}-portable${local}.exe`,
+    code: `Asciiwraps-Modloader-${version}-app.asar`,
+  };
+};
 
 const step = text => console.log('\n== ' + text);
 
@@ -74,8 +99,9 @@ function releaseBundledMods() {
   return out;
 }
 // The Interface mods that must never be in the release whatever their manifest says (they come from the mod
-// index only, autoDownload false): far-terrain and, since far-terrain 2.0.0 moved its camera out, screenshot-camera.
-const INDEX_ONLY = ['far-terrain', 'screenshot-camera'];
+// index only, autoDownload false): far-terrain, screenshot-camera (since far-terrain 2.0.0 moved its camera out) and
+// waypoint-notebook.
+const INDEX_ONLY = ['far-terrain', 'screenshot-camera', 'waypoint-notebook'];
 // What is wrong with a { ship, leave } split for a release: [text] (none: fine). Also tested by
 // scripts/builtin-mods-tests.js.
 function releaseProblems(split) {
@@ -183,8 +209,57 @@ function writeShippedList(stage) {
   return list;
 }
 
+// The settings of this build: { out, version, test (the test build's
+// settings, or null) }. A release can never carry test settings.
+function buildKind() {
+  if (!argv.includes('--update-test')) {
+    if (pkg.asciiwrapsUpdateTest !== undefined) fail('package.json has "asciiwrapsUpdateTest": that is for test builds only, never a release.');
+    if (argv.includes('--out') || argv.includes('--version')) fail('--out and --version are for --update-test builds only.');
+    return { out: path.join(ROOT, 'dist'), version: pkg.version, test: null };
+  }
+  let test = null;
+  try { test = testBuild.read({ asciiwrapsUpdateTest: JSON.parse(fs.readFileSync(path.resolve(value('--update-test')), 'utf8')) }); }
+  catch (err) { fail(`--update-test: ${err.message}`); }
+  if (test.publicKeyPem.trim() === require('../src/mod-signing-key.js').PUBLIC_KEY_PEM.trim()) fail('--update-test: a test build must not trust the official key');
+  if (test.appId === pkg.build.appId || test.name === pkg.build.nsis.shortcutName) fail('--update-test: a test build needs its own "appId" and "name"');
+  if (!value('--out')) fail('--update-test needs --out <folder> (never dist\\)');
+  const out = path.resolve(value('--out'));
+  if ((out + path.sep).toLowerCase().startsWith(path.join(ROOT, 'dist').toLowerCase() + path.sep)) fail('--update-test: --out must not be in dist\\');
+  const version = value('--version') || pkg.version;
+  if (!loaderUpdate.parseVersion(version)) fail(`--version ${version} is not x.y.z`);
+  return { out, version, test };
+}
+
+// Every file in the app.asar (also the code update) is byte for byte its
+// source file (a file changed while electron-builder packed it makes an
+// app.asar whose header and contents disagree; it would not start). The
+// package.json files are electron-builder's own rewrites.
+function checkAsar(asarFile, { version, test }) {
+  const appPkg = loaderUpdate.readAsarPackage(asarFile);
+  if (appPkg.version !== version) fail(`the app's package.json has version ${appPkg.version}, not ${version}`);
+  if (appPkg.main !== 'src/boot.js') fail(`the app's entry point is ${appPkg.main}, not src/boot.js (the code updates need it)`);
+  if (!test && appPkg.asciiwrapsUpdateTest !== undefined) fail('the app\'s package.json has test settings: never in a release');
+  if (test && !appPkg.asciiwrapsUpdateTest) fail('the test build has no test settings');
+  const asar = require('@electron/asar');
+  let checked = 0;
+  for (const listed of asar.listPackage(asarFile)) {
+    const rel = listed.replace(/^[\\/]+/, '');
+    const info = asar.statFile(asarFile, rel);
+    if (info.files || path.basename(rel) === 'package.json') continue;
+    if (info.unpacked) fail(`app.asar: ${rel} is unpacked (not expected)`);
+    let source;
+    try { source = fs.readFileSync(path.join(ROOT, rel)); } catch { fail(`app.asar: ${rel} has no source file`); }
+    if (!asar.extractFile(asarFile, rel).equals(source)) fail(`app.asar: ${rel} is not its source file (was it changed during the build?)`);
+    checked++;
+  }
+  console.log(`   app.asar: version ${appPkg.version}, ${checked} files identical to their sources${test ? ', TEST settings' : ''}`);
+}
+
 async function main() {
-  console.log(`Building ${APP_NAME} ${pkg.version} (${PUBLIC ? 'public: shared themes only' : 'every theme in themes\\'})`);
+  const kind = buildKind();
+  const { out: OUT, version, test } = kind;
+  const NAMES = names(version);
+  console.log(`Building ${DISPLAY_NAME} ${version} (${test ? `TEST BUILD into ${OUT}; not a release` : PUBLIC ? 'public: shared themes only' : 'every theme in themes\\'})`);
   if (fs.existsSync(path.join(ROOT, 'personal'))) console.log('   Optional local extras are never part of the build.');
   // The bundled mods must be generated and signed (npm run sign-builtin-mods).
   {
@@ -194,20 +269,23 @@ async function main() {
   }
 
   step('1/5  Making the app folder with electron-builder (this takes a minute)');
-  const builderOut = path.join(DIST, 'builder');
+  fs.mkdirSync(OUT, { recursive: true });
+  const builderOut = path.join(OUT, 'builder');
   rm(builderOut);
   const builder = require('electron-builder');
   const bundledMods = releaseBundledMods();
   { const bad = releaseProblems(bundledMods); if (bad.length) fail(bad.join('; ')); }
   console.log(`   Bundled mods in the release (${RELEASE_TYPE}, and system mods): ${bundledMods.ship.join(', ') || '(none)'}`);
   console.log(`   Left out (in the mod index instead): ${bundledMods.leave.join(', ') || '(none)'}`);
+  const config = {
+    ...pkg.build,
+    ...(test ? { appId: test.appId, extraMetadata: { version, asciiwrapsUpdateTest: test } } : {}),
+    files: [...pkg.build.files, ...bundledMods.leave.map(id => `!builtin-mods/${id}/**/*`)],
+    directories: { ...(pkg.build.directories || {}), output: builderOut },
+  };
   await builder.build({
     targets: builder.Platform.WINDOWS.createTarget('dir', builder.Arch.x64),
-    config: {
-      ...pkg.build,
-      files: [...pkg.build.files, ...bundledMods.leave.map(id => `!builtin-mods/${id}/**/*`)],
-      directories: { ...(pkg.build.directories || {}), output: builderOut },
-    },
+    config,
     publish: 'never',
   });
   const unpacked = path.join(builderOut, 'win-unpacked');
@@ -224,7 +302,7 @@ async function main() {
   }
 
   step('2/5  Putting the release folder together');
-  const stageRoot = path.join(DIST, 'stage');
+  const stageRoot = path.join(OUT, 'stage');
   const stage = path.join(stageRoot, APP_NAME);
   rm(stageRoot);
   copyTree(unpacked, stage);
@@ -246,33 +324,71 @@ async function main() {
   console.log('   Themes: ' + ([...themes.keys()].join(', ') || '(none)'));
   const shipped = writeShippedList(stage);
   console.log(`   shipped-files.json: ${shipped.files.length} files, ${shipped.dirs.length} folders`);
+  const asarFile = path.join(stage, 'resources', 'app.asar');
+  checkAsar(asarFile, kind);
 
   step('3/5  Leak check');
   const result = leakCheck.report(leakCheck.check(stage, ROOT));
   console.log(result.text);
-  fs.writeFileSync(path.join(DIST, 'leak-check.txt'), result.text + '\n');
+  fs.writeFileSync(path.join(OUT, 'leak-check.txt'), result.text + '\n');
   if (result.failed) fail('the leak check found something that must not be in the public app (see above).');
 
-  step('4/5  Zipping');
-  const zipFile = path.join(DIST, ZIP_NAME);
-  rm(zipFile);
-  const { files, bytes } = zipFolder(stage, zipFile);
-  console.log(`   ${files} files, ${(bytes / 1048576).toFixed(1)} MB`);
+  step('4/5  The installer, the portable exe, the zip and the code update');
+  for (const name of Object.values(NAMES)) rm(path.join(OUT, name));
+  // The installer and the portable exe: from the checked folder (prepackaged).
+  // Their names, shortcuts and Apps entry say DISPLAY_NAME; the app's exe
+  // keeps APP_NAME.
+  let include = pkg.build.nsis.include;
+  if (test) {
+    include = path.join(OUT, 'installer-test.nsh');
+    fs.writeFileSync(include, `!define ASCIIWRAPS_SCHEME "${test.scheme}"\r\n!include "${path.join(ROOT, pkg.build.nsis.include)}"\r\n`);
+  }
+  await builder.build({
+    targets: builder.Platform.WINDOWS.createTarget(['nsis', 'portable'], builder.Arch.x64),
+    prepackaged: stage,
+    config: {
+      ...config,
+      productName: test ? test.name : DISPLAY_NAME,
+      win: { ...config.win, executableName: APP_NAME },
+      nsis: {
+        ...config.nsis, include, artifactName: NAMES.installer,
+        ...(test ? { shortcutName: test.name, uninstallDisplayName: test.name } : {}),
+      },
+      portable: { ...config.portable, artifactName: NAMES.portable },
+    },
+    publish: 'never',
+  });
+  for (const name of [NAMES.installer, NAMES.portable]) {
+    if (!fs.existsSync(path.join(builderOut, name))) fail(`electron-builder did not make ${name}.`);
+    fs.copyFileSync(path.join(builderOut, name), path.join(OUT, name));
+  }
+  // The portable target copies its elevate.exe into the folder afterwards (and
+  // has no option not to). Removed: the updater (1.3.4 too) refuses a zip with
+  // a file shipped-files.json does not name.
+  rm(path.join(stage, 'resources', 'elevate.exe'));
+  const { files, bytes } = zipFolder(stage, path.join(OUT, NAMES.zip));
+  if (files !== shipped.files.length) fail(`the zip has ${files} files, shipped-files.json names ${shipped.files.length}: the installer or portable build changed the app folder`);
+  fs.copyFileSync(asarFile, path.join(OUT, NAMES.code));
+  // The Electron a code update needs: the one packed into this build.
+  const electron = require('electron/package.json').version;
+  for (const name of [NAMES.installer, NAMES.portable]) console.log(`   ${name}  ${(fs.statSync(path.join(OUT, name)).size / 1048576).toFixed(1)} MB`);
+  console.log(`   ${NAMES.zip}  ${(bytes / 1048576).toFixed(1)} MB, ${files} files`);
+  console.log(`   ${NAMES.code}  ${(fs.statSync(asarFile).size / 1048576).toFixed(1)} MB (the code update), Electron ${electron}`);
 
-  step('5/5  Checksum');
-  const hash = sha256(zipFile);
-  fs.writeFileSync(path.join(DIST, 'SHA256SUMS.txt'), `${hash}  ${ZIP_NAME}\n`);
-  console.log(`   SHA256  ${hash}`);
-  console.log('   written to dist\\SHA256SUMS.txt');
+  step('5/5  Checksums');
+  const lines = Object.values(NAMES).map(name => `${sha256(path.join(OUT, name))}  ${name}`);
+  console.log(lines.map(l => '   ' + l).join('\n'));
+  fs.writeFileSync(path.join(OUT, 'SHA256SUMS.txt'), lines.join('\n') + '\n');
+  fs.writeFileSync(path.join(OUT, 'build-info.json'), JSON.stringify({ version, electron, ...NAMES }, null, 2) + '\n');
 
   if (COPY) {
     const docs = path.join(os.homedir(), 'Documents');
     fs.mkdirSync(docs, { recursive: true });
-    fs.copyFileSync(zipFile, path.join(docs, ZIP_NAME));
-    console.log(`\n   Copied to ${path.join(docs, ZIP_NAME)}`);
+    fs.copyFileSync(path.join(OUT, NAMES.zip), path.join(docs, NAMES.zip));
+    console.log(`\n   Copied to ${path.join(docs, NAMES.zip)}`);
   }
 
-  console.log(`\nDone. Your zip is here:\n   ${zipFile}\n`);
+  console.log(`\nDone. Your files are in:\n   ${OUT}\n`);
 }
 
 if (require.main === module) main().catch(err => fail(err && err.stack || String(err)));

@@ -30,17 +30,30 @@
    of F8, F9, F10 and the free camera's keys: the camera's key in any mode,
    and with the camera up its own keys, whatever else is bound to them.
 
-   "screenshot-camera-checks" (browserlands/gpu-renderer.js): a photo raises
+   1.3.0 (thirteen edits): while a photo is taken every change of mode waits,
+   not only a reset (F9 called setMode itself and spoilt it); F9 does nothing
+   while the camera is up over the telescope's view (F7 still held); and the
+   zoom works. It called AK_SetPhotoZoomScale, which acts in the free camera
+   only. The telescope's view is drawn at 0.7 times the render detail there is
+   when AK_SetGameplayCameraZoom is called, so zoomApply() sets the detail
+   times the zoom, the gameplay zoom as it is, and the detail back. The game
+   does the same at every Resize without the zoom, so tick() looks and applies
+   it again. Detail times zoom is 4 at most (the engine takes more as 1).
+
+   "screenshot-camera-checks" (browserlands/gpu-renderer.js) and
+   "screenshot-camera-light" (browserlands/gpu-light.js): a photo raises
    the canvas and glyph density for a few frames, which are slower on purpose
-   and drawn at a size that changes between them. The game's slow-readback
-   trial (it may turn the mesh pass off for the session when frames are slow)
-   and its GPU terrain misdraw check (once a session it compares a CPU frame
-   with a mesh pass frame; over 2 % and GPU terrain is off for a week) must
-   not see those frames. While page.js has window.__asciiwrapsCameraBusy set
-   (from raising to putting everything back):
+   and drawn at a size that changes between them. The game's speed checks (the
+   mesh, glyph and light passes; a pass that looks slow is off for the session
+   or longer) and its GPU terrain misdraw check (once a session it compares a
+   CPU frame with a mesh pass frame; over 2 % and GPU terrain is off for a
+   week) must not see those frames. While page.js has
+   window.__asciiwrapsCameraBusy set (from raising to putting everything back):
+   - worldThrottled() says yes, in both files, as it does behind an open menu:
+     the frames count in no guard and a trial running is set aside without a
+     verdict (1.3.0; the older edits stopped applying when the game's own
+     checks changed in December 2026);
    - meshFrameDone feeds the slow-readback guard nothing (no trial starts);
-   - a trial running when a photo is taken is set aside (no verdict, the pass
-     back on), as the game does for a menu or a crossing;
    - no misdraw check starts (it is tried again 5 s later), and one asked for
      before a photo and read after it (window.__asciiwrapsCameraShots, photos
      begun, changed) is dropped and tried again 5 s later.
@@ -72,6 +85,10 @@ const CAM_STATE_REPLACE = lines(
   "  // 1.1.0: the camera in the free camera (mode 2, F9) is that mode with its key list and HUD hidden (Free); zoom: the",
   "  // camera's zoom in the telescope's mode (in mode 2 the free camera's own); up: the camera is up, in either.",
   '  let asciiwrapsFree=false,asciiwrapsZoom=1,asciiwrapsFreePending=false;',
+  "  // The telescope's view is drawn at .7 times the render detail there is when the gameplay zoom is set.",
+  '  const asciiwrapsDetail=()=>+window.akDetailFactor||1;',
+  "  const asciiwrapsZoomApply=()=>{if(mode!==1||!asciiwrapsRect)return;const d=asciiwrapsDetail(),g=call('AK_GetGameplayCameraZoom');call('AK_SetRenderDetail',[Math.min(4,d*asciiwrapsZoom)]);call('AK_SetGameplayCameraZoom',[g]);call('AK_SetRenderDetail',[d]);};",
+  '  const asciiwrapsHeld=()=>!!asciiwrapsHold&&performance.now()-asciiwrapsHold<20000;',
   '  const asciiwrapsUp=()=>(mode===1&&asciiwrapsRect)||(mode===2&&asciiwrapsFree);',
 );
 const CAM_FRAME_FIND = lines(
@@ -93,6 +110,16 @@ const CAM_SHOW_REPLACE = lines(
   "    // asciiwraps screenshot-camera: the camera's hint (page.js) shows with its view.",
   `    if(window.__asciiwrapsCamera&&!${OFF('screenshotCamera')})try{window.__asciiwrapsCamera.shown(asciiwrapsUp());}catch{}`,
 );
+// A photo being taken: no change of mode under it (the first thing in setMode, before anything of the old mode is undone).
+const CAM_SET_FIND = '  function setMode(next) {';
+const CAM_SET_REPLACE = lines(
+  CAM_SET_FIND,
+  '    // asciiwraps screenshot-camera: no change of mode while a photo is taken; leaving waits for it (hold(false)).',
+  '    if(mode&&asciiwrapsHeld()){if(!next)asciiwrapsPending=true;return;}',
+);
+// The game's own Resize puts the telescope's view back to its own zoom: the camera's applied again.
+const CAM_TICK_FIND = '    hands(now,dt);\n    if(mode && (!ready()';
+const CAM_TICK_REPLACE = "    if(asciiwrapsZoom!==1&&mode===1&&asciiwrapsRect&&Math.abs(call('AK_CameraExperimentValue',[6])/(.7*asciiwrapsDetail()*asciiwrapsZoom)-1)>.01)asciiwrapsZoomApply();\n" + CAM_TICK_FIND;
 const CAM_MODE_FIND = '    mode=next;window.akCameraInspect=!!mode;';
 const CAM_MODE_REPLACE = lines(
   "    // asciiwraps screenshot-camera: the rectangle only while the camera is up; the mask redrawn when the shape changes.",
@@ -102,7 +129,7 @@ const CAM_MODE_REPLACE = lines(
   CAM_MODE_FIND,
 );
 const CAM_RESET_FIND = '  function reset() {if(mode)setMode(0);}';
-const CAM_RESET_REPLACE = '  function reset() {if(mode&&asciiwrapsHold&&performance.now()-asciiwrapsHold<20000){asciiwrapsPending=true;return;}if(mode)setMode(0);}';
+const CAM_RESET_REPLACE = '  function reset() {if(mode&&asciiwrapsHeld()){asciiwrapsPending=true;return;}if(mode)setMode(0);}';
 const CAM_UP_FIND = "    if(mode===1&&e.code===(window.BrowserlandsBindings?.binding('telescope') || 'F8')){stopEvent(e);reset();return;}";
 const CAM_UP_REPLACE = lines(
   "    // asciiwraps screenshot-camera (1.2.0, held): letting go of the camera's key puts it away (the game's Controls row",
@@ -117,7 +144,8 @@ const CAM_KEY_REPLACE = lines(
   "    // camera's key (F7, held since 1.2.0) brings the camera up; with the camera up its photo, scale and (not in the free",
   "    // camera, 1.2.0) zoom keys are its own (page.js reads their Controls bindings), whatever else uses them. Esc and Tab",
   "    // still leave, as above.",
-  `    if(mode&&window.__asciiwrapsCamera&&!${OFF('screenshotCamera')}){let k=false;try{k=window.__asciiwrapsCamera.key(e,asciiwrapsUp(),mode===2);}catch{}if(k){stopEvent(e);return;}}`,
+  `    if(mode&&window.__asciiwrapsCamera&&!${OFF('screenshotCamera')}){let k=false;try{k=window.__asciiwrapsCamera.key(e,asciiwrapsUp(),mode===2);}catch{}if(k){stopEvent(e);return;}`,
+  "      if(e.code==='F9'&&mode===1&&asciiwrapsRect){stopEvent(e);return;}}",
 );
 // The free camera's key list hidden in the camera.
 const CAM_KEYS_FIND = '    keysPanel.hidden=mode!==2||!photo.keys;';
@@ -139,14 +167,14 @@ const CAM_API_REPLACE = lines(
   '        else if(mode===1){asciiwrapsRect=true;frame();presentation();}',
   '        else if(mode===2){asciiwrapsFree=true;presentation();}',
   '      }else if(asciiwrapsUp()){',
-  '        if(mode===2){if(asciiwrapsHold&&performance.now()-asciiwrapsHold<20000)asciiwrapsFreePending=true;else{asciiwrapsFree=false;presentation();}}else reset();',
+  '        if(mode===2){if(asciiwrapsHeld())asciiwrapsFreePending=true;else{asciiwrapsFree=false;presentation();}}else reset();',
   '      }},',
   '    cameraUp:()=>asciiwrapsUp(),',
   "    cameraView:()=>asciiwrapsUp()?(mode===2?'free':'telescope'):'',",
-  "    // The camera's zoom (times the view's own, 0.25 to 4; the engine's photo zoom scale, as the free camera's wheel):",
+  "    // The camera's zoom (times the view's own, 0.25 to 4, and no more than the engine's detail limit, 4, allows):",
   "    // only with the camera up in the telescope's mode (1.2.0: none in the free camera, which keeps its own wheel zoom).",
-  "    zoom(z){if(!(mode===1&&asciiwrapsRect))return 0;z=Math.max(.25,Math.min(4,+z||1));call('AK_SetPhotoZoomScale',[z]);asciiwrapsZoom=z;return z;},",
-  '    zoomNow:()=>mode===1&&asciiwrapsRect?asciiwrapsZoom:0,',
+  "    zoom(z){if(!(mode===1&&asciiwrapsRect))return 0;asciiwrapsZoom=z=Math.max(.25,Math.min(4,4/asciiwrapsDetail(),+z||1));asciiwrapsZoomApply();return z;},",
+  '    zoomNow:()=>mode===1&&asciiwrapsRect?asciiwrapsZoom:0,zoomApply:()=>asciiwrapsZoomApply(),',
   '    hold(on){asciiwrapsHold=on?performance.now()||1:0;if(!on&&asciiwrapsPending){asciiwrapsPending=false;asciiwrapsFreePending=false;reset();}',
   '      if(!on&&asciiwrapsFreePending){asciiwrapsFreePending=false;if(mode===2&&asciiwrapsFree){asciiwrapsFree=false;presentation();}}},',
 );
@@ -169,26 +197,15 @@ const HELP_REPLACE = lines(
   '  }',
   HELP_FIND,
 );
+// Both files: a photo's frames count as a throttled world (an open menu): in no guard, and no verdict from a trial.
+const PHOTO_NOW = `(window.__asciiwrapsCameraBusy === true && !${OFF('screenshotCamera')})`;
+const THROTTLE_FIND = "  const worldThrottled = () => typeof window !== 'undefined' && (window.akHoldWorldFrame === true ||";
+const THROTTLE_REPLACE = `  const worldThrottled = () => typeof window !== 'undefined' && (${PHOTO_NOW} || window.akHoldWorldFrame === true ||`;
+const LIGHT_FIND = '  const worldThrottled = () => window.akHoldWorldFrame === true ||';
+const LIGHT_REPLACE = `  const worldThrottled = () => ${PHOTO_NOW} || window.akHoldWorldFrame === true ||`;
 // meshFrameDone: a photo's frames feed the slow-readback guard nothing.
-const GUARD_FIND = '    else if (!choice && !meshProven && !meshTrial && guard.add(readMs)) startMeshTrial();';
-const GUARD_REPLACE = '    else if (!asciiwrapsPhotoBusy() && !choice && !meshProven && !meshTrial && guard.add(readMs)) startMeshTrial();';
-// meshTrialFrame, after the game's own set-aside for a throttled world: a photo during the trial sets it aside too.
-const TRIAL_FIND = lines(
-  '      sync(); return;',
-  '    }',
-  '    const fps = trial.rate.add(now);',
-);
-const TRIAL_REPLACE = lines(
-  '      sync(); return;',
-  '    }',
-  '    // asciiwraps screenshot-camera: a photo was taken during the trial (slow frames on purpose): no verdict, the pass back on.',
-  '    if (asciiwrapsPhotoBusy()) {',
-  "      meshTrial = null; if (failed === 'mesh-trial') failed = '';",
-  "      console.info('[debug] gpu renderer trial set aside: a photo was taken (asciiwraps screenshot-camera)');",
-  '      sync(); return;',
-  '    }',
-  '    const fps = trial.rate.add(now);',
-);
+const GUARD_FIND = '    else if (meshMoves() && !inside() && guard.add(readMs)) startMeshTrial();';
+const GUARD_REPLACE = '    else if (!asciiwrapsPhotoBusy() && meshMoves() && !inside() && guard.add(readMs)) startMeshTrial();';
 // checkTerrain: no check starts during a photo; one that a photo fell in is dropped (both tried again 5 s later).
 const ASK_FIND = '    Module._AK_GpuParityRequest(1);';
 const ASK_REPLACE = lines(
@@ -207,12 +224,13 @@ const READ_REPLACE = lines(
 module.exports = [
   { id: 'screenshot-camera-view', file: 'browserlands/camera-lab.js', edits: [{ find: CAM_STATE_FIND, replace: CAM_STATE_REPLACE },
     { find: CAM_FRAME_FIND, replace: CAM_FRAME_REPLACE }, { find: CAM_CELL_FIND, replace: CAM_CELL_REPLACE }, { find: CAM_SHOW_FIND, replace: CAM_SHOW_REPLACE },
-    { find: CAM_MODE_FIND, replace: CAM_MODE_REPLACE }, { find: CAM_RESET_FIND, replace: CAM_RESET_REPLACE }, { find: CAM_UP_FIND, replace: CAM_UP_REPLACE },
+    { find: CAM_SET_FIND, replace: CAM_SET_REPLACE }, { find: CAM_TICK_FIND, replace: CAM_TICK_REPLACE }, { find: CAM_MODE_FIND, replace: CAM_MODE_REPLACE }, { find: CAM_RESET_FIND, replace: CAM_RESET_REPLACE }, { find: CAM_UP_FIND, replace: CAM_UP_REPLACE },
     { find: CAM_KEY_FIND, replace: CAM_KEY_REPLACE }, { find: CAM_KEYS_FIND, replace: CAM_KEYS_REPLACE }, { find: CAM_HUD_FIND, replace: CAM_HUD_REPLACE },
     { find: CAM_API_FIND, replace: CAM_API_REPLACE }] },
   { id: 'screenshot-camera-checks', file: 'browserlands/gpu-renderer.js', edits: [{ find: HELP_FIND, replace: HELP_REPLACE },
-    { find: GUARD_FIND, replace: GUARD_REPLACE }, { find: TRIAL_FIND, replace: TRIAL_REPLACE },
+    { find: GUARD_FIND, replace: GUARD_REPLACE }, { find: THROTTLE_FIND, replace: THROTTLE_REPLACE },
     { find: ASK_FIND, replace: ASK_REPLACE }, { find: READ_FIND, replace: READ_REPLACE }] },
+  { id: 'screenshot-camera-light', file: 'browserlands/gpu-light.js', edits: [{ find: LIGHT_FIND, replace: LIGHT_REPLACE }] },
 ];
 // For scripts/far-terrain-tests.js (not part of patches.json): the camera's mask cell.
 Object.defineProperty(module.exports, 'CORNER', { value: CORNER, enumerable: false });

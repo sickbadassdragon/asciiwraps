@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "clock-highlight",
+  "name": "Clock highlight",
+  "version": "1.0.0",
+  "author": "you",
+  "type": "Interface",
+  "description": "Makes the world clock easier to read.",
+  "offKey": "clockHighlight",
+  "page": "page.js",
+  "pageOff": "window.__clockHighlight && window.__clockHighlight.stop();",
+  "css": "style.css"
+}

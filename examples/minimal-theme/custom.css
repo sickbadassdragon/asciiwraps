@@ -1,0 +1,7 @@
+/* The game's panels read their colours from these variables.
+   Keep them under html:root, or the game's own values win. */
+html:root {
+  --hud-accent: #7fd4ff;
+  --hud-ink: #eaf6ff;
+  --menu-gold: #7fd4ff;
+}

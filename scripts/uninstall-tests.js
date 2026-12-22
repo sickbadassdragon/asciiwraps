@@ -158,7 +158,7 @@ function run() {
   });
   test('zip build: the app folder in Downloads is not removed, the files are', () => {
     const dl = HOME + '\\Downloads';
-    const r = U.planUninstall(fakeInput({ execPath: dl + '\\Asciilands Desktop.exe', resourcesPath: dl + '\\resources', isFile: () => true, isDir: () => true,
+    const r = U.planUninstall(fakeInput({ execPath: dl + '\\Asciilands Desktop.exe', resourcesPath: dl + '\\resources', isFile: p => !/\\Uninstall /.test(p), isDir: () => true,
       readText: () => JSON.stringify(SHIPPED) }));
     assert(r.ok, r.error);
     assert(r.plan.appDir === null, 'Downloads is not removed');
@@ -195,6 +195,13 @@ function run() {
     assert(!U.planUninstall(fakeInput({ portableExe: 'D:\\Portable\\a.txt' })).ok, 'not an exe');
     assert(!U.planUninstall(fakeInput({ portableExe: 'D:\\Port%able\\a.exe' })).ok, 'bad char');
   });
+  test('single exe: the .bat deletes the saved exe and the data folder, nothing else', () => {
+    const pe = 'D:\\Portable\\My Games\\Asciiwraps-Modloader-1.3.5-portable.exe';
+    const lines = U.buildBat(U.planUninstall(fakeInput({ portableExe: pe, execPath: ENV.TEMP + '\\2abc\\Asciilands Desktop.exe' })).plan, 7).split('\r\n');
+    const dels = lines.filter(l => /^(del|rd|if exist ".*" rd)\b/.test(l));
+    assert(JSON.stringify(dels) === JSON.stringify([`del /f /q "${pe}" 2>nul`, `if exist "${USERDATA}" rd /s /q "${USERDATA}" 2>nul`]), JSON.stringify(dels));
+    assert(!lines.some(l => l.includes('2abc')), 'the temp folder is named');
+  });
   test('run from source: the program is not deleted', () => {
     const r = U.planUninstall(fakeInput({ isPackaged: false, execPath: 'D:\\src\\node_modules\\electron\\dist\\electron.exe' }));
     assert(r.ok, r.error);
@@ -218,7 +225,7 @@ function run() {
     assert(lines[0] === '@echo off' && lines[1] === 'set "SYS=%SystemRoot%\\System32"'
       && lines[2] === '%SYS%\\chcp.com 65001 >nul', 'header');
     assert(!/^(tasklist|find|timeout|ping|chcp)\b/im.test(b), 'Windows tools by full path only');
-    assert(lines.includes('title Asciilands Desktop uninstall') && lines.includes('echo Uninstalling... Please wait.'), 'title, message');
+    assert(lines.includes('title Asciiwraps Modloader uninstall') && lines.includes('echo Uninstalling... Please wait.'), 'title, message');
     assert(b.charCodeAt(0) !== 0xfeff, 'no BOM');
   });
   test('the .bat has no wildcards', () => {
@@ -274,6 +281,34 @@ function run() {
   test('non-ASCII paths survive as they are', () => {
     const r = U.planUninstall(fakeInput({ userData: 'E:\\Test profile Ü', userDataFlag: 'E:\\Test profile Ü' }));
     assert(U.buildBat(r.plan, 9).includes('rd /s /q "E:\\Test profile Ü"'), 'Ü kept');
+  });
+  // ------------------------------------------------------------ an installed copy
+  const INSTALLED = ENV.LOCALAPPDATA + '\\Programs\\Asciiwraps Modloader';
+  const UNINSTALLER = INSTALLED + '\\Uninstall Asciilands Desktop.exe';
+  const installedInput = (dir = INSTALLED, over = {}) => fakeInput({
+    execPath: dir + '\\Asciilands Desktop.exe', resourcesPath: dir + '\\resources', isFile: () => true,
+    isDir: () => true, readText: () => JSON.stringify(SHIPPED), ...over,
+  });
+  test('installed copy: its own uninstaller removes the program; the .bat runs it and waits', () => {
+    const r = U.planUninstall(installedInput());
+    assert(r.ok, r.error);
+    const p = r.plan;
+    assert(p.mode === 'installer' && p.uninstaller === UNINSTALLER && p.appDir === INSTALLED && !p.files.length && !p.dirs.length, JSON.stringify(p));
+    const text = U.confirmText(p);
+    assert(text.message === 'Uninstall Asciiwraps Modloader?', text.message);
+    assert(text.detail.includes(INSTALLED) && text.detail.includes('Settings > Apps') && text.detail.includes(USERDATA), text.detail);
+    const lines = U.buildBat(p, 4321).split('\r\n');
+    const at = l => lines.indexOf(l);
+    const run = at(`"${UNINSTALLER}" /S /currentuser _?=${INSTALLED}`);
+    assert(run > at(':gone') && lines[run + 1] === 'if not errorlevel 1 goto uninstalled', 'the uninstaller, then its result');
+    assert(lines.indexOf(':uninstalled') < lines.findIndex(l => l.includes(`rd /s /q "${USERDATA}"`)), 'data only after it worked');
+    assert(at(`del /f /q "${UNINSTALLER}" 2>nul`) > 0 && at(`rd "${INSTALLED}" 2>nul`) > 0, 'the uninstaller and its folder go last');
+    assert(!lines.some(l => /^rd \/s/.test(l) && l.includes(INSTALLED)), 'never rd /s on the program folder');
+  });
+  test('installed copy: a protected or unsafe folder, or an uninstaller that cannot be used, stops everything', () => {
+    assert(!U.planUninstall(installedInput(HOME + '\\Downloads')).ok, 'protected folder');
+    assert(!U.planUninstall(installedInput('D:\\Games\\a&b')).ok, 'bad character');
+    assert(!U.planUninstall(installedInput(INSTALLED, { realpath: p => (p === UNINSTALLER ? 'C:\\Windows\\x.exe' : p) })).ok, 'resolves elsewhere');
   });
   return results;
 }

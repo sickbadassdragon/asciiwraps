@@ -2,20 +2,32 @@
 /* The mod index: which mods exist, and which were taken away. Kept free of
    Electron, so scripts/mod-index-tests.js checks it with plain node and a
    mocked fetch; main.js wires it to scriptmods.js. Format and the owner's
-   workflow: docs/mod-index.md.
+   workflow: docs/app/mod-index.md.
 
-   Two files, in the GitHub repository's index\ folder, fetched from
+   Three files, in the GitHub repository's index\ folder, fetched from
    INDEX_BASE_URL (one constant):
      mods.json      { format: 1, kind: "mods", sequence, generated?,
                       mods: [{ id, name, version, type, autoDownload, url,
-                               sha256, size }] }
+                               sha256, size, share? }] }
+                    share: the mod's manifest "share" as build-index copies it
+                    (share-link.js validateShare), for the share links' web
+                    page; the app itself reads the installed mod's own.
      removed.json   { format: 1, kind: "removed", sequence,
                       removed: [{ id, reason?, date? }] }
-   each with a detached signature beside it (mods.json.sig, removed.json.sig):
+     uri.json       { format: 1, kind: "uri", sequence, generated?,
+                      routes: { <route>: <mod id> } }
+                    the share links' names (share-link.js): a link
+                    asciiwraps://uri/<route>/<data> goes to that mod. Routes
+                    /^[a-z0-9][a-z0-9-]{0,31}$/, ids as share-link.js's
+                    isModId, at most 500, each id once. The app also ships
+                    a copy (index\uri.json in the app, BUNDLED), seeded
+                    like a fetched one, so links work offline and on a first
+                    run.
+   each with a detached signature beside it (mods.json.sig, removed.json.sig, uri.json.sig):
    base64 Ed25519, by the same key as the mods (src/mod-signing-key.js), over
      "asciiwraps-index-v1\n" + kind + "\n" + the file's exact bytes
-   (the kind in the message, so one file's signature never passes for the
-   other's).
+   (the kind in the message, so one file's signature never passes for
+   another's).
 
    Why these rules:
    - A file is used only when its signature verifies and its sequence is
@@ -52,6 +64,7 @@ const path = require('path');
 const crypto = require('crypto');
 const format = require('./scriptmod-format.js');
 const modFolder = require('./mod-folder.js');
+const shareLink = require('./share-link.js');
 
 const INDEX_BASE_URL = 'https://raw.githubusercontent.com/sickbadassdragon/asciiwraps/modloader/index/';
 // GitHub's own hosts. Release assets are served from github.com, which
@@ -60,7 +73,9 @@ const INDEX_BASE_URL = 'https://raw.githubusercontent.com/sickbadassdragon/ascii
 const ALLOWED_HOSTS = new Set([
   'github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com', 'release-assets.githubusercontent.com',
 ]);
-const KINDS = { mods: 'mods.json', removed: 'removed.json' };
+const KINDS = { mods: 'mods.json', removed: 'removed.json', uri: 'uri.json' };
+// The kinds the app ships a copy of (bundledDir): only the share links' routes.
+const BUNDLED = ['uri'];
 const MAGIC = 'asciiwraps-index-v1\n';
 const FETCH_TIMEOUT_MS = 8000;
 const PACKAGE_TIMEOUT_MS = 180000;
@@ -152,6 +167,7 @@ function validateIndex(kind, value) {
   if (value.format !== 1) refuse(`${KINDS[kind]}: "format" must be 1.`);
   if (value.kind !== kind) refuse(`${KINDS[kind]}: "kind" must be "${kind}".`);
   if (!isSequence(value.sequence)) refuse(`${KINDS[kind]}: "sequence" must be a whole number from 1.`);
+  if (kind === 'uri') return validateRoutes(value);
   const list = value[kind];
   if (!Array.isArray(list)) refuse(`${KINDS[kind]}: "${kind}" must be a list.`);
   if (list.length > LIMITS.entries) refuse(`${KINDS[kind]} lists more than ${LIMITS.entries} mods.`);
@@ -173,13 +189,60 @@ function validateIndex(kind, value) {
     if (why) refuse(`${at}: "url" ${why}.`);
     if (typeof e.sha256 !== 'string' || !SHA256.test(e.sha256)) refuse(`${at}: "sha256" must be 64 lower-case hex digits.`);
     if (!Number.isSafeInteger(e.size) || e.size < 1 || e.size > LIMITS.package) refuse(`${at}: "size" must be 1 to ${LIMITS.package} bytes.`);
-    out.mods.push({
+    const entry = {
       id: e.id, name: textField(e.name, `${at}: "name"`, 80, true), version: textField(e.version, `${at}: "version"`, 32, true),
       type: e.type, autoDownload: e.autoDownload, url: e.url, sha256: e.sha256, size: e.size,
-    });
+    };
+    if (e.share !== undefined) {
+      // Only the share links' web page uses it; the app goes by the installed mod's manifest. So one this app does not
+      // know (a later app's) is left out, and the rest of the list still counts. build-index checks it strictly.
+      try { if (shareLink.isModId(e.id)) entry.share = shareLink.validateShare(e.share); }
+      catch (err) { if (!(err instanceof shareLink.ShareError)) throw err; }
+    }
+    out.mods.push(entry);
   }
   if (kind === 'mods') out.looks = validateLooks(value.looks);
   return out;
+}
+
+// uri.json's routes: { <route>: <mod id> }, checked. Returned as a plain
+// object in the file's order; read with share-link.js resolveRoute / routeOf
+// (own keys only).
+function validateRoutes(value) {
+  const routes = value.routes;
+  if (!routes || typeof routes !== 'object' || Array.isArray(routes)) refuse('uri.json: "routes" must be an object.');
+  const names = Object.keys(routes);
+  if (names.length > shareLink.LIMITS.routes) refuse(`uri.json lists more than ${shareLink.LIMITS.routes} routes.`);
+  const out = { kind: 'uri', sequence: value.sequence, generated: typeof value.generated === 'string' ? value.generated.slice(0, 40) : '', routes: {} };
+  const targets = new Map();
+  for (const name of names) {
+    if (!shareLink.isRoute(name)) refuse(`uri.json: "${short(name)}" is not a route (1 to 32 lower-case letters, digits and "-", not starting with "-").`);
+    const id = routes[name];
+    if (!shareLink.isModId(id)) refuse(`uri.json: the route "${name}" does not name a mod id share links can carry.`);
+    if (targets.has(id)) refuse(`uri.json: "${id}" has two routes ("${targets.get(id)}" and "${name}").`);
+    targets.set(id, name);
+    out.routes[name] = id;
+  }
+  return out;
+}
+
+// For scripts/build-index.js: what is wrong with routes ({ <route>: <id> })
+// against mods.json's checked contents and the uri.json before (checked, or
+// null): a route's mod must be in mods.json and declare "share", and a route
+// never names another mod than before (links already passed around would go
+// to it). [text], empty when nothing is.
+function routeProblems(routes, mods, before) {
+  const problems = [];
+  const entries = new Map((mods ? mods.mods : []).map(e => [e.id, e]));
+  for (const [route, id] of Object.entries(routes)) {
+    const e = entries.get(id);
+    if (!e) problems.push(`the route "${route}": the mod "${id}" is not in index/mods.json`);
+    else if (!e.share) problems.push(`the route "${route}": ${id} declares no "share" (in the version in index/mods.json)`);
+    if (before && Object.hasOwn(before.routes, route) && before.routes[route] !== id) {
+      problems.push(`the route "${route}" named ${before.routes[route]} before; it cannot name ${id} now (links already shared would go to another mod). Pick a new route.`);
+    }
+  }
+  return problems;
 }
 
 // mods.json's optional "looks": themes and sound packs the index offers
@@ -257,12 +320,14 @@ function parseIndex(kind, bytes, signatureText, keys) {
 }
 
 // ---------------------------------------------------------------- the cache and the sequence
-// dir holds mods.json, mods.json.sig, removed.json, removed.json.sig (the
-// last good copies) and state.json ({ sequences: { mods, removed } }).
-function createStore({ dir, keys, log = () => {} }) {
-  const current = { mods: null, removed: null };
-  const raw = { mods: null, removed: null };
-  let sequences = { mods: 0, removed: 0 };
+// dir holds each kind's file and .sig (the last good copies) and state.json
+// ({ sequences: { mods, removed, uri } }). bundledDir (optional): the app's
+// own copies of the BUNDLED kinds; each is seeded at load() like a fetched
+// file (signature and sequence checked, cached when newer).
+function createStore({ dir, keys, bundledDir = null, log = () => {} }) {
+  const current = { mods: null, removed: null, uri: null };
+  const raw = { mods: null, removed: null, uri: null };
+  let sequences = { mods: 0, removed: 0, uri: 0 };
   const stateFile = path.join(dir, 'state.json');
   const writeAtomic = (file, data) => {
     fs.mkdirSync(dir, { recursive: true });
@@ -286,6 +351,20 @@ function createStore({ dir, keys, log = () => {} }) {
         raw[kind] = bytes;
         if (index.sequence > sequences[kind]) sequences[kind] = index.sequence;
       } catch (err) { log(`mod index: the cached ${file} is not used: ${err.message}`); }
+    }
+    if (bundledDir) {
+      for (const kind of BUNDLED) {
+        let bytes, sig;
+        try { bytes = fs.readFileSync(path.join(bundledDir, KINDS[kind])); sig = fs.readFileSync(path.join(bundledDir, KINDS[kind] + '.sig'), 'utf8'); }
+        catch { continue; }
+        try {
+          const index = parseIndex(kind, bytes, sig, keys);
+          // Only when newer than what is cached (an equal one is the same file).
+          if (current[kind] && index.sequence <= current[kind].sequence) continue;
+          accept(kind, bytes, sig);
+          log(`mod index: the app's own ${KINDS[kind]} (sequence ${index.sequence}) is in use`);
+        } catch (err) { log(`mod index: the app's own ${KINDS[kind]} is not used: ${err.message}`); }
+      }
     }
   }
   // A fetched file: used and cached when it verifies and is not a rollback.
@@ -433,8 +512,9 @@ async function stagePackage(entry, { fetch: doFetch, workDir, keys, timeoutMs = 
 //              installLook(entry, file) -> Promise   (pack-install.js, then a rescan; optional)
 //   log        (text) -> void
 //   autoUpdate().looks: the "Auto update themes and sound packs" setting
-function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = INDEX_BASE_URL, autoUpdate = () => ({ optimizations: true, mods: true }), host, log = () => {}, timeoutMs = FETCH_TIMEOUT_MS }) {
-  const store = createStore({ dir, keys, log });
+//   bundledDir the app's own index folder (BUNDLED kinds: uri.json), or null
+function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = INDEX_BASE_URL, autoUpdate = () => ({ optimizations: true, mods: true }), host, log = () => {}, timeoutMs = FETCH_TIMEOUT_MS, bundledDir = null }) {
+  const store = createStore({ dir, keys, bundledDir, log });
   const status = { checked: null, ok: null, error: '', busy: false, downloading: new Set(), errors: [], changes: [] };
   const notices = [];               // [{ id, name, reason }] removed this run
   let removedMap = new Map();
@@ -523,8 +603,9 @@ function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = I
     status.errors = out.failed;
     return out;
   }
-  // At launch: fetch both (each may fail alone; the cached copy then stays),
-  // then apply. Never throws.
+  // At launch: fetch all three (each may fail alone; the cached copy then
+  // stays), then apply. Never throws. uri.json's problems are only logged
+  // (the launcher's index status is about mods).
   function refresh() {
     if (running) return running;
     status.busy = true;
@@ -534,6 +615,7 @@ function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = I
         try { await fetchKind(kind); }
         catch (err) { problems.push(err.message); log(`mod index: ${KINDS[kind]} not updated: ${err.message}`); }
       }
+      await refreshRoutes();
       publishRemoved();
       status.checked = new Date().toISOString();
       status.ok = !problems.length;
@@ -543,6 +625,27 @@ function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = I
     })().finally(() => { status.busy = false; running = null; });
     return running;
   }
+  // uri.json alone (at launch with the rest; and once more by share links
+  // for a route the copy in use does not know). Never throws; true when a
+  // copy was accepted.
+  let routesRunning = null;
+  function refreshRoutes() {
+    if (routesRunning) return routesRunning;
+    routesRunning = fetchKind('uri').then(() => true, err => { log(`mod index: ${KINDS.uri} not updated: ${err.message}`); return false; })
+      .finally(() => { routesRunning = null; });
+    return routesRunning;
+  }
+  // removed.json and mods.json alone, nothing installed or removed: for a share link whose mod is not in
+  // the copy in use (it may have been listed since the last launch). Never throws; true when mods.json was fetched.
+  let listRunning = null;
+  function refreshList() {
+    if (listRunning) return listRunning;
+    const one = kind => fetchKind(kind).then(() => true, err => { log(`mod index: ${KINDS[kind]} not updated: ${err.message}`); return false; });
+    listRunning = Promise.all([one('mods'), one('removed')]).then(([ok]) => { publishRemoved(); return ok; }).finally(() => { listRunning = null; });
+    return listRunning;
+  }
+  const routes = () => { const u = store.get('uri'); return u ? u.routes : null; };
+
   // The player's Download button (any index mod, autoDownload or not).
   async function download(id) {
     if (removedMap.has(id)) return { ok: false, error: removedText(id) };
@@ -603,6 +706,9 @@ function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = I
   }
   return {
     loadCached, refresh, apply, download, available, downloadLook, availableLooks,
+    refreshRoutes, refreshList, routes,
+    resolveRoute: route => shareLink.resolveRoute(routes(), route),
+    routeOf: id => shareLink.routeOf(routes(), id),
     isRemoved: id => removedMap.has(id), removedText,
     notices: () => notices.slice(),
     status: () => ({ checked: status.checked, ok: status.ok, error: status.error, busy: status.busy, errors: status.errors.slice(), changes: status.changes.slice() }),
@@ -610,7 +716,7 @@ function create({ dir, keys, fetch: doFetch = (...a) => fetch(...a), baseUrl = I
 }
 
 module.exports = {
-  INDEX_BASE_URL, ALLOWED_HOSTS, KINDS, LIMITS, MAGIC, FETCH_TIMEOUT_MS, IndexError,
-  urlProblem, fetchLimited, message, signIndex, verifyIndex, validateIndex, parseIndex, createStore, plan, planLooks, stageLook,
+  INDEX_BASE_URL, ALLOWED_HOSTS, KINDS, BUNDLED, LIMITS, MAGIC, FETCH_TIMEOUT_MS, IndexError,
+  urlProblem, fetchLimited, message, signIndex, verifyIndex, validateIndex, parseIndex, routeProblems, createStore, plan, planLooks, stageLook,
   extractPackage, stagePackage, create,
 };

@@ -1,16 +1,27 @@
 'use strict';
-/* Builds and signs the mod index (index\mods.json, index\removed.json and
-   their .sig files; format and workflow: docs/mod-index.md).
+/* Builds and signs the mod index (index\mods.json, index\removed.json,
+   index\uri.json and their .sig files; format and workflow:
+   docs/app/mod-index.md).
 
      node scripts/build-index.js [--tag <release tag>]
          packages every bundled mod (builtin-mods\<id>\) into
          dist\index-packages\, then writes index\mods.json (one entry per mod,
          its package's sha256 and size, the address it will have as a GitHub
          Release asset) with the sequence one higher, and signs it. Nothing is
-         written when nothing changed. Default tag: "mods".
+         written when nothing changed. Default tag: "mods". Then uri.json,
+         as --uri.
+     node scripts/build-index.js --uri
+         writes index\uri.json (the share links' routes) from the hand-edited
+         index\uri-routes.json ({ "<route>": "<mod id>" }), with the sequence
+         one higher, and signs it; nothing is written when nothing changed.
+         Refused: a route whose mod is not in index\mods.json or declares no
+         "share", a mod with two routes, and a route that named another mod
+         in the uri.json before (links already passed around would go to a
+         different mod).
      node scripts/build-index.js --remove <id> --reason "<text>"
          adds the id to index\removed.json (with the reason and today's date),
-         takes it out of index\mods.json, and signs both with higher sequences.
+         takes it out of index\mods.json and its route out of uri.json and
+         uri-routes.json, and signs them with higher sequences.
      node scripts/build-index.js --check
          changes nothing; fails when a signature does not verify with the app's
          key (src/mod-signing-key.js) or a package in dist\index-packages\
@@ -32,6 +43,9 @@
    installer, and listed with its version. One whose licence says "do not
    redistribute" is left out (it cannot go on a public release), and so is
    one with no version. The same version-bump rule applies.
+
+   A mod whose manifest declares "share" (share links, share-link.js) has
+   that declaration copied into its entry, as the manifest check cleaned it.
 
    autoDownload is true for "Game Optimization" mods and false for the rest
    (far-terrain). System mods ("system": true, e.g. asciiwraps-report) are
@@ -59,6 +73,7 @@ const LOOK_MANIFEST = { theme: 'theme.json', pack: 'pack.json' };
 const NO_REDISTRIBUTION = /do not redistribute|not for redistribution/i;
 const INDEX_DIR = path.join(ROOT, 'index');
 const PACKAGES = path.join(ROOT, 'dist', 'index-packages');
+const ROUTES_SOURCE = path.join(INDEX_DIR, 'uri-routes.json');
 const REPO = 'sickbadassdragon/asciiwraps';
 const AUTO_TYPE = 'Game Optimization';
 const FIXED_TIME = new Date(2020, 0, 1, 0, 0, 0);
@@ -130,6 +145,8 @@ function packageMod(id, tag) {
     id, name: m.name, version: m.version, type: m.type, autoDownload: m.type === AUTO_TYPE,
     url: `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`,
     sha256: format.sha256(bytes), size: bytes.length,
+    // What it takes by share link (checked with the manifest), for the share links' web page.
+    ...(m.share ? { share: m.share } : {}),
   };
 }
 
@@ -223,6 +240,10 @@ async function build() {
     if (o && o.version === e.version && o.sha256 === e.sha256) e.url = o.url;
   }
   const old = before ? new Map(before.value.mods.map(e => [e.id, e])) : new Map();
+  // A mod only goes with --remove: leaving it out here would leave it on every PC that has it.
+  for (const id of old.keys()) {
+    if (!gone.has(id) && !mods.some(e => e.id === id)) fail(`${id} is in index/mods.json but not in builtin-mods. If it is retired: node scripts/build-index.js --remove ${id} --reason "<what the player should know>" (players' apps then delete it).`);
+  }
   for (const e of mods) {
     const o = old.get(e.id);
     if (o && o.version === e.version && o.sha256 !== e.sha256) {
@@ -243,6 +264,8 @@ async function build() {
   console.log(`\nPackages (upload to the GitHub release "${tag}" of ${REPO}, then push index/):`);
   for (const e of mods) console.log(`  ${path.join('dist', 'index-packages', decodeURIComponent(e.url.split('/').pop()))}  ${e.size} bytes  autoDownload ${e.autoDownload}`);
   for (const e of looks) console.log(`  ${path.join('dist', 'index-packages', decodeURIComponent(e.url.split('/').pop()))}  ${e.size} bytes  (${e.kind})`);
+  console.log('');
+  buildUri(key);
 }
 
 function removeId() {
@@ -262,7 +285,62 @@ function removeId() {
   if (mods && mods.value.mods.some(e => e.id === id)) {
     writeIndex('mods', { format: 1, kind: 'mods', sequence: mods.value.sequence + 1, generated: new Date().toISOString(), mods: mods.value.mods.filter(e => e.id !== id), ...(mods.value.looks.length ? { looks: mods.value.looks } : {}) }, key);
   }
+  dropRoutesOf(id, key);
   console.log(`build-index: ${id} removed. Push index/ to publish it. Also delete builtin-mods/${id} (or it is left out of every index build).`);
+}
+
+// ---------------------------------------------------------------- uri.json
+// index\uri-routes.json: { "<route>": "<mod id>" }, made empty when missing.
+function readRouteSource() {
+  if (!fs.existsSync(ROUTES_SOURCE)) {
+    fs.mkdirSync(INDEX_DIR, { recursive: true });
+    fs.writeFileSync(ROUTES_SOURCE, '{}\n');
+    console.log(`  ${path.relative(ROOT, ROUTES_SOURCE)} made (empty)`);
+  }
+  let value;
+  try { value = JSON.parse(fs.readFileSync(ROUTES_SOURCE, 'utf8').replace(/^\uFEFF/, '')); }
+  catch (err) { return fail(`${path.relative(ROOT, ROUTES_SOURCE)} is not JSON: ${err.message}`); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${path.relative(ROOT, ROUTES_SOURCE)} must be an object: { "<route>": "<mod id>" }`);
+  return value;
+}
+
+function buildUri(key) {
+  const source = readRouteSource();
+  const sorted = Object.fromEntries(Object.keys(source).sort().map(r => [r, source[r]]));
+  const draft = { format: 1, kind: 'uri', sequence: 1, routes: sorted };
+  try { modIndex.validateIndex('uri', draft); }
+  catch (err) { return fail(`${path.relative(ROOT, ROUTES_SOURCE)}: ${err.message.replace(/^uri\.json:? ?/, '')}`); }
+  const mods = readIndex('mods');
+  const before = readIndex('uri');
+  const problems = modIndex.routeProblems(sorted, mods && mods.value, before && before.value);
+  if (problems.length) fail('uri.json not written:\n  ' + problems.join('\n  '));
+  for (const [route, id] of before ? Object.entries(before.value.routes) : []) {
+    if (!Object.hasOwn(sorted, route)) console.warn(`  the route "${route}" (${id}) is no longer in uri.json: links made with it stop working`);
+  }
+  const same = before && JSON.stringify(before.value.routes) === JSON.stringify(sorted);
+  if (same && (!key || before.sig)) {
+    console.log(`build-index: index/uri.json is up to date (sequence ${before.value.sequence})`);
+    if (key && !modIndex.verifyIndex('uri', before.bytes, before.sig, [PUBLIC_KEY_PEM])) writeIndex('uri', JSON.parse(before.bytes.toString('utf8')), key);
+    return;
+  }
+  const sequence = before ? before.value.sequence + (same ? 0 : 1) : 1;
+  writeIndex('uri', { format: 1, kind: 'uri', sequence, generated: new Date().toISOString(), routes: sorted }, key);
+}
+
+// --remove: the removed mod's route goes from the source and uri.json.
+function dropRoutesOf(id, key) {
+  const source = fs.existsSync(ROUTES_SOURCE) ? readRouteSource() : {};
+  const gone = Object.keys(source).filter(r => source[r] === id);
+  if (gone.length) {
+    for (const r of gone) delete source[r];
+    fs.writeFileSync(ROUTES_SOURCE, JSON.stringify(source, null, 2) + '\n');
+    console.log(`  ${path.relative(ROOT, ROUTES_SOURCE)}: the route${gone.length === 1 ? '' : 's'} ${gone.map(r => `"${r}"`).join(', ')} taken out`);
+  }
+  const before = readIndex('uri');
+  if (before && Object.values(before.value.routes).includes(id)) {
+    const routes = Object.fromEntries(Object.entries(before.value.routes).filter(([, v]) => v !== id));
+    writeIndex('uri', { format: 1, kind: 'uri', sequence: before.value.sequence + 1, generated: new Date().toISOString(), routes }, key);
+  }
 }
 
 async function check() {
@@ -274,6 +352,10 @@ async function check() {
     else {
       try { modIndex.parseIndex(kind, x.bytes, x.sig, [PUBLIC_KEY_PEM]); }
       catch (err) { problems.push(err.message); }
+    }
+    if (kind === 'uri') {
+      const mods = readIndex('mods');
+      problems.push(...modIndex.routeProblems(x.value.routes, mods && mods.value, null));
     }
     if (kind === 'mods') {
       for (const e of x.value.mods) {
@@ -297,5 +379,6 @@ async function check() {
 (async () => {
   if (has('--check')) await check();
   else if (has('--remove')) removeId();
+  else if (has('--uri')) buildUri(loadKeyOrNull());
   else await build();
 })().catch(err => fail(err && err.stack || String(err)));

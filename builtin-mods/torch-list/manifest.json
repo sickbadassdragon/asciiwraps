@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "torch-list",
+  "name": "Optimization Mod #27",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Less work for torch flames near you.",
+  "details": "The torches around you are looked up again only when you move on or something is built or removed. The same flames are drawn. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "offKey": "torchList",
+  "patches": "patches.json"
+}

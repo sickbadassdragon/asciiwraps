@@ -1,5 +1,5 @@
 'use strict';
-/* The loader update's swap (loader-update.js; docs/loader-updates.md).
+/* The loader update's swap (loader-update.js; docs/app/updates.md).
 
      <staged new exe> loader-update-helper.js <job.json>
      (with ELECTRON_RUN_AS_NODE=1 and ELECTRON_NO_ASAR=1: the new exe runs

@@ -161,7 +161,7 @@ function splitSheet(css) {
 
 // A theme's stylesheet loses anything that would load a file from elsewhere
 // than the theme's own served folders (recolor.filterThemeCss; see
-// docs/theme-format.md). Each thing taken out is noted in the console once
+// docs/making-mods/themes.md). Each thing taken out is noted in the console once
 // per theme load. The player's own custom.css is used as it is.
 const filterCache = new Map();      // css text hash -> { css, stripped }
 const filterNoted = new Set();      // layer + css hash, noted since the theme was loaded
@@ -247,6 +247,28 @@ function injectionOn(entry) {
   try { return !!(enabled || entry.always) && !!entry.enabled(); } catch { return false; }
 }
 
+// Electron holds a script back until the page has stopped loading, with a
+// listener of its own for every call: a page load with a dozen mods on had a
+// dozen of them (and Node's MaxListenersExceededWarning). One listener for
+// all of them here instead; they still run in the order they were asked for.
+const loadWaits = new WeakMap();    // webContents -> promise, while it loads
+function loaded(contents) {
+  if (contents.getURL() && !contents.isLoadingMainFrame()) return Promise.resolve();
+  let wait = loadWaits.get(contents);
+  if (!wait) {
+    wait = new Promise(resolve => contents.once('did-stop-loading', () => { loadWaits.delete(contents); resolve(); }));
+    loadWaits.set(contents, wait);
+  }
+  return wait;
+}
+// code: text in the page's own world, or [{ code }] in the world given. Not
+// run when wanted() says no by then (the page was loaded again meanwhile).
+async function runInPage(contents, code, { world = 0, wanted = null } = {}) {
+  await loaded(contents);
+  if (contents.isDestroyed() || (wanted && !wanted())) return undefined;
+  return world ? contents.executeJavaScriptInIsolatedWorld(world, code) : contents.executeJavaScript(code);
+}
+
 function applyInjection(contents, entry) {
   const page = pages.get(contents);
   if (!page || contents.isDestroyed() || !isGamePage(contents.getURL())) return Promise.resolve();
@@ -257,14 +279,17 @@ function applyInjection(contents, entry) {
   const jobs = [];
   // Each part may be text or a function giving text (or nothing).
   const text = v => (typeof v === 'function' ? v() : v);
+  // A page loaded again before this one had finished gets its own run (dom-ready).
+  const wanted = () => page.injected.get(entry.id) === state;
+  const run = (code, world = 0) => runInPage(contents, code, { world, wanted });
   if (on) {
     state.ran = true;
     const code = text(entry.main);
     const iso = text(entry.isolated);
-    if (code) jobs.push(contents.executeJavaScript(code));
+    if (code) jobs.push(run(code));
     // An array runs as separate scripts, one after the other (script mods:
     // the prelude has finished before the mod's own file is even parsed).
-    if (iso && iso.length) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, (Array.isArray(iso) ? iso : [iso]).map(text => ({ code: text }))));
+    if (iso && iso.length) jobs.push(run((Array.isArray(iso) ? iso : [iso]).map(text => ({ code: text })), entry.world));
     const css = !state.cssKey && text(entry.css);
     if (css) {
       jobs.push(contents.insertCSS(css, { cssOrigin: entry.cssOrigin || 'author' })
@@ -274,12 +299,12 @@ function applyInjection(contents, entry) {
     state.ran = false;
     const stop = text(entry.stopMain);
     const stopIso = text(entry.stopIsolated);
-    if (stop) jobs.push(contents.executeJavaScript(stop));
-    if (stopIso) jobs.push(contents.executeJavaScriptInIsolatedWorld(entry.world, [{ code: stopIso }]));
+    if (stop) jobs.push(run(stop));
+    if (stopIso) jobs.push(run([{ code: stopIso }], entry.world));
   } else if (entry.offMain && !state.offRan) {
     state.offRan = true;
     const off = text(entry.offMain);
-    if (off) jobs.push(contents.executeJavaScript(off));
+    if (off) jobs.push(run(off));
   }
   if (!on && state.cssKey) {
     const key = state.cssKey;
@@ -524,7 +549,7 @@ async function rebuildRecolorFor(contents) {
     return key;
   };
 
-  const listed = await contents.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [{ code: LIST_SHEETS }]);
+  const listed = await runInPage(contents, [{ code: LIST_SHEETS }], { world: ISOLATED_WORLD });
   check();
   const sheets = [];
   for (const entry of listed || []) {
@@ -620,7 +645,7 @@ function watchHead(contents) {
   if (headWatchEpoch === docEpoch) return;
   const epoch = docEpoch;
   headWatchEpoch = epoch;
-  contents.executeJavaScriptInIsolatedWorld(ISOLATED_WORLD, [{ code: WATCH_HEAD }]).then(result => {
+  runInPage(contents, [{ code: WATCH_HEAD }], { world: ISOLATED_WORLD }).then(result => {
     if (epoch !== docEpoch || contents.isDestroyed()) return;
     headWatchEpoch = -1;
     if (result !== 'changed') return;     // anything else: not set again (never loops)
@@ -815,7 +840,7 @@ function serveThemeAudio() {
   }
 }
 
-// A mod's data file (format 2 "data", see docs/script-mod-format.md):
+// A mod's data file (format 2 "data", see docs/making-mods/manifest.md):
 // asciiwraps-theme://mod/<id>/<folder>/<file>, for the game page only, and
 // only while that mod's game code runs. The bytes are the ones the app read
 // and checked against the mod's signature at start (scriptmods.dataFile), so
@@ -863,17 +888,19 @@ function applyAudio(contents) {
   if (!contents || contents !== gameContents || contents.isDestroyed() || !isGamePage(contents.getURL())) return Promise.resolve();
   const page = pages.get(contents);
   if (!page) return Promise.resolve();
+  const epoch = docEpoch;           // for this document only: a new one asks for itself (dom-ready)
+  const wanted = () => epoch === docEpoch;
   page.queue = page.queue.then(async () => {
-    if (contents.isDestroyed()) return;
+    if (contents.isDestroyed() || !wanted()) return;
     if (audioPack && themeAudioCode) {
       const first = !page.audioInjected;
       page.audioInjected = true;
       if (first) audioState.injections++;
       audioState.pushes++;
-      await contents.executeJavaScript((first ? themeAudioCode + '\n;' : '') + `window.__themeAudio && window.__themeAudio.set(${JSON.stringify(audioPack)})`);
+      await runInPage(contents, (first ? themeAudioCode + '\n;' : '') + `window.__themeAudio && window.__themeAudio.set(${JSON.stringify(audioPack)})`, { wanted });
     } else if (page.audioInjected) {
       audioState.stops++;
-      await contents.executeJavaScript('window.__themeAudio && window.__themeAudio.stop(); true');
+      await runInPage(contents, 'window.__themeAudio && window.__themeAudio.stop(); true', { wanted });
     }
   }).catch(err => console.error('mods: theme audio failed:', err.message));
   return page.queue;
@@ -1147,7 +1174,7 @@ function readHidden() {
 }
 function writeHidden(set) {
   ensureModsDir();
-  fs.writeFileSync(path.join(modsDir, HIDDEN_FILE), JSON.stringify({ hidden: [...set].sort() }, null, 2) + '\n');
+  themes.replaceFile(path.join(modsDir, HIDDEN_FILE), JSON.stringify({ hidden: [...set].sort() }, null, 2) + '\n');
 }
 
 function readThemes() {

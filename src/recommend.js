@@ -9,7 +9,7 @@
    pixels), and returns
      { values: { key: value }, reasons: { key: text }, summary, preset, hardware }.
 
-   The rules (CHANGESEXPERIMENTAL.md 1 and 2):
+   The rules (docs/app/game-changes.md, Recommended settings):
    - Preset: Low with an integrated GPU and (4 cores or fewer, or under 8 GB
      of memory); High only with a discrete GPU, 8 cores or more and 16 GB or
      more; Medium otherwise. A GPU of unknown type counts as discrete.
@@ -24,6 +24,13 @@
    The keys and value formats are the game's own (browserlands/scene-effects.js
    QUALITY, render-resolution.js, game-menu.js), read from the live client on
    9 Dec 2026; nothing else is written.
+
+   The game's second world style, Etched (since Dec 2026), keeps its own
+   copy of the preset, water, light and density in one more key
+   (browserlands.etched), made from the ones above the first time the style
+   is worn. From then on the keys above change nothing in Etched, so
+   withEtched(rec, before) adds that key to the recommendation when it is
+   there. It is never made here: without it the game copies the others.
 
    classifyGpu(gpuInfo) turns app.getGPUInfo('complete') into the gpu input.
 
@@ -52,7 +59,10 @@ const KEYS = [
   ['browserlands.terrainSmoothLight', 'Smooth terrain lighting'],
   ['browserlands.canvasScale', 'Resolution'],
 ];
-const LABELS = Object.fromEntries(KEYS);
+// Etched's own copy (withEtched); only when the game has made it.
+const ETCHED_KEY = 'browserlands.etched';
+const ETCHED = [ETCHED_KEY, 'The same settings for the Etched world style'];
+const LABELS = Object.fromEntries([...KEYS, ETCHED]);
 
 const PRESETS = {
   low: { waterReflections: '0', terrainSmoothLight: '0' },
@@ -155,6 +165,27 @@ function recommend(input) {
   return { values, reasons, summary, preset, hardware };
 }
 
+// The recommendation with Etched's own copy of the settings, when the game
+// has saved one: the same preset, water, light and density, in the order
+// the game writes them (so an equal one reads as unchanged). The player's
+// World glyphs choice in it is kept.
+function withEtched(rec, before) {
+  let saved = null;
+  try { saved = JSON.parse((before && before[ETCHED_KEY]) || 'null'); } catch {}
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return rec;
+  const value = key => rec.values['browserlands.' + key];
+  const etched = {
+    quality: value('quality'), base: value('qualityBase'), custom: JSON.parse(value('qualityCustom')),
+    reflections: value('waterReflections') === '1', smooth: value('terrainSmoothLight') === '1',
+    density: value('graphicsDetail'), glyphs: saved.glyphs,
+  };
+  return {
+    ...rec,
+    values: { ...rec.values, [ETCHED_KEY]: JSON.stringify(etched) },
+    reasons: { ...rec.reasons, [ETCHED_KEY]: 'Etched keeps its own copy of the settings above' },
+  };
+}
+
 // ---------------------------------------------------------------- GPU type
 // The active device from app.getGPUInfo('complete') (gpuDevice[].active).
 // Intel is integrated. AMD is integrated only when its name says so (an APU's
@@ -188,7 +219,7 @@ function classifyGpu(info) {
 // ---------------------------------------------------------------- the table
 // rows for the launcher: [{ key, label, before, after, why, changes }]
 function rows(rec, before) {
-  return KEYS.map(([key, label]) => {
+  return [...KEYS, ETCHED].filter(([key]) => Object.hasOwn(rec.values, key)).map(([key, label]) => {
     const b = Object.hasOwn(before, key) ? before[key] : null;
     const after = rec.values[key];
     return { key, label, before: b, after, why: rec.reasons[key], changes: b !== after };
@@ -216,6 +247,18 @@ function describe(key, value) {
         const keys = Object.keys(o);
         if (!keys.length) return 'None';
         if (keys.length === 1 && keys[0] === 'density' && Object.hasOwn(DENSITY, o.density)) return `Glyph density ${DENSITY[o.density]}`;
+      }
+    } catch {}
+  }
+  if (key === ETCHED_KEY) {
+    try {
+      const o = JSON.parse(value);
+      const preset = NAMES['browserlands.quality'];
+      const base = preset[o.base] || preset.medium;
+      if (Object.hasOwn(preset, o.quality)) {
+        return [o.quality === 'custom' ? `Custom on ${base}` : preset[o.quality],
+          DENSITY[o.density] && `glyph density ${DENSITY[o.density]}`,
+          `water reflections ${o.reflections ? 'On' : 'Off'}`, `smooth lighting ${o.smooth ? 'On' : 'Off'}`].filter(Boolean).join(', ');
       }
     } catch {}
   }
@@ -272,7 +315,7 @@ const WRITE_JS = changes => `(() => { const c = ${JSON.stringify(changes)};
   for (const [k, v] of Object.entries(c)) { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, String(v)); }
   const out = {}; for (const k of Object.keys(c)) out[k] = localStorage.getItem(k); return out; })()`;
 
-const allKeys = () => KEYS.map(([key]) => key);
+const allKeys = () => [...KEYS.map(([key]) => key), ETCHED_KEY];
 const knownKey = key => Object.hasOwn(LABELS, key);
 
 // { key: value or null } for every key recommend() uses.
@@ -302,4 +345,4 @@ function writeStorage(changes) {
   });
 }
 
-module.exports = { recommend, classifyGpu, physical, rows, describe, readStorage, writeStorage, KEYS, LABELS, STORAGE_URL };
+module.exports = { recommend, withEtched, classifyGpu, physical, rows, describe, readStorage, writeStorage, KEYS, LABELS, STORAGE_URL };

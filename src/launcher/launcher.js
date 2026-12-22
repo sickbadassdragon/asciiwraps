@@ -81,6 +81,7 @@
   drawScene();
 
   // ------------------------------------------------------------ views
+  const appName = () => (state && state.name) || 'Asciiwraps Modloader';
   function show(next) {
     view = next;
     for (const name of ['home', 'configure', 'recommend', 'browse']) $('view-' + name).hidden = name !== next;
@@ -88,7 +89,7 @@
     if (mode === 'launcher' && api.setView) api.setView(next).catch(() => {});
     document.title = next === 'configure' ? 'Configure themes and mods'
       : next === 'recommend' ? 'Recommended settings'
-        : next === 'browse' ? (browsing === 'looks' ? 'Browse themes/soundpacks' : 'Browse mods') : 'Asciiwraps';
+        : next === 'browse' ? (browsing === 'looks' ? 'Browse themes/soundpacks' : 'Browse mods') : appName();
     const heading = document.querySelector(`#view-${next} h2:not(.visually-hidden)`);
     const first = next === 'home' ? $('btn-play').hidden ? $('btn-configure') : $('btn-play') : heading;
     if (first) { if (first.tagName === 'H2') first.tabIndex = -1; first.focus(); }
@@ -102,7 +103,8 @@
   // ------------------------------------------------------------ state
   async function refresh() {
     try { state = await api.state(); } catch (err) { return; }
-    $('version').textContent = 'Version ' + state.version;
+    $('version').textContent = `${state.name} ${state.version}`;
+    if (view === 'home') document.title = appName();
     renderLoaderUpdate();
     renderConfigure();
   }
@@ -623,13 +625,15 @@
     const shown = !!u && (['available', 'downloading', 'verifying', 'installing', 'quitting', 'blocked'].includes(u.state) || (u.state === 'error' && !!u.error));
     box.hidden = !shown;
     if (!shown) return;
-    const outdated = u.latest ? `This loader is out of date: ${u.current} → ${u.latest}.` : '';
+    const outdated = u.latest ? `${appName()} is out of date: ${u.current} → ${u.latest}.` : '';
+    // How big the download is, and that a small one is quick.
+    const size = u.download ? `${mbText(u.download)} MB` : '';
     const bar = $('loader-update-progress');
     const button = $('btn-update-loader');
-    let text = outdated;
+    let text = u.how === 'code' ? `${outdated} Small update, takes a few seconds.` : outdated;
     bar.hidden = true;
     button.hidden = false;
-    button.textContent = 'Update';
+    button.textContent = size && u.how !== 'page' ? `Update (${size})` : 'Update';
     button.disabled = updating;
     $('btn-loader-page').hidden = true;
     if (u.state === 'downloading') {
@@ -675,5 +679,9 @@
   if (mode === 'configure') for (const node of document.querySelectorAll('[data-launcher-only]')) node.hidden = true;
 
   api.onChanged(() => refresh());
-  refresh().then(() => show(view));
+  // A share link for a mod the player lacks opens Browse mods (main.js).
+  let started = false;
+  let browseWanted = false;
+  if (api.onOpenBrowse) api.onOpenBrowse(() => { if (started) refresh().then(() => openBrowse('mods')); else browseWanted = true; });
+  refresh().then(() => { started = true; if (browseWanted) openBrowse('mods'); else show(view); });
 })();

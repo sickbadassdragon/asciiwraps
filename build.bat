@@ -1,10 +1,12 @@
 @echo off
 setlocal EnableExtensions
 rem ------------------------------------------------------------------------
-rem  Builds Asciilands Desktop from this folder into a zip in dist\.
+rem  Builds the Asciiwraps Modloader from this folder into dist\: the Setup
+rem  exe, the portable exe, the zip and the code update (docs\app\building.md).
 rem
-rem    build.bat                        every theme in themes\ (the zip's
-rem                                     name ends in -local: keep it to yourself)
+rem    build.bat                        every theme in themes\ (their names
+rem                                     end in -local: keep them to
+rem                                     yourself)
 rem    build.bat --public               only the themes shared in the
 rem                                     project's source (official releases)
 rem    build.bat --copy-to-documents    also put a copy of the zip in
@@ -12,14 +14,14 @@ rem                                     your Documents folder
 rem    build.bat --no-pause             do not wait for a key at the end
 rem ------------------------------------------------------------------------
 cd /d "%~dp0"
-title Building Asciilands Desktop
+title Building Asciiwraps Modloader
 
 set "NOPAUSE="
 for %%A in (%*) do if /i "%%~A"=="--no-pause" set "NOPAUSE=1"
 
 echo.
 echo  ==========================================================
-echo   Asciilands Desktop - build it yourself
+echo   Asciiwraps Modloader - build it yourself
 echo  ==========================================================
 echo.
 
@@ -83,7 +85,7 @@ if errorlevel 1 goto failed
 
 echo.
 echo  ==========================================================
-echo   Finished. The zip and SHA256SUMS.txt are in the dist folder:
+echo   Finished. The Setup exe, the portable exe, the zip and SHA256SUMS.txt are in:
 echo      %CD%\dist
 echo  ==========================================================
 echo.

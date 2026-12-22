@@ -300,7 +300,8 @@
     trees: 0, treesMs: 0, treesReadyMs: 0, treeCalls: 0, drawnTrees: 0, texBytes: 0, texLayers: '', noiseMs: 0, noiseBytes: 0,
     camera: '', modelFrames: 0, drawnAt: 0, buildings: 0, buildingsUploaded: 0, buildingCalls: 0, drawnBuildings: 0, buildingsLeftOut: 0, buildingsRealm: '', buildingsAt: '', buildingsReadyMs: 0,
     lights: 0, torchLights: 0, lightsUploaded: 0, lightCalls: 0, drawnLights: 0, night: 0 };
-  const state = { mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
+  const ETCHED = 'etched';   // state.depth while the far land is drawn into Etched's picture
+  const state = { eFragment: '', eCam: null, eShown: false, eSerial: 0, eChecks: 0, glLost: false, mask: null, worker: null, asked: '', layout: null, gl: null, depth: null, glData: null, glFailed: false,
     idle: false, k: K_DEFAULT, lens: 0, focal: 0, calibratedFor: '', telescopeWas: false, lastView: 0, lastBearing: NaN, lastRedraw: 0, redrawTimer: 0, upSince: 0, tm: null, torch: null, torchBuf: null, torchSerial: 0,
     lightW: 0, lightH: 0, viewKind: '', free: null };
 
@@ -335,6 +336,38 @@
     // waits up to B_WAIT ms for the first buildings read, so it is not built twice.
     const CLEAR_IN = 8, CLEAR_OUT = 24, B_WAIT = 2000;
     let bdata = null, bbase = '', brealm = '', bLoading = false, bTried = 0, bver = 0;
+    // Etched (2.2.0; ETCHED.md): the ground colours are the ones that style's own ground carries. The tiles hold a
+    // material's paper at full light; Etched reads each material two shades down with a quarter of its ink (index.wasm,
+    // the quiet ground: (3 paper + ink) / 4 at elevation set 3, shade 13), worked out here from the material tables of
+    // the maps on disk. A colour in no table on disk: the mean change of its kind.
+    // <pigment>
+    const PIGMENT = { '214,188,86': [174, 152, 86], '48,162,0': [36, 148, 0], '30,133,0': [7, 99, 0], '28,140,0': [7, 104, 0], '28,136,0': [7, 101, 0], '202,202,207': [164, 164, 169],
+      '212,212,212': [202, 202, 202], '198,198,198': [189, 189, 189], '206,206,206': [197, 197, 197], '194,194,185': [185, 185, 177], '173,173,165': [165, 165, 157],
+      '199,212,70': [161, 172, 70], '79,168,0': [59, 154, 0], '249,233,136': [228, 190, 109], '255,245,142': [239, 199, 115], '255,239,139': [234, 194, 112] };
+    function pigmentOf(r, g, b) {
+      const p = PIGMENT[r + ',' + g + ',' + b];
+      if (p) return p;
+      const hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+      const k = hi - lo < 14 && lo > 165 ? [0.95, 0.95, 0.95] : g > r + 20 && g > b + 20 ? [0.75, 0.86, 0.9] : [0.86, 0.82, 0.88];
+      return [Math.round(r * k[0]), Math.round(g * k[1]), Math.round(b * k[2])];
+    }
+    // Etched's own slope shade (quiet-world.js, the ground's "slope"), 0.53 to 1.19.
+    function etchedSlope(nx, ny, nz) { return Math.max(0.53, Math.min(1.19, 0.65 + 0.35 * nz + 0.28 * nx - 0.12 * ny)); }
+    // </pigment>
+    // A tile's ground colours for the layout's style.
+    function rgbOf(t) {
+      if (!plan || !plan.etched) return t.rgb;
+      if (!t.pig) {
+        const o = t.pig = new Uint8Array(t.rgb.length), seen = new Map();
+        for (let q = 0; q < o.length; q += 3) {
+          const key = t.rgb[q] << 16 | t.rgb[q + 1] << 8 | t.rgb[q + 2];
+          let p = seen.get(key);
+          if (!p) seen.set(key, p = pigmentOf(t.rgb[q], t.rgb[q + 1], t.rgb[q + 2]));
+          o[q] = p[0]; o[q + 1] = p[1]; o[q + 2] = p[2];
+        }
+      }
+      return t.pig;
+    }
     // <clearing>
     // A region's clearing per 16 m tile point (n x n, point (i, j) at region-local (sp i - half, sp j - half)): 255
     // within inM metres of one of its building runs (d: FTB1 columns i, j, len, rows in 4 m cells from the region's
@@ -509,9 +542,10 @@
         s8[o + 16] = n[0]; s8[o + 17] = n[1]; u16[o / 2 + 9] = layer;
         s16[o / 2 + 10] = c.q; s16[o / 2 + 11] = c.r;
       };
+      const etched = !!(plan && plan.etched), trgb = t ? rgbOf(t) : null;
       const colourAt = (i, j) => {
         if (!t) return WATER_RGB;
-        if (k === 1) { const o = (j * N + i) * 3; return [t.rgb[o], t.rgb[o + 1], t.rgb[o + 2]]; }
+        if (k === 1) { const o = (j * N + i) * 3; return [trgb[o], trgb[o + 1], trgb[o + 2]]; }
         // A coarse point takes the mean colour of its block (land points only), so far land does not speckle.
         const st = Math.max(1, k >> 2), hk = k >> 1;
         let r = 0, g = 0, bl = 0, n = 0;
@@ -519,9 +553,9 @@
           const ii = i + di, jj = j + dj;
           if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
           if (t.hMin + t.h[jj * N + ii] / 65535 * (t.hMax - t.hMin) < sea) continue;
-          const o = (jj * N + ii) * 3; r += t.rgb[o]; g += t.rgb[o + 1]; bl += t.rgb[o + 2]; n++;
+          const o = (jj * N + ii) * 3; r += trgb[o]; g += trgb[o + 1]; bl += trgb[o + 2]; n++;
         }
-        if (!n) { const o = (j * N + i) * 3; return [t.rgb[o], t.rgb[o + 1], t.rgb[o + 2]]; }
+        if (!n) { const o = (j * N + i) * 3; return [trgb[o], trgb[o + 1], trgb[o + 2]]; }
         return [Math.round(r / n), Math.round(g / n), Math.round(bl / n)];
       };
       for (let b = 0; b < side; b++) for (let a = 0; a < side; a++) {
@@ -535,7 +569,7 @@
           const dzdx = (heightAt(i + k, j) - heightAt(i - k, j)) / 16 / (2 * k * SP), dzdy = (heightAt(i, j + k) - heightAt(i, j - k)) / 16 / (2 * k * SP);
           const l = Math.hypot(dzdx, dzdy, 1);
           n = [Math.round(-dzdx / l * 127), Math.round(-dzdy / l * 127), Math.round(1 / l * 127)];
-        }
+        } else if (etched && water) n = [Math.min(127, Math.round(sea - raw)), 0, 0];   // Etched: the water's depth, for its shore
         let rgb = water ? WATER_RGB : colourAt(i, j), dens = 0;
         if (veg && !water) {
           vegAt(i, j);
@@ -580,6 +614,7 @@
     function detail(c, t, sea, L) {
       const s = CLASS_STEP[c.cls], n = (N - 1) / s + 1, S = SP * s, nn = n * n, span = t.hMax - t.hMin;
       const veg = !!(t.fol && canopyOn && biomes.length), fol = c.fol || t.fol;
+      const etched = !!(plan && plan.etched), trgb = rgbOf(t);
       // Per texel: ground height, colour (rgb + light), canopy density, height and colour.
       const G = new Float32Array(nn), col = new Float32Array(nn * 4), cd = new Float32Array(nn), ch = new Float32Array(nn), cc = new Float32Array(nn * 3);
       for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
@@ -592,7 +627,7 @@
           const raw = t.hMin + t.h[q] / 65535 * span;
           ws += w;
           if (raw < sea) { gs += w * sea; r += w * WATER_RGB[0]; g += w * WATER_RGB[1]; bl += w * WATER_RGB[2]; continue; }
-          gs += w * raw; r += w * t.rgb[q * 3]; g += w * t.rgb[q * 3 + 1]; bl += w * t.rgb[q * 3 + 2];
+          gs += w * raw; r += w * trgb[q * 3]; g += w * trgb[q * 3 + 1]; bl += w * trgb[q * 3 + 2];
           if (!veg) continue;
           const d = fol[q] / 255, B = biomes[t.bio[q]];
           if (!d || !B) continue;
@@ -618,7 +653,8 @@
         const a0 = Math.max(0, a - 1), a1 = Math.min(n - 1, a + 1), b0 = Math.max(0, b - 1), b1 = Math.min(n - 1, b + 1);
         const dzdx = (H[b * n + a1] - H[b * n + a0]) / 16 / ((a1 - a0) * S), dzdy = (H[b1 * n + a] - H[b0 * n + a]) / 16 / ((b1 - b0) * S);
         const l = Math.hypot(dzdx, dzdy, 1);
-        col[(b * n + a) * 4 + 3] = 255 * groundLight(-dzdx / l, -dzdy / l, 1 / l, L);
+        // Etched: that style's slope shade instead (0.8 of it, so it fits a byte).
+        col[(b * n + a) * 4 + 3] = 255 * (etched ? 0.8 * etchedSlope(-dzdx / l, -dzdy / l, 1 / l) : groundLight(-dzdx / l, -dzdy / l, 1 / l, L));
       }
       // Mips: box filter (the overlap of each texel with the level above), down to 1 x 1.
       const levels = [[col, n]];
@@ -1162,7 +1198,7 @@
           if (!index) { const res = await fetch(base + 'index.json'); index = res.ok ? await res.json() : { regions: {} }; biomes = biomeTable(index); }
           if (msg.maxLayers > 0) maxLayers = msg.maxLayers;
           plan = layout(msg.zone, msg.sea, msg.serial);
-          if (plan) plan.light = msg.light;
+          if (plan) { plan.light = msg.light; plan.etched = msg.style === 'etched'; }
           if (!plan) { self.postMessage({ type: 'layout', serial: msg.serial, zone: msg.zone, empty: true }); return; }
           self.postMessage({ type: 'layout', serial: plan.serial, zone: plan.zone, origin: [plan.ox, plan.oy], nv: plan.nv, ni: plan.ni, chunks: plan.chunks.length,
             tris: (plan.ni - 6) / 3, sea: { first: plan.sea0.ioff, count: 6 }, ms: plan.ms, classes: plan.classes,
@@ -1235,8 +1271,9 @@
   let serial = 0;
   // The layout for a zone and the pass's light direction (the detail textures carry its light;
   // the game has never been seen to change it).
-  function ask(zone, light) {
-    const key = zone + ' ' + light.map(v => v.toFixed(3)).join(',');
+  // style: 'etched' for a layout in Etched's colours (2.2.0), else the Terminal's.
+  function ask(zone, light, style = '') {
+    const key = zone + ' ' + light.map(v => v.toFixed(3)).join(',') + style;
     if (state.asked === key) return;
     state.asked = key;
     freeGpu(state.layout);
@@ -1244,7 +1281,7 @@
     stats.firstChunkMs = 0; stats.allLoadedMs = 0; stats.buildMs = 0; stats.treesReadyMs = 0;
     let maxLayers = 256;
     try { maxLayers = state.gl.getParameter(state.gl.MAX_ARRAY_TEXTURE_LAYERS) || 256; } catch {}
-    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: state.layout.seaZ, serial: state.layout.serial, maxLayers, light, realm: realm(), bbase: BUILD_BASE });
+    worker().postMessage({ type: 'zone', zone, base: TILE_BASE, sea: state.layout.seaZ, serial: state.layout.serial, maxLayers, light, style, realm: realm(), bbase: BUILD_BASE });
   }
   // The game page's realm (its own runtime config: eu, na, ap, ...), '' if unknown: the buildings are per realm.
   function realm() {
@@ -1729,7 +1766,7 @@ void main(){
  vec2 o=a_b0-u_origin;int s=gl_VertexID/6;
  int f=s==2?4:s==0?(u_eye.x<o.x?3:u_eye.x>o.x+lx?1:-1):(u_eye.y<o.y?0:u_eye.y>o.y+ly?2:-1);
  if(f<0){gl_Position=vec4(2.0,2.0,2.0,1.0);v_h=0.0;v_rgb=vec3(0.0);v_dif=0.0;v_lit=0.0;v_xy=vec2(0.0);v_c=vec2(0.0);v_skip=1.0;return;}
- int q=gl_VertexID%6;q=q<3?q:q==3?0:q-1;float u=(q==1||q==2)?1.0:0.0,w=q>=2?1.0:0.0;
+ int q=gl_VertexID%6;q=q<3?q:q==3?0:q-2;float u=(q==1||q==2)?1.0:0.0,w=q>=2?1.0:0.0;
  vec3 c=f==0?vec3(u,0.0,w):f==1?vec3(1.0,u,w):f==2?vec3(1.0-u,1.0,w):f==3?vec3(0.0,1.0-u,w):vec3(u,w,1.0);
  bool wedge=(fl&8u)!=0u;uint dir=(fl>>4u)&3u;
  float rise=wedge?min(32.0,zt-zb):0.0;
@@ -1826,10 +1863,13 @@ void main(){
  gl_FragDepth=depthAt(v_h,p.y);}`;
 
   // Starts the compiles and links (terrain, trees, buildings and lights); finishGl checks them (it waits if they are not done).
+  const programs = g => [g.prog, g.tree, g.bld, g.lit, g.tor].filter(Boolean);
   function setupGl(gl, depth) {
-    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), lit: gl.createProgram(), tor: gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {},
+    // Etched (2.2.0): its own shaders, in the game's own context (etchedShaders); no torch mask there.
+    const et = depth === ETCHED ? etchedShaders(state.eFragment) : null;
+    const g = { prog: gl.createProgram(), tree: gl.createProgram(), bld: gl.createProgram(), lit: gl.createProgram(), tor: et ? null : gl.createProgram(), sh: [], ready: false, u: {}, a: {}, tu: {}, ta: {}, bu: {}, ba: {},
       lu: {}, la: {}, ou: {}, depth, par: gl.getExtension('KHR_parallel_shader_compile') };
-    for (const [prog, vs, fs] of [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)], [g.lit, LIGHT_VS(), LIGHT_FS(depth)], [g.tor, LIGHT_VS(), TORCH_FS(depth)]]) {
+    for (const [prog, vs, fs] of et ? [[g.prog, et.land[0], et.land[1]], [g.tree, et.tree, et.thing], [g.bld, et.bld, et.thing], [g.lit, et.light[0], et.light[1]]] : [[g.prog, VS, FS(depth, true)], [g.tree, TREE_VS(), FS(depth, false)], [g.bld, BLD_VS(), FS(depth, false)], [g.lit, LIGHT_VS(), LIGHT_FS(depth)], [g.tor, LIGHT_VS(), TORCH_FS(depth)]]) {
       for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const sh = gl.createShader(type);
         gl.shaderSource(sh, src); gl.compileShader(sh);
@@ -1842,15 +1882,16 @@ void main(){
     return g;
   }
   function finishGl(gl, g) {
-    for (const prog of [g.prog, g.tree, g.bld, g.lit, g.tor]) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    for (const prog of programs(g)) if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = g.sh.map(sh => gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? '' : gl.getShaderInfoLog(sh)).join(' ');
       throw Error(log.trim() ? 'far-terrain shader: ' + log : 'far-terrain link: ' + gl.getProgramInfoLog(prog));
     }
     for (const sh of g.sh) gl.deleteShader(sh);
     g.sh = [];
-    for (const name of UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); g.bu[name] = gl.getUniformLocation(g.bld, name); g.lu[name] = gl.getUniformLocation(g.lit, name); }
+    const et = g.depth === ETCHED;
+    for (const name of et ? [...UNIFORMS, ...ETCHED_UNIFORMS] : UNIFORMS) { g.u[name] = gl.getUniformLocation(g.prog, name); g.tu[name] = gl.getUniformLocation(g.tree, name); g.bu[name] = gl.getUniformLocation(g.bld, name); g.lu[name] = gl.getUniformLocation(g.lit, name); }
     g.lu.u_night = gl.getUniformLocation(g.lit, 'u_night'); g.lu.u_tor = gl.getUniformLocation(g.lit, 'u_tor');
-    for (const name of [...UNIFORMS, 'u_night', 'u_tor']) g.ou[name] = gl.getUniformLocation(g.tor, name);
+    if (g.tor) for (const name of [...UNIFORMS, 'u_night', 'u_tor']) g.ou[name] = gl.getUniformLocation(g.tor, name);
     for (const name of ['a_p', 'a_c', 'a_n', 'a_l', 'a_q']) g.a[name] = gl.getAttribLocation(g.prog, name);
     // The detail textures sit on a unit the game never uses (it uses 0 to 5).
     gl.useProgram(g.prog); gl.uniform1i(g.u.u_tx, TEX_UNIT); gl.uniform1i(g.u.u_ntx, NOISE_UNIT); gl.useProgram(null);
@@ -2073,16 +2114,35 @@ void main(){
 
   // ---------------------------------------------------------------- idle time
   // The pass's context, first seen (telescope up or not): compile the shader when the browser is idle.
+  const lostHeard = new WeakSet();
   function noteGl(gl, depth) {
-    if (state.glData && state.gl && !state.gl.isContextLost()) { try { state.gl.deleteProgram(state.glData.prog); state.gl.deleteProgram(state.glData.tree); state.gl.deleteProgram(state.glData.bld); state.gl.deleteProgram(state.glData.lit); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
-    if (state.layout) { freeGpu(state.layout); if (state.layout.ready) state.layout.pending = []; state.asked = ''; }
-    state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false;
+    if (state.glData && state.gl && !state.gl.isContextLost()) { try { for (const p of programs(state.glData)) state.gl.deleteProgram(p); if (state.glData.noiseTex) state.gl.deleteTexture(state.glData.noiseTex); } catch {} }
+    // The torch mask is the old context's (2.2.0: it stayed behind, its last torches with it).
+    if (state.tm) freeTorchMask(state.tm.gl);
+    // The layout too: its chunks went to the old context, so it is asked for again (a switch of the world style, a
+    // context lost and given back).
+    if (state.layout) { freeGpu(state.layout); state.layout = null; state.asked = ''; }
+    state.gl = gl; state.depth = depth; state.glData = null; state.glFailed = false; state.glLost = false;
+    // 2.2.0: a context that was lost and comes back is the same object with nothing of ours in it; until then the far
+    // land stayed away, with a GL error for every call, until the page was loaded again.
+    const canvas = gl.canvas;
+    if (canvas && typeof canvas.addEventListener === 'function' && !lostHeard.has(canvas)) {
+      lostHeard.add(canvas);
+      canvas.addEventListener('webglcontextlost', () => { if (state.gl && state.gl.canvas === canvas) state.glLost = true; });
+    }
     idle();
+  }
+  // Etched (2.2.0): our buffers live in the game's own context there; its bindings are put back after any work of ours
+  // between its frames.
+  function keepBindings(gl, fn) {
+    if (gl.isContextLost()) return;
+    const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING), buf = gl.getParameter(gl.ARRAY_BUFFER_BINDING), prog = gl.getParameter(gl.CURRENT_PROGRAM);
+    try { fn(); } finally { gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.useProgram(prog); }
   }
   function idle() {
     if (state.idle) return;
     state.idle = true;
-    const run = () => { state.idle = false; try { warm(); } catch (e) { api.error = String(e && e.message || e); } };
+    const run = () => { state.idle = false; try { if (state.depth === ETCHED && state.gl) keepBindings(state.gl, warm); else warm(); } catch (e) { api.error = String(e && e.message || e); } };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 250 }); else setTimeout(run, 50);
   }
   // One idle step: start the compile; once the driver says it is done (asked again at a later idle
@@ -2090,11 +2150,14 @@ void main(){
   // few ms; then (telescope up) a fresh frame, at most every REDRAW_MS.
   function warm() {
     const gl = state.gl;
-    if (!gl || gl.isContextLost() || state.glFailed) return;
-    if (!state.glData) { state.glData = setupGl(gl, state.depth); idle(); return; }
+    if (!gl || state.glLost || gl.isContextLost() || state.glFailed) return;
+    if (!state.glData) {
+      try { state.glData = setupGl(gl, state.depth); } catch (e) { state.glFailed = true; throw e; }
+      idle(); return;
+    }
     const g = state.glData;
     if (!g.ready) {
-      if (g.par && ![g.prog, g.tree, g.bld, g.lit, g.tor].every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
+      if (g.par && !programs(g).every(prog => gl.getProgramParameter(prog, g.par.COMPLETION_STATUS_KHR))) { idle(); return; }
       if (!program(gl)) return;
     }
     const L = state.layout;
@@ -2122,6 +2185,9 @@ void main(){
   // One fresh frame from the engine (camera still), see the top.
   function redraw() {
     state.lastRedraw = performance.now();
+    // Etched (2.2.0): that style's picture is drawn again when this changes (etched.key); the engine need not run.
+    state.eSerial++;
+    if (state.depth === ETCHED && etchedOn()) { stats.redraws++; return; }
     if (typeof window.__asciiwrapsFarTerrainRedraw === 'function' && window.__asciiwrapsFarTerrainRedraw()) stats.redraws++;
   }
 
@@ -2147,16 +2213,26 @@ void main(){
     } catch {}
     return [184, 212, 237];
   }
-  function draw(gl, framePtr, depth) {
-    state.stopped = false;
-    if (state.gl !== gl || state.depth !== depth) noteGl(gl, depth);
+  // The view drawn into, noted once a pass (or once a picture of Etched): '' for none; sets when it went up.
+  function enterView(now) {
     if (!state.primed) primeBuildings();
     const kind = currentView(), up = kind !== '';
-    // A new view (telescope, free camera or none): the free camera's eye is looked for again.
-    if (kind !== state.viewKind) { state.viewKind = kind; state.free = { ok: false, busy: false, base: 'pose', k: 0, at: 0, score: -1, serial: (state.free ? state.free.serial : 0) + 1 }; }
-    if (!up) { if (state.telescopeWas) { state.telescopeWas = false; state.pass = null; view(false, state.lastBearing); } return; }
-    const now = performance.now();
+    // A new view (telescope, free camera or none): the free camera's eye is looked for again, and what the last tree
+    // told of the lens is forgotten (2.2.0: the free camera's lens can be changed, and it then stayed wrong for the
+    // telescope and the night sky after it).
+    if (kind !== state.viewKind) { state.viewKind = kind; state.lens = state.focal = 0; state.free = { ok: false, busy: false, base: 'pose', k: 0, at: 0, score: -1, serial: (state.free ? state.free.serial : 0) + 1 }; }
+    if (!up) { if (state.telescopeWas) { state.telescopeWas = false; state.pass = null; view(false, state.lastBearing); } return ''; }
     if (!state.telescopeWas) { state.telescopeWas = true; state.upSince = now; state.lastView = 0; }
+    return kind;
+  }
+  function draw(gl, framePtr, depth) {
+    // Etched (2.2.0) shows no sample of this pass, only their marks in the light map: far land in them came out as flat
+    // grey blocks. It has its own picture of the far land (etched.draw).
+    if (etchedOn()) return;
+    state.stopped = false;
+    if (state.gl !== gl || state.depth !== depth || state.glLost) noteGl(gl, depth);
+    const now = performance.now(), kind = enterView(now);
+    if (!kind) return;
     if (window.akZoneTransferActive) return;
     const zone = window.ak_wsState && typeof window.ak_wsState.currentZoneId === 'string' ? window.ak_wsState.currentZoneId : '';
     if (!zone) return;
@@ -2238,13 +2314,14 @@ void main(){
     gl.activeTexture(prevUnit);
     stats.draws++; stats.drawnAt = now; stats.calls = calls; stats.drawnTris = drawn / 3;
     stats.treeCalls = 0; stats.drawnTrees = 0; stats.buildingCalls = 0; stats.drawnBuildings = 0; stats.lightCalls = 0; stats.drawnLights = 0;
-    if (L.bl && L.bl.gpu && L.bl.upl) drawBuildings(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+    const cm = u => common(gl, u, L, p, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+    if (L.bl && L.bl.gpu && L.bl.upl) drawBuildings(gl, g, L, spans, cm);
     // The lights only after dark (by day nothing is drawn: no draw call at all).
     const night = nightLevel();
     stats.night = Math.round(night * 100) / 100;
     if (!(night > 0 && L.bl && L.bl.lights.gpu && L.bl.lights.upl)) dropTorches();
     else drawLights(gl, g, L, p, spans, [w, h, ofx, f32[f + 21]], f32, i32, f, sky, night);
-    if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, [w, h, ofx, f32[f + 21]], f32, i32, f, sky);
+    if (L.trees && L.trees.count) drawTrees(gl, g, L, p, ac, half, cm);
   }
   // The uniforms the trees' and the buildings' programs share with the land's (u: that program's locations).
   function common(gl, u, L, p, size, f32, i32, f, sky) {
@@ -2263,7 +2340,8 @@ void main(){
   }
   // The buildings: the land's bands and sectors in view (spans), one instanced draw per run of instances (abutting
   // ranges joined; the attribute offsets move per draw: WebGL 2 has no base instance).
-  function drawBuildings(gl, g, L, p, spans, size, f32, i32, f, sky) {
+  // cm: sets the uniforms the programs share (common, or etchedCommon).
+  function drawBuildings(gl, g, L, spans, cm) {
     const B = L.bl, ranges = [];
     B.bands.forEach((band, bi) => {
       if (!band.count || !spans[bi]) return;
@@ -2276,7 +2354,7 @@ void main(){
     });
     if (!ranges.length) return;
     gl.useProgram(g.bld);
-    common(gl, g.bu, L, p, size, f32, i32, f, sky);
+    cm(g.bu);
     gl.bindVertexArray(B.gpu.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, B.gpu.buf);
     const a = g.ba;
@@ -2304,8 +2382,8 @@ void main(){
   }
   // The lights: the land's bands and sectors in view (spans), one draw a run of abutting ranges (plain points: a
   // range is drawn where it stands).
-  function drawLights(gl, g, L, p, spans, size, f32, i32, f, sky, night) {
-    const LT = L.bl.lights, ranges = [];
+  function lightRanges(LT, spans) {
+    const ranges = [];
     LT.bands.forEach((band, bi) => {
       if (!band.count || !spans[bi]) return;
       for (const [a, b] of spans[bi]) {
@@ -2315,6 +2393,10 @@ void main(){
         if (last && last[0] + last[1] === first) last[1] += count; else ranges.push([first, count]);
       }
     });
+    return ranges;
+  }
+  function drawLights(gl, g, L, p, spans, size, f32, i32, f, sky, night) {
+    const LT = L.bl.lights, ranges = lightRanges(LT, spans);
     if (!ranges.length) { dropTorches(); return; }
     // Lava into the game's samples (forced glyphs, the game's bloom), as before.
     gl.useProgram(g.lit);
@@ -2440,7 +2522,7 @@ void main(){
     if (M && M.gl === gl && !gl.isContextLost()) { try { gl.deleteFramebuffer(M.fbo); gl.deleteTexture(M.tex); if (M.pbo) gl.deleteBuffer(M.pbo); if (M.fence) gl.deleteSync(M.fence); } catch {} }
   }
   // The trees: the bearing sectors whose stretch of the tree ring is in view from the eye, in runs.
-  function drawTrees(gl, g, L, p, ac, half, size, f32, i32, f, sky) {
+  function drawTrees(gl, g, L, p, ac, half, cm) {
     const T = L.trees, sec = T.sectors, hw = half + 0.05, ex = p.E[0], ey = p.E[1];
     const vis = [];
     for (let s = 0; s < SECTORS; s++) {
@@ -2452,7 +2534,7 @@ void main(){
     if (!vis.includes(true)) return;
     const u = g.tu;
     gl.useProgram(g.tree);
-    common(gl, u, L, p, size, f32, i32, f, sky);
+    cm(u);
     gl.bindVertexArray(T.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, T.buf);
     const a = g.ta;
@@ -2482,8 +2564,8 @@ void main(){
     state.worker = null; state.asked = ''; state.layout = null;
     if (state.redrawTimer) { clearTimeout(state.redrawTimer); state.redrawTimer = 0; }
     const gl = state.gl, g = state.glData;
-    if (gl && g && !gl.isContextLost()) { try { gl.deleteProgram(g.prog); gl.deleteProgram(g.tree); gl.deleteProgram(g.bld); gl.deleteProgram(g.lit); gl.deleteProgram(g.tor); if (g.noiseTex) gl.deleteTexture(g.noiseTex); freeTorchMask(gl); } catch {} }
-    state.gl = null; state.depth = null; state.glData = null; state.glFailed = false;
+    if (gl && g && !gl.isContextLost()) { try { for (const p of programs(g)) gl.deleteProgram(p); if (g.noiseTex) gl.deleteTexture(g.noiseTex); freeTorchMask(gl); } catch {} }
+    state.gl = null; state.depth = null; state.glData = null; state.glFailed = false; state.eShown = false;
     // The night sky's textures (on the compositor's context): sky() returns null from now on.
     if (sk.gl && !sk.gl.isContextLost()) { try { if (sk.stars) sk.gl.deleteTexture(sk.stars); if (sk.milky) sk.gl.deleteTexture(sk.milky); } catch {} }
     sk.gl = null; sk.stars = null; sk.milky = null;
@@ -2492,6 +2574,317 @@ void main(){
     // The far land goes at once, also with the camera still.
     if (shown) redraw();
   }
+
+  // ---------------------------------------------------------------- Etched (2.2.0; ETCHED.md)
+  // The world style "Etched" (browserlands/quiet-world.js, "quiet" in the game's code) shows no glyph cells of the
+  // land: it draws the engine's own triangles into a picture of the window's size, with its own depth, and the
+  // compositor grades that. The far land goes into that same picture (patches.src.js "far-terrain-etched" calls
+  // etched.draw after the game's land), with the style's own camera matrix, so near and far meet by its depth
+  // buffer; the land and the sea with the style's own fragment shader (its letters, patches, slopes, water and haze),
+  // changed only in the lines of LAND_EDITS. How far a pixel is goes into its alpha, which the patched compositor
+  // reads (patches.src.js "far-terrain-sky", awEt): first the style's haze, then the air toward the sky.
+  // <etched>
+  // Pure (read by offline checks: ETCHED.md). M: the style's projection (column-major; x, y in metres of the region's
+  // own frame, height in game units).
+  // The view of a matrix: { ac, half } bearings (radians) of its middle and half its width, E the eye's ground position,
+  // D the row of w (its share: 1 at the player), m metres of ground to 1 of it; null if it is no perspective.
+  function etchedView(M) {
+    const X = [M[0], M[4], M[8]], Y = [M[1], M[5], M[9]], W = [M[3], M[7], M[11]], g = Math.hypot(W[0], W[1]);
+    if (!(g > 1e-9)) return null;
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // The eye: where x, y and w are all 0.
+    const YW = cross(Y, W), det = dot(X, YW);
+    if (!(Math.abs(det) > 1e-18)) return null;
+    const XY = cross(X, Y), WX = cross(W, X), eye = [0, 1, 2].map(i => -(M[12] * YW[i] + M[13] * WX[i] + M[15] * XY[i]) / det);
+    const ac = Math.atan2(W[1], W[0]);
+    let half = 0;
+    for (const nx of [-1, 1]) for (const ny of [-1, 1]) {
+      const d = cross(X.map((v, i) => v - nx * W[i]), Y.map((v, i) => v - ny * W[i])), s = dot(W, d) < 0 ? -1 : 1;
+      let a = Math.atan2(s * d[1], s * d[0]) - ac;
+      a = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+      if (a > half) half = a;
+    }
+    // Straight up or down in view: every bearing is.
+    for (const z of [-1, 1]) if (W[2] * z > 1e-12 && Math.abs(X[2]) <= W[2] * z && Math.abs(Y[2]) <= W[2] * z) half = Math.PI;
+    return { ac, half, E: [eye[0], eye[1]], ez: eye[2], D: [W[0], W[1], M[15]], m: 1 / g };
+  }
+  // The night sky's camera (skyView's form) of a matrix.
+  function etchedSky(M) {
+    const g = Math.hypot(M[3], M[7]);
+    if (!(g > 1e-9)) return null;
+    const fw = [M[3] / g, M[7] / g], rt = [fw[1], -fw[0]];
+    const fx = M[0] * rt[0] + M[4] * rt[1], ax = M[0] * fw[0] + M[4] * fw[1], p = M[1] * fw[0] + M[5] * fw[1], q = 16 * M[9];
+    if (!(Math.abs(fx) > 1e-12) || !(Math.abs(q) > 1e-12)) return null;
+    const th = Math.atan(p / q), cp = Math.cos(th);
+    return { fw, sp: Math.sin(th), cp, cu: 0.5 + ax / (2 * g), cv: 0.5, kx: 2 * g / fx, ky: 2 * g * cp / q };
+  }
+  // Alpha of a far pixel: the style's own for its haze (0 to 1), as the game's land has it, then on down with the air (the
+  // share of sky in it, only once the haze is full). One falling scale, so a pixel whose samples are part near land, part
+  // far land or empty sky (0) comes out between them. TORCH: a far torch (above every other surface's 251).
+  const E_NEAR = 251 / 255, E_HAZED = 192 / 255, E_SKY = 0.1, E_TORCH = 253 / 255;
+  const etchedAlpha = (haze, air) => haze < 1 ? E_NEAR + (E_HAZED - E_NEAR) * haze : E_HAZED + (E_SKY - E_HAZED) * air;
+  const f4 = v => { const t = String(+v.toFixed(6)); return /[.e]/.test(t) ? t : t + '.0'; };
+  // The air between: 0 up to where the style's haze is full (and never inside the game's own map), then as the
+  // Terminal's far land (FADE_AIR, FADE_TO).
+  const AIR_GLSL = `
+uniform vec2 u_eye;uniform vec2 u_fade;uniform float u_m;
+float awPast(vec2 xy,out float L){
+ vec2 r=xy-u_eye;L=length(r);vec2 dir=r/max(L,1e-3);
+ vec2 tt=(sign(dir)*1024.0-u_eye)/(abs(dir)+1e-6)*sign(dir+1e-9);
+ return L-max(min(abs(tt.x),abs(tt.y)),1.0);}
+float awAir(vec2 xy,float w,vec3 fg){
+ float L,past=awPast(xy,L),d=min(past,(w-1.0-fg.z/max(fg.x,1e-6))*u_m);
+ return max(1.0-exp(-max(d,0.0)/u_fade.x),smoothstep(0.75*u_fade.y,u_fade.y,L));}
+float awAlpha(float haze,float air){return haze<1.0?mix(${f4(E_NEAR)},${f4(E_HAZED)},haze):mix(${f4(E_HAZED)},${f4(E_SKY)},clamp(air,0.0,1.0));}
+float awHaze(float w,vec3 fg){return clamp(((w-1.0)*fg.x-fg.y)/max(1.0,fg.z-fg.y),0.0,1.0);}
+`;
+  // The style's fragment shader for the far land and sea: each line must be in it once, else no far land in Etched (and
+  // etched.stats.error says so). awNear: 1 near, falling to 0 as a pixel grows past the pattern it reads (the style's
+  // noise has no smaller copies: far off it would only flicker).
+  const LAND_EDITS = noise => [
+    ['    varying vec4 paint, type, reach, inward, fall;', `    varying vec4 type, reach, inward, fall;
+    varying vec3 v_rgb;varying vec2 v_c,v_n,v_uv;varying float v_skip,v_layer;
+    vec4 paint;float awNear=1.,awWide=1.,awSlope=1.,awFull=0.;vec3 awGain=vec3(1.);
+    uniform bool u_tex,u_sea;uniform highp sampler2DArray u_tx;uniform sampler2D u_ntx;uniform vec2 u_origin,u_noise;
+    #define v_xy world.xy
+    #define v_h world.z
+${AIR_GLSL}${noise}
+    // The kind of ground of a colour, as the engine sorts the near ground's materials: 1 green, 2 sand, 3 earth, 4 grey
+    // rock, 5 snow, 6 dark earth (the row of letters is 31 more).
+    float awKind(vec3 c){
+      c=floor(c*255.+.5);float hi=max(c.r,max(c.g,c.b)),lo=min(c.r,min(c.g,c.b));
+      if(c.r+12.<c.g&&c.b+12.<c.g)return 1.;
+      if(hi>=151.&&hi-lo<25.)return 5.;
+      if(c.r-c.b>=46.&&c.g>125.)return 2.;
+      return hi-lo<22.?4.:c.g<95.?6.:3.;
+    }`],
+    ['      vec3 c=paint.rgb;', `      // The game draws its own region's map: never there. Each region inside its own hexagon only.
+      // (A pixel or two over its edge, or the edge pixels showed the empty picture between the two.)
+      float awFoot=length(fwidth(world.xy)),awIn=1024.-clamp(1.5*awFoot,.5,8.);
+      if(abs(world.x)<awIn&&abs(world.y)<awIn)discard;
+      vec2 awD=world.xy-v_c;
+      if(v_skip<.999&&(abs(awD.x)>736.25||abs(.5*awD.x+.8660254*awD.y)>736.25||abs(-.5*awD.x+.8660254*awD.y)>736.25))discard;
+      float awW=1./gl_FragCoord.w,awL,awPst=awPast(world.xy,awL);awFull=awAir(world.xy,awW,fog);
+      if(awFull>.985&&!u_sea)discard;
+      awNear=1.-smoothstep(1.5,6.,awFoot);awWide=1.-smoothstep(5.,18.,awFoot);
+      vec3 awC=v_rgb,awM=vec3(v_n,sqrt(max(.0,1.-dot(v_n,v_n))));awSlope=clamp(.65+.35*awM.z+.28*awM.x-.12*awM.y,.53,1.19);
+      if(u_tex&&v_layer<65534.5){vec4 t=texture(u_tx,vec3(v_uv,floor(v_layer+.5)));awC=t.rgb;awSlope=t.a*1.25;}
+      if(u_sea||world.z<=u_noise.y+.75)paint=vec4(u_sea?1.:(128.+127.*v_n.x)/255.,0.,0.,1.);
+      else{
+        paint=vec4(awC,awKind(awC)/255.);
+        if(u_noise.x>0.){
+          vec4 g=grain(awC*255.,awM,clamp(v_skip*1.003922,0.,1.)*step(v_skip,.999),awFull);
+          awGain=mix(vec3(1.),g.rgb*g.w,smoothstep(0.,1500.,awPst));
+        }
+      }
+      vec3 c=paint.rgb;`],
+    ['          slope=mix(clamp(.65+.35*n.z+.28*n.x-.12*n.y,.53,1.19),1.,.72*settings.w);', '          slope=mix(awSlope,1.,.72*settings.w);'],
+    ['        turf+=vec3(.01,.052,.005)*grain(world.xy*.135);', '        turf+=vec3(.01,.052,.005)*mix(.5,grain(world.xy*.135),awNear);'],
+    ['          lush=mix(.5,lush,soften);', '          lush=mix(.5,lush,soften*awNear);'],
+    ['        float swell=settings.z<.5?.5:grain(p*.115+vec2(.016*time,0.));', '        float swell=settings.z<.5?.5:mix(.5,grain(p*.115+vec2(.016*time,0.)),awNear);'],
+    ['        float shelf=grain(p*.044);', '        float shelf=mix(.5,grain(p*.044),awWide);'],
+    ['        float wash=sin(dot(p,vec2(.14,.46))+swell*4.+time*.43);', '        float wash=sin(dot(p,vec2(.14,.46))+swell*4.+time*.43)*awNear;'],
+    ['      gl_FragColor=vec4(c,(251.-59.*far)/255.);', '      gl_FragColor=vec4(c*awGain,awAlpha(far,awFull));'],
+  ];
+  // The far noise for Etched: its rock pattern follows the contour lines of the slope, which the Terminal's cells hide but
+  // here would show as swirls (the direction turns with every slope); two fixed directions instead, by which way it faces.
+  const NOISE_EDITS = [
+    ['float gl2=length(n.xy);vec2 cd=gl2>1e-3?vec2(-n.y,n.x)/gl2:vec2(1.0,0.0);', 'vec2 cd=vec2(0.8,0.6);'],
+    ['vec4 s2=texture(u_ntx,vec2(along*(1.0/600.0),dot(wp,vec2(cd.y,-cd.x))*(1.0/6000.0))+vec2(0.27,0.4));',
+      'vec4 s2=mix(texture(u_ntx,wp.yx*vec2(1.0/600.0,1.0/3000.0)+vec2(0.27,0.4)),texture(u_ntx,wp*vec2(1.0/600.0,1.0/3000.0)+vec2(0.27,0.4)),smoothstep(-0.25,0.25,abs(n.y)-abs(n.x)));'],
+  ];
+  function etchedNoise(src) {
+    for (const [a, b] of NOISE_EDITS) { if (src.split(a).length !== 2) throw Error('Etched: noise'); src = src.replace(a, () => b); }
+    return src;
+  }
+  // The shader (WebGL 2) from the game's, or an Error naming the line that is gone.
+  function etchedLand(fragment, noise) {
+    let src = fragment;
+    for (const [a, b] of LAND_EDITS(noise)) {
+      if (src.split(a).length !== 2) throw Error('Etched: the game\'s shader changed (' + a.trim().slice(0, 60) + ')');
+      src = src.replace(a, () => b);
+    }
+    return '#version 300 es\n#define SLOPE\n#define GLYPH(t,p,x,y) textureGrad(t,p,x,y).r\nout highp vec4 pixel;\n' +
+      src.replace(/varying /g, 'in ').replace(/texture2D/g, 'texture').replace(/gl_FragColor/g, 'pixel');
+  }
+  // One of our vertex shaders with Etched's projection in place of the pass's; end: more, at its end.
+  function etchedVertex(src, end = '') {
+    const A = / float A=dot\(u_P0,vec3\(xy,1\.0\)\),B=dot\(u_P1,vec4\(xy,([\w.]+),1\.0\)\);\n float cx=[^\n]*\n gl_Position=vec4\(2\.0\*cx\/u_size\.x-dist,2\.0\*cy\/u_size\.y-dist,0\.0,dist\);/;
+    if (!A.test(src)) throw Error('Etched: no projection in a vertex shader');
+    return src.replace(A, (m, z) => ` gl_Position=u_M*vec4(xy,${z},1.0);`).replace('uniform vec2 u_size;', () => 'uniform mat4 u_M;uniform vec2 u_size;')
+      .replace(/\}\s*$/, () => end + '}');
+  }
+  // </etched>
+  const eStats = stats.etched = { on: false, draws: 0, drawnAt: 0, w: 0, h: 0, cpuMs: 0, skipped: '', glError: 0, checked: 0, composited: 0, trees: 0, buildings: 0, torches: 0, compiled: false, error: '' };
+  const ETCHED_UNIFORMS = ['u_M', 'u_m', 'u_px', 'u_dz', 'fog', 'light', 'time', 'strength', 'settings', 'pitch', 'screen', 'ground', 'reflection', 'mirror', 'cut', 'back', 'trail', 'u_night'];
+  // The units the style's own textures sit on when the hook runs (quiet-world.js render()).
+  const ETCHED_UNITS = { noiseTile: 1, trailMap: 2, ruleTile: 3, letterTile: 4, surfaceTile: 5, bladeTile: 6, mirrorTile: 7 };
+  // Our sea lies this far (game units) under the water level, so land that ends at the water wins over it, and over the
+  // game's own far sheet of the sea (six under).
+  const ETCHED_SEA = -4;
+  // The far noise's strength (NOISE_AMP in the Terminal, where the glyphs hide much of it).
+  const ETCHED_NOISE = 1.1;
+  // Etched is what the page shows (its scripts are loaded only once it is chosen).
+  function etchedOn() {
+    try { const e = window.Browserlands && window.Browserlands.effects; return !!(e && typeof e.quiet === 'function' && e.quiet() && window.akQuietWorld); } catch { return false; }
+  }
+  // The five programs' sources. The trees' and the buildings' faces are lit as the style lights its models (quiet-world.js,
+  // "face" and "lit"; a crown is darker).
+  function etchedShaders(fragment) {
+    const face = `
+ float awF=0.74+0.34*dot(n,u_light.xyz)+0.13*n.z;vec3 awC=v_rgb/255.0;float awG=smoothstep(0.03,0.16,awC.g-max(awC.r,awC.b));
+ v_rgb=awC*mix(vec3(1.0,0.92,0.88),vec3(0.59,1.0,0.22),awG)*awF*mix(1.0,0.74,awG);`;
+    const thing = `#version 300 es
+precision highp float;precision highp int;
+in float v_h;in vec3 v_rgb;in float v_dif;in float v_lit;in vec2 v_xy;in vec2 v_c;in float v_skip;
+uniform vec3 fog;out vec4 o;${AIR_GLSL}
+void main(){
+ if(abs(v_xy.x)<1024.0&&abs(v_xy.y)<1024.0)discard;
+ float w=1.0/gl_FragCoord.w,air=awAir(v_xy,w,fog);if(air>0.985)discard;
+ o=vec4(v_rgb,awAlpha(awHaze(w,fog),air));}`;
+    const land = `#version 300 es
+precision highp float;precision highp int;
+in vec3 a_p;in vec4 a_c;in vec2 a_n;in float a_l;in vec2 a_q;
+uniform mat4 u_M;uniform vec2 u_origin;uniform vec2 u_uvs;uniform float u_dz;
+out vec3 world;out vec4 type,reach,inward,fall;out vec2 fits;out float shown;out vec3 v_rgb;out vec2 v_c,v_n,v_uv;out float v_skip,v_layer;
+void main(){
+ world=vec3(a_p.xy-u_origin,a_p.z+u_dz);gl_Position=u_M*vec4(world,1.0);
+ type=vec4(world.xy,0.0,0.0);reach=vec4(64.0,64.0,64.0,0.5);inward=vec4(0.0);fall=vec4(0.0);fits=vec2(0.0);shown=1.0;
+ v_rgb=a_c.rgb;v_skip=a_c.a;v_layer=a_l;v_n=a_n;
+ v_c=vec2(1472.0*(a_q.x+0.5*a_q.y),-1274.7895*a_q.y)-u_origin;v_uv=(world.xy-v_c)*u_uvs.x+u_uvs.y;}`;
+    // A far torch or lava: its glyph ('*', '+', bullet, dot, as in the Terminal) from the style's own sheet of letters, a
+    // little nearer than it is, so the land it stands on does not swallow it.
+    const light = etchedVertex(LIGHT_VS(), ' gl_Position.z=gl_Position.w-(gl_Position.w-gl_Position.z)*1.015;gl_PointSize=u_px;')
+      .replace('uniform float u_tor;', 'uniform float u_tor;uniform float u_px;').replace(' if(((a_l1.x&15u)==0u)!=(u_tor>0.5))s=0.0;\n', '');
+    const spark = `#version 300 es
+precision highp float;precision highp int;
+in float v_h;in vec2 v_xy;in vec3 v_rgb;in float v_s;in float v_fog;
+uniform sampler2D letterTile;out vec4 o;
+void main(){
+ if(abs(v_xy.x)<1024.0&&abs(v_xy.y)<1024.0)discard;
+ float code=v_s>=${f4(LIGHT_STAR)}?42.0:v_s>=${f4(LIGHT_PLUS)}?43.0:v_s>=0.12?249.0:250.0;
+ vec2 at=(vec2(mod(code,16.0),floor(code/16.0))*32.0+8.0+gl_PointCoord*16.0)/512.0;
+ if(textureLod(letterTile,at,0.0).r<0.45)discard;
+ o=vec4(vec3(1.0,0.80,0.42)*clamp(0.42+0.75*v_s,0.42,1.0),${E_TORCH.toFixed(6)});}`;
+    return { land: [land, etchedLand(fragment, etchedNoise(NOISE_GLSL))], tree: etchedVertex(TREE_VS(), face), bld: etchedVertex(BLD_VS(), face), thing, light: [light, spark] };
+  }
+  const etched = {
+    stats: eStats,
+    // Set true to ask WebGL for its error after every picture (it waits for the graphics card; else only the first few).
+    check: false,
+    // What the far land adds to the style's picture: it is drawn again when this changes (its camera may stand still).
+    key() {
+      if (state.stopped) return '';
+      let night = 0;
+      try { night = state.skyOff ? 0 : skyNight(window.Browserlands.effects.environment().day); } catch {}
+      return Math.round(night * 24) + (telescopeUp() ? ' ' + state.eSerial + ' ' + Math.round(nightLevel() * 24) : '');
+    },
+    // The colour the picture is cleared to: what the compositor's grade turns into the night sky's horizon, so the edges
+    // it smooths against the empty sky are not pale at night; null by day (the game's own).
+    clear() {
+      try {
+        const env = window.Browserlands.effects.environment(), n = state.stopped || state.skyOff || env.interior ? 0 : skyNight(env.day);
+        if (!(n > 0.001) || !Array.isArray(env.gain) || !Array.isArray(env.skyHorizon)) return null;
+        const cloud = +env.cloud || 0, k = 1 - 0.2 * cloud - 0.1 * (+env.storm || 0), m = 0.9 + 0.1 * env.day;
+        const t = ungraded(skyColours(env.skyHorizon.map(v => v * m), cloud).hor, env.gain.map(g => g * k), Math.min(1, (+env.desaturate || 0) + 0.25 * cloud));
+        return [0.53, 0.67, 0.78].map((v, i) => v + (t[i] - v) * n);
+      } catch { return null; }
+    },
+    // After the game's land in every picture of the style (q: patches.src.js). Leaves the context's bindings as they were
+    // but for the program, which the caller sets again.
+    draw(q) {
+      const gl = q.gl, t0 = performance.now();
+      state.stopped = false; state.eShown = false; eStats.on = true; eStats.skipped = '';
+      state.eCam = Array.from(q.camera.subarray(0, 16));
+      if (state.gl !== gl || state.depth !== ETCHED) { state.eFragment = q.fragment; state.eChecks = 0; noteGl(gl, ETCHED); }
+      const now = performance.now(), kind = enterView(now), skip = why => { eStats.skipped = why; stats.skipped++; };
+      if (!kind) return;
+      if (window.akZoneTransferActive) return skip('crossing');
+      const zone = window.ak_wsState && typeof window.ak_wsState.currentZoneId === 'string' ? window.ak_wsState.currentZoneId : '';
+      if (!zone) return skip('no region');
+      try { if (window.Browserlands.effects.environment().interior) return skip('indoors'); } catch {}
+      stats.zone = zone;
+      state.pass = { w: q.w, h: q.h, ofx: q.w / 2, ofy: q.h / 2 };
+      ask(zone, [0, 0, 1], ETCHED);
+      const M = q.camera, p = etchedView(M);
+      if (!p) return skip('no perspective');
+      stats.camera = kind === 'free' ? 'free etched' : 'etched';
+      if (!state.lastView || now - state.lastView > VIEW_MS && Math.abs(wrapAngle(p.ac - state.lastBearing)) > 0.05 || now - state.lastView > 2000) view(true, p.ac);
+      const L = state.layout;
+      if (state.glFailed) { eStats.error = api.error; return skip('no program'); }
+      if (!L || !L.ready || !L.gpu || L.zone !== zone) return skip('loading');
+      const g = program(gl);
+      if (!g) { eStats.error = api.error; return skip('no program'); }
+      eStats.compiled = true;
+      const l = Math.hypot(M[22], M[23], M[24]) || 1, light = [M[22] / l, M[23] / l, M[24] / l];
+      // The uniforms the programs share (a place a program does not have is null: nothing happens).
+      const cm = u => {
+        gl.uniformMatrix4fv(u.u_M, false, state.eCam);
+        gl.uniform3f(u.u_D, p.D[0], p.D[1], p.D[2]); gl.uniform1f(u.u_m, p.m);
+        gl.uniform2f(u.u_origin, L.origin[0], L.origin[1]); gl.uniform2f(u.u_eye, p.E[0], p.E[1]); gl.uniform2f(u.u_fade, FADE_AIR, FADE_TO);
+        gl.uniform4f(u.u_light, light[0], light[1], light[2], 0); gl.uniform3f(u.fog, M[26], M[27], M[28]);
+      };
+      const half = Math.min(Math.PI, p.half + 0.02), rE = Math.hypot(p.E[0], p.E[1]);
+      const spans = L.bands.map(B => (B.count ? bandSpans(p.ac, half, rE, B.dmin, SECTORS) : []));
+      let calls = 0, drawn = 0;
+      stats.treeCalls = 0; stats.drawnTrees = 0; stats.buildingCalls = 0; stats.drawnBuildings = 0; stats.lightCalls = 0; stats.drawnLights = 0;
+      try {
+        gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(true);
+        gl.useProgram(g.prog);
+        const u = g.u;
+        cm(u);
+        if (!g.units) { g.units = true; for (const [name, unit] of Object.entries(ETCHED_UNITS)) gl.uniform1i(gl.getUniformLocation(g.prog, name), unit); }
+        gl.uniform1f(u.time, q.time); gl.uniform1f(u.strength, q.strength); gl.uniform4f(u.settings, ...q.settings); gl.uniform1f(u.pitch, q.pitch);
+        gl.uniform4f(u.screen, ...q.screen); gl.uniform1f(u.ground, q.ground); gl.uniform3f(u.reflection, ...q.reflection); gl.uniform4f(u.mirror, ...q.mirror);
+        gl.uniform3f(u.trail, ...q.trail); gl.uniform3f(u.light, light[0], light[1], light[2]);
+        gl.uniform3f(u.cut, 0, 0, 0); gl.uniform3f(u.back, 0, 0, 0);
+        gl.uniform2f(u.u_noise, g.noiseTex ? ETCHED_NOISE : 0, L.seaZ);
+        gl.uniform1i(u.u_sea, 0); gl.uniform1f(u.u_dz, 0);
+        if (g.noiseTex) { gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, g.noiseTex); }
+        gl.activeTexture(gl.TEXTURE0 + TEX_UNIT);
+        gl.bindVertexArray(L.gpu.vao);
+        const range = (first, count) => { if (count > 0) { gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4); calls++; drawn += count; } };
+        let bound = -1;
+        L.bands.forEach((B, bi) => {
+          if (!B.count) return;
+          if (B.cls !== bound) {
+            bound = B.cls;
+            const T = L.gpu.tex[B.cls];
+            gl.uniform1i(u.u_tex, T ? 1 : 0);
+            if (T) { gl.uniform2f(u.u_uvs, T.uvs[0], T.uvs[1]); gl.bindTexture(gl.TEXTURE_2D_ARRAY, T.t); }
+          }
+          for (const [a, b] of spans[bi]) range(B.sectors[a], B.sectors[b + 1] - B.sectors[a]);
+        });
+        gl.uniform1i(u.u_sea, 1); gl.uniform1i(u.u_tex, 0); gl.uniform1f(u.u_dz, ETCHED_SEA);
+        range(L.sea.first, L.sea.count);
+        gl.bindVertexArray(null);
+        if (L.bl && L.bl.gpu && L.bl.upl) drawBuildings(gl, g, L, spans, cm);
+        if (L.trees && L.trees.count) drawTrees(gl, g, L, p, p.ac, half, cm);
+        // Lights after dark, over everything that does not hide them.
+        const night = nightLevel(), LT = L.bl && L.bl.lights;
+        stats.night = Math.round(night * 100) / 100;
+        if (night > 0 && LT && LT.gpu && LT.upl) {
+          const ranges = lightRanges(LT, spans);
+          if (ranges.length) {
+            gl.useProgram(g.lit);
+            cm(g.lu);
+            gl.uniform1f(g.lu.u_night, night); gl.uniform1f(g.lu.u_px, Math.max(8, Math.round(q.h / 90)));
+            if (!g.litUnit) { g.litUnit = true; gl.uniform1i(gl.getUniformLocation(g.lit, 'letterTile'), ETCHED_UNITS.letterTile); }
+            gl.depthMask(false);
+            gl.bindVertexArray(LT.gpu.vao);
+            for (const [first, count] of ranges) { gl.drawArrays(gl.POINTS, first, count); stats.lightCalls++; stats.drawnLights += count; }
+          }
+        }
+      } finally {
+        gl.bindVertexArray(null); gl.depthMask(true); gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.activeTexture(gl.TEXTURE0);
+      }
+      if (etched.check || state.eChecks < 5) { state.eChecks++; const e = gl.getError(); eStats.checked++; if (e) { eStats.glError = e; api.error = eStats.error = 'Etched: WebGL error ' + e; } }
+      state.eShown = true;
+      stats.draws++; stats.drawnAt = now; stats.calls = calls; stats.drawnTris = drawn / 3;
+      eStats.draws++; eStats.drawnAt = now; eStats.w = q.w; eStats.h = q.h; eStats.trees = stats.drawnTrees; eStats.buildings = stats.drawnBuildings; eStats.torches = stats.drawnLights;
+      eStats.cpuMs = Math.round((performance.now() - t0) * 100) / 100;
+    },
+  };
 
   // ---------------------------------------------------------------- night sky (1.8.0; SKY.md)
   // The game's sky is the engine's: glyph rows of dithered sky above the land, marked in the light map (alpha under 120:
@@ -2740,12 +3133,15 @@ void main(){
     const n = state.stopped || state.skyOff ? 0 : skyNight(env && env.day);
     stats.sky.night = Math.round(n * 100) / 100;
     const tor = gl && lw > 0 && lh > 0 ? torchSky(gl, lw, lh) : null;
-    const none = tor ? { awA: [0, 0, 0, 0], awTor: tor } : null;
+    // Etched (2.2.0): the camera of its own picture, exact, and whether that picture holds far land (awEt).
+    const eCam = etchedOn() && !state.stopped ? state.eCam : null, awEt = eCam && state.eShown && farShown() ? 1 : 0;
+    if (eCam) eStats.composited++;
+    const none = tor || awEt ? { awA: [0, 0, 0, 0], awTor: tor, awEt } : null;
     if (!(n > 0.001) || !gl || !(lw > 0) || !(lh > 0)) return none;
     let cv = null;
     try { cv = viewNow(); } catch { cv = null; }
     const pass = state.pass, aspect = pass && pass.h > 0 ? pass.w / pass.h : lw / lh;
-    const v = cv && skyView(cv.cam, state.focal || FOCAL, aspect, pass ? pass.ofx / pass.w : 0.5, pass ? pass.ofy / pass.h : 0.5);
+    const v = eCam ? etchedSky(eCam) : cv && skyView(cv.cam, state.focal || FOCAL, aspect, pass ? pass.ofx / pass.w : 0.5, pass ? pass.ofy / pass.h : 0.5);
     if (!v) return none;
     if (sk.gl !== gl) { sk.gl = gl; sk.stars = null; sk.milky = null; }
     if (!sk.starData || (sk.milkyFace < 6)) buildSky();
@@ -2762,7 +3158,7 @@ void main(){
       gl.activeTexture(gl.TEXTURE0);
     }
     const wall = Date.now() / 1000, day = Math.floor(wall / 86400), secs = wall - day * 86400;
-    const pose = cv.pose, wy = zoneY(window.ak_wsState && window.ak_wsState.currentZoneId) + (pose && Number.isFinite(pose.y) ? pose.y : 0);
+    const pose = cv && cv.pose, wy = zoneY(window.ak_wsState && window.ak_wsState.currentZoneId) + (pose && Number.isFinite(pose.y) ? pose.y : 0);
     const ov = state.skyTest || {};
     const au = auroraOf(day, wy), aur = ov.aurora !== undefined ? ov.aurora : au.strength;
     const cloud = Math.max(0, Math.min(1, +env.cloud || 0)), veil = 1 - skyStep(0.15, 0.7, cloud);
@@ -2787,7 +3183,7 @@ void main(){
     const far = farShown() ? 1 : 0;
     stats.sky.far = far;
     return {
-      awFar: far, awTor: tor || [0, 0, 0, 0],
+      awFar: far, awTor: tor || [0, 0, 0, 0], awEt,
       awA: [n, ready ? n : 0, ready ? n * n : 0, aur * n * n],
       awCam: [v.fw[0], v.fw[1], v.sp, v.cp], awView: [v.cu, v.cv, v.kx, v.ky],
       awT: [secs % 600, SKY_N, camGlyph(window), veil], awMet: met, awMet2: met2,
@@ -2855,12 +3251,19 @@ void main(){
       return farOk && torchOk;
     },
     // One fresh frame with a still camera (see the top).
-    redraw() { if (!state.stopped) redraw(); },
+    redraw() {
+      if (state.stopped) return;
+      redraw();
+      // Etched: the engine's own frame too (the photo's cells are read from it).
+      if (state.depth === ETCHED && typeof window.__asciiwrapsFarTerrainRedraw === 'function') window.__asciiwrapsFarTerrainRedraw();
+    },
   };
 
   const api = window.__asciiwrapsFarTerrain = { draw, stop, stats, sky, error: '',
     // For the Screenshot camera mod (2.0.0; see photos above).
     photo,
+    // For the patched quiet-world.js (2.2.0; ETCHED.md).
+    etched,
     // For checking (SKY.md): { off: true } no night sky, { aurora: 0..1, red: 0..1 } that aurora tonight.
     skyTest(o) { state.skyTest = o || null; state.skyOff = !!(o && o.off); } };
 })();

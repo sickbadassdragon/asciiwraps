@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "share-pin",
+  "name": "Share pin",
+  "version": "1.0.0",
+  "author": "you",
+  "description": "Send a friend a link to the place where you stand.",
+  "main": "mod.js",
+  "share": {
+    "noun": "pin",
+    "button": "Keep pin",
+    "handler": "on-share.js",
+    "fields": [
+      { "key": "name", "label": "Name", "type": "text", "max": 40 },
+      { "key": "q", "label": "Region Q", "type": "int" },
+      { "key": "r", "label": "Region R", "type": "int" },
+      { "key": "x", "label": "X", "type": "int" },
+      { "key": "y", "label": "Y", "type": "int" },
+      { "key": "realm", "label": "Realm", "type": "text", "max": 2 }
+    ],
+    "map": { "q": "q", "r": "r", "x": "x", "y": "y", "realm": "realm" }
+  }
+}

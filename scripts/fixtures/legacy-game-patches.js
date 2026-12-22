@@ -10,7 +10,7 @@
    The engine (scriptPatterns, forUrl, apply, applyAll) takes a list of
    patches: { id, file, edits: [{ find, replace }], append?, match? }. The
    patches come from enabled, Verified mods (scriptmods.activePatches(),
-   patches.json, see docs/script-mod-format.md) and, for now, from PATCHES
+   patches.json, see docs/making-mods/game-code.md) and, for now, from PATCHES
    below.
 
    TEMPORARY BRIDGE: PATCHES is the list from before the patches moved into

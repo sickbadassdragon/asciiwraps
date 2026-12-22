@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "structure-kinds",
+  "name": "Optimization Mod #29",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Cheaper room checks in towns with many buildings.",
+  "details": "The game looks up each kind of building piece once instead of once for every piece. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "offKey": "structureKinds",
+  "patches": "patches.json"
+}

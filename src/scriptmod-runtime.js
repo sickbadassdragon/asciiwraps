@@ -25,6 +25,24 @@
             storage.get(key) / set(key, value) / remove(key) / keys() / clear()
                                    the mod's own saved data (mod-storage.js,
                                    through the broker), every mod, signed or not
+            share.onReceive(fn)    fn({ from, data }) for each thing a player
+                                   accepted from a share link for this mod
+                                   (share-receive.js keeps them until the mod
+                                   takes them); returns an unsubscribe function
+            share.onMessage(fn)    fn(message) for each JSON value the mod's
+                                   share handler (manifest "share.handler",
+                                   share-handler.js) posts with
+                                   asciiwraps.game.post while the game is
+                                   open; ones that come before a listener
+                                   wait (at most 16); returns an unsubscribe
+                                   function
+            share.link(data) / share.copyLink(data)
+                                   the https share link for data under the
+                                   mod's route (checked against the
+                                   manifest's "share" by the app), or put on
+                                   the clipboard by the app
+                                   (share: official mods that declare "share"
+                                   only; the broker checks again)
             worker()               starts the mod's worker file (manifest
                                    "worker") and returns the Worker
             ui.panel()             a new element on the page with a closed
@@ -58,8 +76,8 @@
    from the game window to hosts outside the game's own while a script mod
    is on. Neither stops a mod from acting in the game itself. */
 
-// Runs in the mod's isolated world. config: { id, name, signed, hasWorker,
-// workerSource, workerPrelude }. Must not use anything from this file's scope.
+// Runs in the mod's isolated world. config: { id, name, signed, share,
+// hasWorker, workerSource, workerPrelude }. Must not use anything from this file's scope.
 function prelude(config) {
   'use strict';
   const g = globalThis;
@@ -119,6 +137,7 @@ function prelude(config) {
   const VIEW_ATTR = 'data-asciiwraps-view';
   const CAMERAS = ['play', 'telescope', 'freecam'];
   const PERIODS = ['Day', 'Dawn', 'Dusk', 'Night'];
+  const REALMS = ['eu', 'na', 'ap'];
   let theme = null;
   let last = null;
   const listeners = new Set();
@@ -143,6 +162,7 @@ function prelude(config) {
       region: inWorld && typeof pos.zone === 'string' ? pos.zone : null,
       x: inWorld && Number.isFinite(pos.x) ? pos.x : null,
       y: inWorld && Number.isFinite(pos.y) ? pos.y : null,
+      realm: view && REALMS.includes(view.realm) ? view.realm : null,
       theme,
       worldTime,
       dayPeriod,
@@ -152,7 +172,7 @@ function prelude(config) {
       viewport: freeze({ width: Math.round(g.innerWidth) || 0, height: Math.round(g.innerHeight) || 0 }),
     });
   }
-  const same = (a, b) => a.inWorld === b.inWorld && a.region === b.region && a.x === b.x && a.y === b.y && a.theme === b.theme
+  const same = (a, b) => a.inWorld === b.inWorld && a.region === b.region && a.x === b.x && a.y === b.y && a.realm === b.realm && a.theme === b.theme
     && a.worldTime === b.worldTime && a.dayPeriod === b.dayPeriod && a.camera === b.camera && a.indoors === b.indoors
     && a.menuOpen === b.menuOpen && a.viewport.width === b.viewport.width && a.viewport.height === b.viewport.height;
   function changed() {
@@ -274,6 +294,72 @@ function prelude(config) {
     async clear() { await storageOp('clear'); },
   });
 
+  // ------------------------------------------------------------ share links
+  // What players accepted from share links waits in the app until a listener
+  // is here; then the prelude takes it all (it leaves the app's inbox) and
+  // hands each item to every listener. The app says when more arrives.
+  const noShare = () => new Error(config.share
+    ? 'the app has no bridge for this mod yet; restart the app to use share links'
+    : 'share links are for Verified mods whose manifest declares "share"');
+  const shareListeners = new Set();
+  let taking = false;
+  let takeAgain = false;
+  const freezeDeep = v => { if (v && typeof v === 'object') { for (const k of Object.keys(v)) freezeDeep(v[k]); freeze(v); } return v; };
+  async function takeShared() {
+    if (!config.share || !bridge || typeof bridge.shareTake !== 'function' || !shareListeners.size) return;
+    if (taking) { takeAgain = true; return; }
+    taking = true;
+    try {
+      do {
+        takeAgain = false;
+        const items = unwrap(await bridge.shareTake());
+        for (const item of Array.isArray(items) ? items : []) {
+          const given = freeze({ from: typeof item.from === 'string' ? item.from : null, data: freezeDeep(item.data) });
+          for (const fn of [...shareListeners]) { try { fn(given); } catch (err) { log('share listener failed:', err); } }
+        }
+      } while (takeAgain && shareListeners.size);
+    } catch (err) { log('shared items not received:', err && err.message || err); }
+    finally { taking = false; }
+  }
+  if (config.share && bridge && typeof bridge.onShare === 'function') {
+    try { bridge.onShare(() => { takeShared(); }); } catch {}
+  }
+  // Messages from the mod's share handler: JSON text, parsed and frozen here.
+  const messageListeners = new Set();
+  const waitingMessages = [];
+  const deliverMessage = json => {
+    let value;
+    try { value = freezeDeep(JSON.parse(json)); } catch { return; }
+    if (!messageListeners.size) { if (waitingMessages.length < 16) waitingMessages.push(value); return; }
+    for (const fn of [...messageListeners]) { try { fn(value); } catch (err) { log('share message listener failed:', err); } }
+  };
+  if (config.share && bridge && typeof bridge.onShareMessage === 'function') {
+    try { bridge.onShareMessage(json => { if (typeof json === 'string') deliverMessage(json); }); } catch {}
+  }
+  async function shareLinkOf(data, copy) {
+    if (!config.share || !bridge || typeof bridge.shareLink !== 'function') throw noShare();
+    return unwrap(await bridge.shareLink(data, copy));
+  }
+  const share = freeze({
+    onReceive(fn) {
+      if (typeof fn !== 'function') throw new TypeError('onReceive takes a function');
+      if (!config.share) throw noShare();
+      shareListeners.add(fn);
+      Promise.resolve().then(takeShared);
+      return () => { shareListeners.delete(fn); };
+    },
+    onMessage(fn) {
+      if (typeof fn !== 'function') throw new TypeError('onMessage takes a function');
+      if (!config.share) throw noShare();
+      messageListeners.add(fn);
+      const waiting = waitingMessages.splice(0);
+      if (waiting.length) Promise.resolve().then(() => { for (const v of waiting) for (const f of [...messageListeners]) { try { f(v); } catch (err) { log('share message listener failed:', err); } } });
+      return () => { messageListeners.delete(fn); };
+    },
+    async link(data) { return String(await shareLinkOf(data, false)); },
+    async copyLink(data) { await shareLinkOf(data, true); },
+  });
+
   // ------------------------------------------------------------ worker
   function startWorker() {
     if (!config.hasWorker) throw new Error('this mod has no worker (manifest "worker")');
@@ -342,6 +428,7 @@ function prelude(config) {
     }),
     net: freeze({ fetch: netFetch, socket: netSocket }),
     storage,
+    share,
     worker: startWorker,
     ui: freeze({ panel }),
   });
@@ -454,9 +541,9 @@ function workerPrelude() {
 }
 
 // The two scripts for one mod: [prelude, main].
-function build({ id, name, signed, main, worker }) {
+function build({ id, name, signed, share = false, main, worker }) {
   const config = {
-    id, name, signed: !!signed,
+    id, name, signed: !!signed, share: !!share,
     hasWorker: typeof worker === 'string',
     workerSource: typeof worker === 'string' ? worker : '',
     workerPrelude: '(' + workerPrelude.toString() + ')();',

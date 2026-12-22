@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "where-am-i",
+  "name": "Where am I",
+  "version": "1.0.0",
+  "author": "you",
+  "description": "Shows your region and position in the top right corner.",
+  "main": "mod.js"
+}

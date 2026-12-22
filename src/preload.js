@@ -23,8 +23,9 @@
       it and deletes the global. Every call goes to the app's broker
       (mod-broker.js), which checks the mod, its signature and the address
       again; a mod that is off, unapproved or unsigned gets an error
-      (storage, asciimod:storage, is for every mod that runs, signed or not).
-      The global is a function that gives the bridge once, to the prelude,
+      (storage, asciimod:storage, is for every mod that runs, signed or not;
+      share links, asciimod:share-*, only for an official mod that declares
+      "share"). The global is a function that gives the bridge once, to the prelude,
       and null after that.
 
    4. Photos from the screenshot-camera mod
@@ -173,11 +174,22 @@ try { modList = modArg ? JSON.parse(atob(modArg.slice('--asciiwraps-scriptmods='
 catch { modList = []; }
 const themeListeners = new Set();
 const socketListeners = new Map();          // mod id -> Set of callbacks
+const shareListeners = new Map();           // mod id -> Set of callbacks
+const shareMessageListeners = new Map();    // mod id -> Set of callbacks
 ipcRenderer.on('asciimod:theme', (_event, id) => {
   for (const fn of themeListeners) { try { fn(typeof id === 'string' ? id : null); } catch {} }
 });
 ipcRenderer.on('asciimod:socket-event', (_event, modId, socketEvent) => {
   for (const fn of socketListeners.get(modId) || []) { try { fn(socketEvent); } catch {} }
+});
+// Only "something is waiting for this mod": the mod's prelude then takes it.
+ipcRenderer.on('asciimod:share', (_event, modId) => {
+  for (const fn of shareListeners.get(modId) || []) { try { fn(); } catch {} }
+});
+// A message from the mod's share handler (JSON text, checked by the app).
+ipcRenderer.on('asciimod:share-message', (_event, modId, json) => {
+  if (typeof json !== 'string') return;
+  for (const fn of shareMessageListeners.get(modId) || []) { try { fn(json); } catch {} }
 });
 const bridgeFor = modId => ({
   fetch: (url, init) => ipcRenderer.invoke('asciimod:fetch', modId, url, init),
@@ -193,6 +205,21 @@ const bridgeFor = modId => ({
   // asciiwraps.storage: op is get, set, remove, keys or clear; json is the value as JSON text (set).
   storage: (op, key, json) => ipcRenderer.invoke('asciimod:storage', modId, String(op), typeof key === 'string' ? key : undefined, typeof json === 'string' ? json : undefined),
   onTheme: fn => { if (typeof fn === 'function') themeListeners.add(fn); },
+  // asciiwraps.share: what was accepted for this mod (taken out of the app's
+  // inbox), its link for data (copy: put on the clipboard by the app instead).
+  shareTake: () => ipcRenderer.invoke('asciimod:share-take', modId),
+  shareLink: (data, copy) => ipcRenderer.invoke('asciimod:share-link', modId, data, copy === true),
+  onShare: fn => {
+    if (typeof fn !== 'function') return;
+    if (!shareListeners.has(modId)) shareListeners.set(modId, new Set());
+    shareListeners.get(modId).add(fn);
+  },
+  // asciiwraps.share.onMessage: what the mod's share handler posts.
+  onShareMessage: fn => {
+    if (typeof fn !== 'function') return;
+    if (!shareMessageListeners.has(modId)) shareMessageListeners.set(modId, new Set());
+    shareMessageListeners.get(modId).add(fn);
+  },
 });
 for (const entry of Array.isArray(modList) ? modList.slice(0, 64) : []) {
   const id = entry && entry.id;

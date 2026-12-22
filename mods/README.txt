@@ -1,4 +1,4 @@
-ASCIILANDS DESKTOP: MODS FOLDER
+ASCIIWRAPS MODLOADER: MODS FOLDER
 ===============================
 
 This folder is yours. The app reads it on every start and whenever you save
@@ -199,8 +199,8 @@ folder beside this one, one folder each. Alt > Mods > Sound pack picks one;
 "None" turns it off. For every sound id the pack lists, its sound plays
 instead of the theme's; the rest stay the theme's (or the game's).
 Alt > Mods > Theme sounds and music switches off only the theme's audio.
-The format is in docs/sound-pack-format.md at
-https://github.com/sickbadassdragon/asciiwraps
+The format is described at
+https://github.com/sickbadassdragon/asciiwraps/blob/modloader/docs/making-mods/sound-packs.md
 
 
 Installing themes and sound packs
@@ -224,7 +224,7 @@ Position readout
 ----------------
 A line under the minimap with your region and your position in it:
 
-  Region 19, -12 · x 312 y -46
+  Region 20, -11 · x 312 y -46
 
 It reads your own position and region and nothing else, and shows only while
 you are in the world. Alt > Mods > Position readout switches it off and on.

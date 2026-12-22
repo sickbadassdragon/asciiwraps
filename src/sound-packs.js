@@ -10,7 +10,7 @@
      sounds\<id>\assets\theme\sounds\...    the files sounds.json names
      sounds\<id>\assets\theme\music\...     the files music.json names
 
-   See docs/sound-pack-format.md. */
+   See docs/making-mods/sound-packs.md. */
 const fs = require('fs');
 const path = require('path');
 
@@ -118,7 +118,7 @@ function fingerprint(soundsDir) {
 }
 
 // The sounds folder's README, written when the app makes the folder.
-const README = `ASCIILANDS DESKTOP: SOUNDS FOLDER
+const README = `ASCIIWRAPS MODLOADER: SOUNDS FOLDER
 ================================
 
 Sound packs, one folder each (sounds\\<id>\\). Choose one in
@@ -133,7 +133,7 @@ top.
 
 Make your own with the sound editor (Alt > Mods > Open sound editor). The
 format is described at
-https://github.com/sickbadassdragon/asciiwraps/blob/main/docs/sound-pack-format.md
+https://github.com/sickbadassdragon/asciiwraps/blob/modloader/docs/making-mods/sound-packs.md
 
 Ctrl+Shift+M opens the app's menu anywhere.
 `.replace(/\r?\n/g, '\r\n');

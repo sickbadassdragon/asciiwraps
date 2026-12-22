@@ -22,22 +22,33 @@
    folder; the ones shipped with the app (builtin-mods\, the game
    optimizations) are put there at every start before the launcher shows.
    Only Verified mods may change the game's code (patches, page, css).
-   The mod index (mod-index.js, docs/mod-index.md): at each launch the app
+   The mod index (mod-index.js, docs/app/mod-index.md): at each launch the app
    fetches two signed lists from the GitHub repository, the mods it can
    download and the mods that were removed. Removed mods are uninstalled and
    blocked; with "Auto update optimizations" on (the default) the
    optimization mods are downloaded when missing and kept up to date, and
    with "Auto update mods" on (the default) the other index mods the player
    downloaded are updated. Offline, it starts with what is installed.
-   The loader's own updates (loader-update.js, docs/loader-updates.md): at
+   Share links (share-receive.js, share-link.js): the app handles
+   asciiwraps://uri/<route>/<data> links (the route names a mod in the
+   signed uri.json), for Verified mods that declare "share"; each one is
+   shown to the player and goes to the mod only when they accept it (its
+   share handler, share-handler.js, or the inbox). Started by a link alone,
+   the app runs link-only: no launcher and no game, just the question and
+   the handler, then it quits; started normally meanwhile, it opens the
+   launcher and keeps running.
+   The loader's own updates (loader-update.js, docs/app/updates.md): at
    each launch of the released app, a signed list of the latest release on
    its channel; when it is newer, the launcher's home screen says so and has
    an Update button. Nothing is downloaded or replaced until it is pressed.
+   A release is a zip or a Setup exe (an installed copy); most updates are
+   code updates, run by the entry point (boot.js), which decided what runs
+   (global.asciiwrapsBoot) and then loaded this file.
    The app starts with the launcher (launcher/): Play, Configure themes and
    mods, Recommended settings (recommend.js: the game's own video settings,
    written only when the player presses Apply) and Uninstall. The Configure
    screen is also reachable from the game (Mods > Configure themes and mods). */
-const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, clipboard, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen, clipboard, safeStorage, session: electronSession } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -50,6 +61,10 @@ const { spawn } = require('child_process');
   if (arg) app.setPath('userData', path.resolve(arg.slice('--user-data-dir='.length)));
 }
 
+// Its own taskbar group, pins and notifications: without this Electron makes an id from the product
+// name, which the stable app has too (docs/app/side-by-side.md).
+app.setAppUserModelId('io.github.sickbadassdragon.asciiwraps.modloader');
+
 const paths = require('./paths.js');
 // Data kept beside the exe by older versions is copied into userData once,
 // before mods.js reads the folders.
@@ -61,9 +76,20 @@ const modIndexLib = require('./mod-index.js');
 const broker = require('./mod-broker.js');
 const recommend = require('./recommend.js');
 const uninstall = require('./uninstall.js');
+const sharedAccount = require('./shared-account.js');
 const loaderUpdateLib = require('./loader-update.js');
+const { replaceFile } = require('./themes.js');
+const shareReceive = require('./share-receive.js');
 const { pathToFileURL } = require('url');
 const { version } = require('../package.json');
+const { DISPLAY_NAME } = require('./app-name.js');
+const testBuild = require('./test-build.js');
+
+// What the entry point (boot.js) decided: { shippedVersion, version, code,
+// reason, stale, loaded(), skip() }. Null when this file is started without it.
+const boot = global.asciiwrapsBoot && typeof global.asciiwrapsBoot === 'object' ? global.asciiwrapsBoot : null;
+// A test build of the installer and updates (test-build.js), else null.
+const TEST = testBuild.current();
 
 const GAME_URL = 'https://asciilands.io/play/';
 const GAME_HOST = /(^|\.)asciilands\.(io|com)$/;
@@ -75,7 +101,10 @@ const DISCORD_LOGIN_PATH = /^\/(oauth2|api\/(v\d+\/)?oauth2|login|register|verif
 // Google refuses embedded browsers, so the google-signin patch
 // (game-patches.js) sends Google sign-in here, and it opens in the player's
 // normal browser; the game then waits for it with the code it shows.
-const BROWSER_SIGNIN_PATH = /^\/play\/browserlands\/signin\.html$/;
+const BROWSER_SIGNIN_PATH = /^\/play\/browserlands\/signin(\.html)?$/;
+// The game's front page, asked for as a new window (the sign-in dialog's
+// "Play on asciilands.io"): the normal browser too, not a second game here.
+const PLAY_PATH = /^\/play\/?$/;
 const GAME_PERMISSIONS = new Set([
   'fullscreen', 'pointerLock', 'keyboardLock', 'clipboard-sanitized-write', 'notifications',
 ]);
@@ -156,10 +185,13 @@ function loadSettings() {
   }
   return out;
 }
+// Written beside it first, then put in its place: a PC that loses power (or
+// an app that is ended) half-way never leaves a broken file, which the next
+// start would read as "no settings".
 function saveSettings() {
   try {
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify({ ...otherSettings, ...settings }, null, 2));
+    replaceFile(settingsPath, JSON.stringify({ ...otherSettings, ...settings }, null, 2));
   } catch (err) {
     console.error('settings: could not save:', err.message);
   }
@@ -202,7 +234,7 @@ const host = {
   // The theme used while none has been chosen yet (normally Original).
   setDefaultTheme: id => mods.setDefaultTheme(id),
   diagnostics: () => mods.diagnostics(),
-  rebuildMenu: () => Menu.setApplicationMenu(buildMenu()),
+  rebuildMenu: () => updateMenu(),
   restart: () => restart(),
 };
 if (setupExtras) {
@@ -261,9 +293,9 @@ function isDiscord(url) {
   const u = parse(url);
   return !!u && u.protocol === 'https:' && DISCORD_HOST.test(u.hostname);
 }
-function isBrowserSignIn(url) {
+function opensInBrowser(url) {
   const u = parse(url);
-  return !!u && u.protocol === 'https:' && GAME_HOST.test(u.hostname) && BROWSER_SIGNIN_PATH.test(u.pathname);
+  return !!u && u.protocol === 'https:' && GAME_HOST.test(u.hostname) && (BROWSER_SIGNIN_PATH.test(u.pathname) || PLAY_PATH.test(u.pathname));
 }
 function extraAllows(url) {
   return extras.navigation.some(fn => { try { return !!fn(url); } catch { return false; } });
@@ -302,9 +334,9 @@ app.on('web-contents-created', (_event, contents) => {
   mods.track(contents);
 
   // New windows: the game's own pages and Discord sign-in stay in the app.
-  // The game's sign-in-with-a-code page goes to the normal browser.
+  // The game's sign-in-with-a-code page and its front page go to the normal browser.
   contents.setWindowOpenHandler(({ url }) => {
-    if (isBrowserSignIn(url)) { openOutside(url); return { action: 'deny' }; }
+    if (opensInBrowser(url)) { openOutside(url); return { action: 'deny' }; }
     if (isGameUrl(url) || isDiscordLogin(url)) {
       return {
         action: 'allow',
@@ -349,10 +381,10 @@ app.on('web-contents-created', (_event, contents) => {
 
 // ---------------------------------------------------------------- windows
 // Quiet mode, from source only (ASCIIWRAPS_QUIET=1; a packaged app ignores
-// it): for test runs on a PC that is in use. Every window is shown without
+// it; a test build is always quiet): for test runs on a PC that is in use. Every window is shown without
 // taking the focus (showInactive), at 1024x640, never maximized or focused,
 // and the game window is muted.
-const QUIET = !app.isPackaged && process.env.ASCIIWRAPS_QUIET === '1';
+const QUIET = (!app.isPackaged && process.env.ASCIIWRAPS_QUIET === '1') || !!TEST;
 function showWindow(win, { maximize = false } = {}) {
   if (!liveWindow(win)) return;
   if (QUIET) { win.setSize(1024, 640); win.showInactive(); return; }
@@ -388,6 +420,7 @@ function createMainWindow() {
   });
   if (QUIET) mainWindow.webContents.setAudioMuted(true);
   mainWindow.once('ready-to-show', () => showWindow(mainWindow, { maximize: true }));
+  mainWindow.on('close', flushCookies);
   mainWindow.on('closed', () => {
     mainWindow = null;
     // Closing the game quits, as before: a Configure window opened from it
@@ -403,7 +436,7 @@ function createMainWindow() {
     lastHz = hz;
     const fitted = fitFrameCap(settings.frameCap, hz);
     if (fitted !== settings.frameCap) { settings.frameCap = fitted; saveSettings(); mods.setFrameCap(fitted); }
-    Menu.setApplicationMenu(buildMenu());
+    updateMenu();
   });
 
   mainWindow.webContents.on('did-fail-load', async (_e, code, description, url, isMainFrame) => {
@@ -420,6 +453,25 @@ function createMainWindow() {
     if (response === 0) mainWindow?.loadURL(GAME_URL); else app.quit();
   });
 
+  // The page's process ended (out of memory, a graphics driver fault): without this the window stays
+  // dead and blank.
+  mainWindow.webContents.on('render-process-gone', async (_e, details) => {
+    const reason = (details && details.reason) || 'gone';
+    if (reason === 'clean-exit' || !liveWindow(mainWindow)) return;
+    console.error(`game page: its process ended (${reason})`);
+    const { response } = await box(mainWindow, {
+      type: 'warning',
+      title: 'Asciilands',
+      message: 'The game stopped working.',
+      detail: `Its page closed unexpectedly (${reason}). Reload takes you back to the title screen.`,
+      buttons: ['Reload', 'Quit'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0) liveWindow(mainWindow)?.loadURL(GAME_URL); else app.quit();
+  });
+
   // The game page is loaded only once the request interception (patches,
   // theme files) and the early off-key script are in place: its first
   // scripts are asked for soon after the page itself, and a script fetched
@@ -429,7 +481,10 @@ function createMainWindow() {
   watchShortcuts(mainWindow.webContents);
   watchDrops(mainWindow.webContents);
   const win = mainWindow;
-  intercepting.then(() => { if (liveWindow(win)) win.loadURL(GAME_URL); });
+  // The account shared with the stable app is taken in first, so the game starts signed in to it
+  // (never more than a few seconds' wait).
+  const accountReady = shared ? Promise.race([shared.ready, new Promise(r => setTimeout(r, SHARED_WAIT_MS))]) : null;
+  Promise.all([intercepting, accountReady]).then(() => { if (liveWindow(win)) win.loadURL(GAME_URL); });
   launcherChanged();
 }
 
@@ -445,6 +500,18 @@ let launcherWindow = null;
 let modIndex = null;                // mod-index.js, made at start
 let loaderUpdate = null;            // loader-update.js, made at start
 let deviceKey = null;               // device-key.js: this PC's own mod signing key, made at start
+let share = null;                   // share-receive.js, made at start
+const shareArgvs = [];              // second starts' command lines that came before it
+// Started by a share link alone (asciiwraps://...): no launcher, no game;
+// quits when the links are done (leaveLinkOnly: a normal start meanwhile).
+let linkOnly = process.argv.some(a => require('./share-link.js').looksLikeAppUrl(a));
+let startFull = null;               // the rest of a normal start, set when ready
+function leaveLinkOnly() {
+  if (!linkOnly) return;
+  linkOnly = false;
+  console.log('share: leaving link-only mode');
+  if (startFull) startFull();
+}
 let configureWindow = null;
 let launcherNarrowBounds = null;   // the launcher's size before Configure widened it
 
@@ -458,7 +525,7 @@ function createLauncherWindow(mode) {
     minHeight: 460,
     show: false,
     backgroundColor: '#d4d0c8',
-    title: configure ? 'Configure themes and mods' : 'Asciiwraps',
+    title: configure ? 'Configure themes and mods' : DISPLAY_NAME,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -498,8 +565,26 @@ function openConfigureWindow() {
   createLauncherWindow('configure');
 }
 
+// A share link for a mod the player lacks: Browse mods, in the launcher if
+// it is open, else in the Configure window.
+function openBrowseMods() {
+  leaveLinkOnly();
+  const win = liveWindow(launcherWindow) || liveWindow(configureWindow) || createLauncherWindow('configure');
+  const send = () => { if (liveWindow(win)) win.webContents.send('launcher:open-browse'); };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send); else send();
+  if (win.isMinimized()) win.restore();
+  focusWindow(win);
+}
+
 const liveWindow = w => (w && !w.isDestroyed() ? w : null);
 const launcherWindows = () => [launcherWindow, configureWindow].filter(liveWindow);
+
+// The game window's menu. Windows puts the application menu on every open
+// window, so it is taken off the launcher windows again: they have none.
+function updateMenu() {
+  Menu.setApplicationMenu(buildMenu());
+  for (const w of launcherWindows()) w.setMenu(null);
+}
 
 // The window a launcher call came from, or null: only the launcher page's
 // own main frame, in one of the two launcher windows.
@@ -523,6 +608,7 @@ function launcherState(win) {
   return {
     mode: win === configureWindow ? 'configure' : 'launcher',
     version,
+    name: DISPLAY_NAME,
     gameOpen: !!liveWindow(mainWindow),
     modsEnabled: settings.mods,
     themes: { active: themes.active || null, list: themes.list.map(t => ({ id: t.id, name: t.name, version: t.version, author: t.author })) },
@@ -541,14 +627,14 @@ function launcherState(win) {
       status: modIndex.status(),
     } : null,
     // The loader's own update (home screen: the out-of-date line and Update).
-    loaderUpdate: loaderUpdate ? (({ state, current, latest, notes, size, received, total, error }) => ({ state, current, latest, notes, size, received, total, error }))(loaderUpdate.status()) : null,
+    loaderUpdate: loaderUpdate ? (({ state, current, latest, notes, how, download, received, total, error }) => ({ state, current, latest, notes, how, download, received, total, error }))(loaderUpdate.status()) : null,
   };
 }
 
 // Recommended settings. The proposal is kept here; Apply writes what was
 // proposed (never values from the page), and Undo puts back exactly what
 // Apply found.
-let proposal = null;                // { values, reasons }
+let proposal = null;                // recommend(), withEtched()
 let lastApplied = null;             // { key: value before, or null: it was not set }
 
 async function hardwareInput(win) {
@@ -572,11 +658,12 @@ const shownRows = list => list.map(r => ({
 async function proposeSettings(win) {
   proposal = null;
   const input = await hardwareInput(win);
-  const rec = recommend.recommend(input);
+  let rec = recommend.recommend(input);
   let before;
   try { before = await recommend.readStorage(); }
   catch (err) { return { ok: false, error: String(err && err.message || err), hardware: rec.hardware }; }
-  proposal = { values: rec.values, reasons: rec.reasons };
+  rec = recommend.withEtched(rec, before);
+  proposal = rec;
   console.log(`recommend: ${rec.hardware}: ${rec.summary}`);
   return { ok: true, hardware: rec.hardware, summary: rec.summary, rows: shownRows(recommend.rows(rec, before)), canUndo: !!lastApplied };
 }
@@ -585,15 +672,14 @@ async function applySettings() {
   if (!proposal) return { ok: false, error: 'Nothing to apply. Open Recommended settings again.' };
   try {
     const now = await recommend.readStorage();
+    const wanted = recommend.withEtched(proposal, now);   // Etched's World glyphs as they are now
     const changes = {};
-    for (const [key, value] of Object.entries(proposal.values)) if (now[key] !== value) changes[key] = value;
+    for (const [key, value] of Object.entries(wanted.values)) if (now[key] !== value) changes[key] = value;
     if (!Object.keys(changes).length) return { ok: true, rows: [], gameOpen: !!liveWindow(mainWindow) };
     const { before, after } = await recommend.writeStorage(changes);
     lastApplied = before;
     console.log('recommend: applied', JSON.stringify(after), 'was', JSON.stringify(before));
-    const list = recommend.KEYS.filter(([key]) => Object.hasOwn(changes, key)).map(([key, label]) => ({
-      key, label, before: before[key], after: after[key], why: proposal.reasons[key], changes: true,
-    }));
+    const list = recommend.rows(wanted, before).filter(r => Object.hasOwn(changes, r.key)).map(r => ({ ...r, after: after[r.key], changes: true }));
     return { ok: true, rows: shownRows(list), gameOpen: !!liveWindow(mainWindow) };
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
@@ -626,7 +712,12 @@ function registerLauncherIpc() {
     return fn(win, ...args);
   });
   const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 200;
-  handle('state', win => launcherState(win));
+  handle('state', win => {
+    const state = launcherState(win);
+    // The start guard (boot.js): this code got as far as a launcher that works.
+    if (boot) boot.loaded();
+    return state;
+  });
   handle('play', win => {
     if (win !== launcherWindow) return { ok: false };
     if (!liveWindow(mainWindow)) createMainWindow();
@@ -654,7 +745,7 @@ function registerLauncherIpc() {
       + 'You can install it again from its .theme or .zip file (Add files...).');
     if (!ok) return { ok: false, cancelled: true };
     const result = await fromLauncher(win, () => mods.removeTheme(id));
-    Menu.setApplicationMenu(buildMenu());
+    updateMenu();
     launcherChanged();
     return result;
   });
@@ -668,14 +759,14 @@ function registerLauncherIpc() {
     if (!ok) return { ok: false, cancelled: true };
     if (mods.packState().active === id) await fromLauncher(win, () => chooseSoundPack(null));
     const result = await mods.removePack(id);
-    Menu.setApplicationMenu(buildMenu());
+    updateMenu();
     launcherChanged();
     return result;
   });
   handle('setModEnabled', async (win, id, on) => {
     if (!isId(id)) return { ok: false, error: 'No such mod.' };
     const result = await scriptmods.setEnabled(id, on === true, { confirm: true, parent: win });
-    Menu.setApplicationMenu(buildMenu());
+    updateMenu();
     return result;
   });
   handle('removeMod', async (win, id) => {
@@ -832,31 +923,36 @@ function registerLauncherIpc() {
   });
   handle('restartApp', () => { restart(); return { ok: true }; });
   // The home screen's Update: asked first (the game closes), then
-  // loader-update.js downloads, checks and unpacks it and starts the helper,
-  // and the app quits. A folder the app cannot write to gets the download
-  // page instead.
+  // loader-update.js downloads and checks it, and the app restarts (a code
+  // update) or quits for the Setup exe or the helper. A zip copy in a folder
+  // the app cannot write to gets the download page instead for a full update.
   handle('updateLoader', async win => {
     if (!loaderUpdate) return { ok: false, error: 'There is no update to install.' };
     const s = loaderUpdate.status();
     if (s.state === 'blocked') return offerDownloadPage(win, s.error);
     if (!['available', 'error'].includes(s.state) || !s.latest) return { ok: false, error: 'There is no update to install.' };
     const gameOpen = !!liveWindow(mainWindow);
+    const size = `${(s.download / 1048576).toFixed(s.how === 'code' ? 1 : 0)} MB`;
+    const closes = gameOpen ? 'The game closes and the app' : 'The app';
+    const how = s.how === 'code'
+      ? `A small update (${size}). It takes a few seconds. ${closes} restarts by itself.`
+      : s.how === 'installer'
+        ? `A full update (${size}). After the download, ${closes.toLowerCase()} closes, installs it and starts again.`
+        : s.how === 'portable'
+          ? `A full update (${size}). After the download, ${closes.toLowerCase()} closes, this exe is replaced with the new one and it starts again.`
+        : `A full update (${size}). After the download, ${closes.toLowerCase()} closes, replaces its files and starts again. If the new version does not start, the old one is put back.`;
     const { response } = await box(win, {
       type: 'question',
-      title: 'Update',
-      message: `Update Asciiwraps from ${s.current} to ${s.latest}?`,
-      detail: [
-        `The new version (${(s.size / 1048576).toFixed(0)} MB) is downloaded and checked, then ${gameOpen ? 'the game and the app close; the app' : 'the app closes,'} replaces its own files and starts again.`,
-        '',
-        'Your settings, themes, sound packs and mods are kept. If the new version does not start, the old one is put back.',
-      ].join('\n'),
+      title: DISPLAY_NAME,
+      message: `Update ${DISPLAY_NAME} from ${s.current} to ${s.latest}?`,
+      detail: [...(s.notes ? [s.notes, ''] : []), how, '', 'Your settings, logins, themes and mods are kept.'].join('\n'),
       buttons: [gameOpen ? 'Close the game and update' : 'Update', 'Cancel'],
       defaultId: 0,
       cancelId: 1,
       noLink: true,
     });
     if (response !== 0) return { ok: false, cancelled: true };
-    const result = await loaderUpdate.update({ quit: quitForUpdate });
+    const result = await loaderUpdate.update({ quit: quitForUpdate, restart });
     if (result.blocked) return offerDownloadPage(win, result.error);
     return result;
   });
@@ -864,7 +960,7 @@ function registerLauncherIpc() {
     if (loaderUpdate) openOutside(loaderUpdate.downloadPage());
     return { ok: true };
   });
-  handle('uninstall', async win => { await uninstall.start(win); return { ok: true }; });
+  handle('uninstall', async win => { await uninstall.start(win, { beforeWipe: stopSharedAccount }); return { ok: true }; });
   // The launcher is a narrow column, but Configure themes and mods needs room
   // for a mod's name, its tags and its button on one line. Only the launcher
   // window changes size, and only while that view shows: the home and
@@ -966,6 +1062,8 @@ async function pickAndInstall(parent = mainWindow) {
 
 // A message box over parent while it is open, else on its own.
 function box(parent, options) {
+  const answer = testBuild.boxAnswer(TEST, options);
+  if (answer) { updateLog(`test build: box "${options.message}" answered ${answer.response}`); return Promise.resolve(answer); }
   const owner = liveWindow(parent);
   return owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options);
 }
@@ -1024,7 +1122,7 @@ async function installOne(source, parent = mainWindow) {
   for (const w of result.warnings) console.warn(`install: ${plan.kind} ${plan.id}: ${w}`);
   if (plan.kind === 'theme') mods.unhideTheme(plan.id);   // a bundled theme the player deleted before
   await mods.rescan();
-  Menu.setApplicationMenu(buildMenu());
+  updateMenu();
   launcherChanged();
 
   const notes = [
@@ -1072,7 +1170,7 @@ async function installScriptMod(source, parent = mainWindow) {
     return notify(`${plan.name} was not installed.`, String(err && err.message || err)
       + (plan.exists ? '\n\nThe copy that was installed before is unchanged.' : ''), 'warning', parent);
   }
-  Menu.setApplicationMenu(buildMenu());
+  updateMenu();
   const ask = await box(parent, {
     type: 'question',
     title: 'Asciilands',
@@ -1090,7 +1188,7 @@ async function installScriptMod(source, parent = mainWindow) {
 // The Configure screen switches mods itself and shows what applies when.
 async function switchScriptMod(id, on, parent = mainWindow) {
   const result = await scriptmods.setEnabled(id, on, { confirm: true, parent: liveWindow(parent) });
-  Menu.setApplicationMenu(buildMenu());
+  updateMenu();
   if (!result.ok) {
     if (!result.cancelled) notify('The script mod was not turned on.', result.error || '', 'warning', parent);
     return;
@@ -1172,15 +1270,77 @@ async function toggleSetting(key, item) {
   await askRestart();
 }
 
-function restart() {
-  app.relaunch();
+// Logins are cookies, which Chromium writes to disk only now and then. They
+// are written before the app leaves, so a player who has just signed in is
+// still signed in at the next start. A change to the game account still
+// waiting to go to the shared store is written then too.
+const flushCookies = () => Promise.all([
+  electronSession.defaultSession.cookies.flushStore().catch(() => {}),
+  shared ? Promise.race([shared.flush(), new Promise(r => setTimeout(r, SHARED_WAIT_MS))]).catch(() => {}) : null,
+]);
+
+// ---------------------------------------------------------------- the shared account
+// The game account (its sign-in cookies only) is shared with the stable app
+// through %APPDATA%\Asciiwraps Shared\account.json, encrypted for this
+// Windows user (shared-account.js, the same file as the stable app's;
+// docs/app/side-by-side.md). Off with --no-shared-account;
+// --shared-account-dir=<folder> puts it elsewhere. A quiet test run shares
+// only with a folder given that way, never the player's.
+const SHARED_WAIT_MS = 8000;
+let shared = null;
+function startSharedAccount() {
+  if (QUIET && !process.argv.some(a => a.startsWith('--shared-account-dir='))) return;
+  try {
+    shared = sharedAccount.attach({
+      session: electronSession.defaultSession, appData: app.getPath('appData'), argv: process.argv, userData: app.getPath('userData'),
+      writer: `asciilands-desktop ${version} (modloader)`, log: t => console.log(t), testDir: TEST ? TEST.sharedDir : null,
+    });
+  } catch (err) {
+    console.error('shared account: could not start:', err && err.message || err);
+    shared = null;
+  }
+}
+// Before the uninstaller clears this profile: the cookies going then are no
+// sign-out, and must not sign the stable app out.
+async function stopSharedAccount() {
+  await flushCookies();
+  electronSession.defaultSession.cookies.removeAllListeners('changed');
+  shared = null;
+}
+
+async function restart() {
+  await flushCookies();
+  // Without a share link this start may have been given: the next one would ask it again, and be link-only.
+  // Nor an update's own arguments.
+  const args = process.argv.slice(1).filter(a => !require('./share-link.js').looksLikeAppUrl(a) && !/^--(asciiwraps-update|updated$)/.test(a));
+  // A portable copy starts its saved exe again once this one has quit (loader-update.js relaunchApp).
+  try {
+    await loaderUpdateLib.relaunchApp({ app, portable: loaderUpdateLib.portableFileOf(), args, log: updateLog });
+  } catch (err) {
+    updateLog(`could not start again by itself: ${err && err.message || err}`);
+    await box(launcherWindow, { type: 'info', title: DISPLAY_NAME, message: `Start ${DISPLAY_NAME} again.`, detail: 'It could not restart by itself.', buttons: ['OK'], noLink: true });
+  }
   app.exit(0);
 }
 
-// The loader update's helper is running: every window goes at once (no page
+// The loader's updates (loader-update.js) and the start guard (boot.js) log
+// here: userData\loader-update\update.log.
+function updateLog(text) {
+  console.log(text);
+  if (!app.isPackaged) return;
+  try {
+    const file = path.join(app.getPath('userData'), 'loader-update', 'update.log');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try { if (fs.statSync(file).size > 256 * 1024) fs.renameSync(file, file + '.1'); } catch {}
+    fs.appendFileSync(file, `${new Date().toISOString()}  ${version}  ${text}\n`);
+  } catch {}
+}
+
+// The loader update's installer or helper is running: every window goes at once (no page
 // may hold the app open), then the app quits; the helper waits for it.
-function quitForUpdate() {
+async function quitForUpdate() {
   setTimeout(() => app.exit(0), 10000);
+  await flushCookies();
   for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch {} }
   app.quit();
 }
@@ -1189,9 +1349,9 @@ function quitForUpdate() {
 async function offerDownloadPage(win, problem) {
   const { response } = await box(win, {
     type: 'warning',
-    title: 'Update',
-    message: 'This copy of Asciiwraps cannot update itself.',
-    detail: `${problem}\n\nDownload the new version from its release page and unzip it somewhere you can write to (your settings, themes and mods are kept).`,
+    title: DISPLAY_NAME,
+    message: `This copy of ${DISPLAY_NAME} cannot update itself.`,
+    detail: `${problem}\n\nGet the new version from its download page. Your settings, themes and mods are kept.`,
     buttons: ['Open the download page', 'Cancel'],
     defaultId: 0,
     cancelId: 1,
@@ -1208,7 +1368,7 @@ async function setFrameCap(value) {
   settings.frameCap = value;
   saveSettings();
   mods.setFrameCap(value);
-  Menu.setApplicationMenu(buildMenu());
+  updateMenu();
   if ((before === 'unlimited') !== (value === 'unlimited')) await askRestart();
 }
 
@@ -1299,7 +1459,7 @@ let askingReload = false;
 // A theme's (or sound pack's) music switches the game's own music off or back
 // on; its title music stays loaded until a reload, so that is offered too.
 async function themeChanged({ needsReload, music }) {
-  Menu.setApplicationMenu(buildMenu());
+  updateMenu();
   scriptmods.themeChanged();
   launcherChanged();
   if (!needsReload || !mainWindow || askingReload) return;
@@ -1405,7 +1565,7 @@ function buildMenu() {
         // Works in the world too, where the game keeps Alt for the cursor.
         { label: 'Open this menu at the mouse', accelerator: 'Ctrl+Shift+M', registerAccelerator: false, click: popupMenu },
         { type: 'separator' },
-        { label: `Asciilands Desktop ${version} (unofficial)`, enabled: false },
+        { label: `${DISPLAY_NAME} ${version} (unofficial)`, enabled: false },
       ]),
     },
   ];
@@ -1419,7 +1579,12 @@ function buildMenu() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  // argv: the second start's command line; a share link (asciiwraps://...)
+  // in it comes here (share-receive.js reads nothing else from it).
+  app.on('second-instance', (_event, argv) => {
+    if (share) share.receive(argv); else shareArgvs.push(argv);
+    // A normal start while link-only: the launcher after all.
+    if (linkOnly && !argv.some(a => require('./share-link.js').looksLikeAppUrl(a))) leaveLinkOnly();
     const win = liveWindow(mainWindow) || liveWindow(configureWindow) || liveWindow(launcherWindow);
     if (!win) return;
     if (win.isMinimized()) win.restore();
@@ -1443,6 +1608,7 @@ if (!app.requestSingleInstanceLock()) {
     modIndex = modIndexLib.create({
       dir: path.join(paths.userData, 'mod-index'),
       keys: scriptmods.trustedKeys(),
+      ...(TEST ? { fetch: testBuild.fetchFor(TEST) } : {}),
       autoUpdate: () => ({ optimizations: settings.autoUpdateOptimizations, mods: settings.autoUpdateMods, looks: settings.autoUpdateLooks }),
       host: {
         installed: () => scriptmods.indexInstalled(),
@@ -1467,11 +1633,13 @@ if (!app.requestSingleInstanceLock()) {
           await installer.install(plan, folder);
           if (plan.kind === 'theme') mods.unhideTheme(plan.id);   // a bundled theme the player deleted, downloaded again
           await mods.rescan();
-          Menu.setApplicationMenu(buildMenu());
+          updateMenu();
           launcherChanged();
         },
       },
       log: text => console.log(text),
+      // The app's own uri.json (share link routes), for offline and first runs.
+      bundledDir: path.join(__dirname, '..', 'index'),
     });
     modIndex.loadCached();
     // The loader's own updates: checked in the background below, released app only.
@@ -1483,9 +1651,14 @@ if (!app.requestSingleInstanceLock()) {
       version,
       channel: loaderUpdateLib.channelOf(require('../package.json')),
       isPackaged: app.isPackaged,
-      keys: [require('./mod-signing-key.js').PUBLIC_KEY_PEM],   // the official key only
-      extraArgs: process.argv.filter(a => a.startsWith('--user-data-dir=')),
-      log: text => console.log(text),
+      keys: TEST ? [TEST.publicKeyPem] : [require('./mod-signing-key.js').PUBLIC_KEY_PEM],   // the official key only
+      // A test build: its local server, and the installer does not start the app (it would not be hidden).
+      ...(TEST ? { fetch: testBuild.fetchFor(TEST), installerArgs: ['/S', '--updated'] } : {}),
+      electron: process.versions.electron,
+      boot: boot ? { shippedVersion: boot.shippedVersion, code: boot.code, reason: boot.reason, stale: boot.stale } : null,
+      displayName: TEST ? TEST.name : DISPLAY_NAME,
+      extraArgs: process.argv.filter(a => a.startsWith('--user-data-dir=') || a.startsWith('--shared-account-dir=') || a === '--no-shared-account'),
+      log: updateLog,
       onChange: () => launcherChanged(),
     });
     // This PC's own mod signing key (developer mode): made on the first
@@ -1508,12 +1681,59 @@ if (!app.requestSingleInstanceLock()) {
     });
     mods.setThemeListener(themeChanged);
     scriptmods.init({ mods, getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null) });
-    scriptmods.onChange(() => { Menu.setApplicationMenu(buildMenu()); launcherChanged(); });
+    scriptmods.onChange(() => { updateMenu(); launcherChanged(); });
+    // Share links: the scheme registered for this copy, then the links on
+    // this start's command line and any a second start passed meanwhile;
+    // their questions wait for the launcher (below).
+    share = shareReceive.create({
+      file: path.join(paths.userData, 'share-inbox.json'),
+      scriptmods,
+      getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+      parent: () => liveWindow(mainWindow) || liveWindow(configureWindow) || liveWindow(launcherWindow),
+      openBrowseMods,
+      indexEntry: id => (modIndex ? modIndex.available().find(e => e.id === id) || null : null),
+      refreshList: () => modIndex.refreshList(),
+      // The character's name, for the links they make: read from the game page, which is given a second.
+      playerName: async () => {
+        const c = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+        if (!c || !mods.isGamePage(c.getURL())) return null;
+        const read = c.executeJavaScript("(() => { try { return String(ak_identity.character.name || '').slice(0, 64); } catch { return ''; } })()");
+        const name = String(await Promise.race([read, new Promise(done => setTimeout(done, 1000, ''))]) || '').normalize('NFC').trim();
+        return /^player$/i.test(name) ? null : name;      // what the game says before a name is known
+      },
+      resolveRoute: route => modIndex.resolveRoute(route),
+      refreshRoutes: () => modIndex.refreshRoutes(),
+      routeOf: id => modIndex.routeOf(id),
+      handlers: require('./share-handler.js'),
+      // Link-only: done when the last link is.
+      onIdle: () => { if (linkOnly && !share.pending()) { console.log('share: links done; quitting (link-only)'); app.quit(); } },
+      log: text => console.log(text),
+    });
+    broker.setShare(share);
+    share.prune();
+    scriptmods.onChange(() => share.prune());
+    shareReceive.registerProtocol({ log: text => console.log(text) });
+    share.receive(process.argv);
+    for (const argv of shareArgvs.splice(0)) share.receive(argv);
+    // After an update: tells the helper this version is up (or shows why
+    // the old one was put back), then clears earlier updates' leftovers.
+    loaderUpdate.started(process.argv);
+    // Started by a link alone: only its question (and its handler), with
+    // the cached and bundled index (fetched again only for a mod or route it
+    // lacks); nothing is installed, no
+    // window opens. The rest waits for a normal start (leaveLinkOnly).
+    startFull = () => { startFull = null; fullStart(); };
+    // No window opens then, so the start guard takes this start back.
+    if (linkOnly) { console.log('share: started by a link; link-only mode'); if (boot) boot.skip(); share.start(); return; }
+    startFull();
+  });
+  // The rest of a normal start: the index, updates, the launcher.
+  function fullStart() {
     // Then the index from GitHub, in the background (short timeout; offline
     // the cached copies and what is installed are used, and the next launch
     // tries again). Removals apply whatever the setting says.
     modIndex.refresh().then(result => {
-      if (result.removed.length || result.installed.length) Menu.setApplicationMenu(buildMenu());
+      if (result.removed.length || result.installed.length) updateMenu();
       launcherChanged();
     });
     loaderUpdate.check().catch(() => {});
@@ -1540,14 +1760,29 @@ if (!app.requestSingleInstanceLock()) {
       app, isGamePage: mods.isGamePage, runs: () => scriptmods.officialGameCodeRuns('screenshot-camera'),
       getGameContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
     });
-    Menu.setApplicationMenu(buildMenu());
+    updateMenu();
+    startSharedAccount();
     registerLauncherIpc();
     // The launcher first; Play opens the game. Closing the launcher without
     // Play leaves no window, so the app quits (window-all-closed).
     createLauncherWindow('launcher');
-    // After an update: tells the helper this version is up (or shows why
-    // the old one was put back), then clears earlier updates' leftovers.
-    loaderUpdate.started(process.argv);
+    launcherWindow.once('ready-to-show', () => {
+      share.start();
+      // An installed copy's Settings > Apps entry shows the version that runs.
+      loaderUpdate.syncAppsEntry().catch(() => {});
+    });
+    setTimeout(() => share.start(), 15000);
+  }
+  // A game account change still waiting (a sign-out just before quitting)
+  // goes to the shared store first.
+  let quitting = false;
+  app.on('before-quit', event => {
+    if (quitting || !shared || !shared.pending()) return;
+    event.preventDefault();
+    quitting = true;
+    flushCookies().finally(() => app.quit());
   });
-  app.on('window-all-closed', () => app.quit());
+  // Link-only: a share handler's hidden page closing is not the end; the
+  // app quits when the links are done (onIdle above).
+  app.on('window-all-closed', () => { if (!linkOnly) app.quit(); });
 }

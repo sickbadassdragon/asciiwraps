@@ -24,7 +24,7 @@
         appended helpers;
       - no patch's find text occurs in another patch's replace or append for
         the same file (so the new order cannot change what is found).
-      - the experimental mods (CHANGESEXPERIMENTAL.md): each of their
+      - the experimental mods (docs/app/game-changes.md): each of their
         patches alone is found exactly once; all patches of all bundled mods
         together apply, in the app's order, and every patched script still
         parses; no find text of any patch occurs in another's replacement.
@@ -56,7 +56,7 @@ const Module = require('module');
 const modIndex = require('../src/mod-index.js');
 const { PUBLIC_KEY_PEM } = require('../src/mod-signing-key.js');
 
-// The system mods (part of the app: always on, not in the mod list; docs/script-mod-format.md).
+// The system mods (part of the app: always on, not in the mod list; docs/app/mod-internals.md).
 const SYSTEM_MODS = ['asciiwraps-report'];
 const isSystemMod = id => SYSTEM_MODS.includes(id);
 
@@ -149,21 +149,35 @@ async function run() {
   });
 
   // The mods that are new here, not ported from the old built-in list
-  // (CHANGESEXPERIMENTAL.md). This used to be read from their manifests'
+  // (docs/app/game-changes.md). This used to be read from their manifests'
   // "experimental" flag; the launcher shows that flag as a tag, and only
-  // readback-copy and screenshot-camera keep it now (13 Dec 2026: far-terrain
-  // 2.0.0 lost it when its camera moved out into screenshot-camera 1.0.0), so
-  // the list is fixed here instead.
+  // screenshot-camera keeps it now (13 Dec 2026: far-terrain 2.0.0 lost it
+  // when its camera moved out into screenshot-camera 1.0.0; 17 Dec 2026:
+  // readback-copy, the other one, was retired), so the list is fixed here
+  // instead.
+  // 22 Dec 2026: six more from main (FROM_MAIN); lake-render-cache retired.
+  const FROM_MAIN = ['interior-geometry', 'key-handlers', 'room-early', 'sign-paths', 'structure-kinds', 'torch-list'];
   const NEW_MODS = ['auto-half-resolution', 'combat-calls', 'effect-overlay', 'far-terrain', 'gc-savings',
-    'lake-mesh-memo', 'lake-render-cache', 'mesh-cache', 'pose-calls', 'preset-density', 'readback-copy', 'screenshot-camera'];
+    'lake-mesh-memo', 'mesh-cache', 'pose-calls', 'preset-density', 'screenshot-camera', ...FROM_MAIN].sort();
   const isNew = id => NEW_MODS.includes(id);
-  test('the Experimental tag: only readback-copy and screenshot-camera', () => {
+  // Script mods (22 Dec 2026: waypoint-notebook, a player's mod): no game code, so no off key and nothing ported.
+  const SCRIPT_MODS = ['waypoint-notebook'];
+  const isScriptMod = id => SCRIPT_MODS.includes(id);
+  test('the Experimental tag: only screenshot-camera', () => {
     const tagged = mods.filter(m => m.info.manifest.experimental).map(m => m.id);
-    assert(JSON.stringify(tagged) === JSON.stringify(['readback-copy', 'screenshot-camera']), 'tagged: ' + tagged.join(','));
+    assert(JSON.stringify(tagged) === JSON.stringify(['screenshot-camera']), 'tagged: ' + tagged.join(','));
   });
   // far-terrain adds to what the telescope shows, screenshot-camera a camera: Interface mods, not optimizations.
-  const NOT_OPTIMIZATIONS = { 'far-terrain': 'Interface', 'screenshot-camera': 'Interface' };
-  test('bundled manifests: format 2, Game Optimization (far-terrain, screenshot-camera: Interface), on by default unless experimental', () => {
+  const NOT_OPTIMIZATIONS = { 'far-terrain': 'Interface', 'screenshot-camera': 'Interface', 'waypoint-notebook': 'Interface' };
+  test('script mods change no game code', () => {
+    for (const id of SCRIPT_MODS) {
+      const m = mods.find(x => x.id === id);
+      assert(m, `${id} is missing`);
+      const mf = m.info.manifest;
+      assert(mf.main && !mf.changesGameCode && !mf.network.length, `${id}: only a script, no game code, no network`);
+    }
+  });
+  test('bundled manifests: format 2, Game Optimization (far-terrain, screenshot-camera, waypoint-notebook: Interface), on by default unless experimental', () => {
     for (const { id, info: { manifest: mf } } of mods) {
       assert(mf.format === 2, `${id}: format ${mf.format}`);
       assert(mf.type === (NOT_OPTIMIZATIONS[id] || (isSystemMod(id) ? 'Utility' : 'Game Optimization')), `${id}: type ${mf.type}`);
@@ -172,26 +186,26 @@ async function run() {
     }
   });
 
-  // The release (scripts/build.js): only the optimizations ship; far-terrain and screenshot-camera come from the mod
-  // index (autoDownload false), and the build fails if either would be bundled or is missing from builtin-mods.
-  test('release: the Interface mods (far-terrain, screenshot-camera) are left out; a build that would bundle one fails', () => {
+  // The release (scripts/build.js): only the optimizations ship; far-terrain, screenshot-camera and waypoint-notebook come from the
+  // mod index (autoDownload false), and the build fails if one would be bundled or is missing from builtin-mods.
+  test('release: the Interface mods (far-terrain, screenshot-camera, waypoint-notebook) are left out; a build that would bundle one fails', () => {
     const build = require('./build.js');
     const split = build.releaseBundledMods();
-    assert(JSON.stringify(split.leave) === JSON.stringify(['far-terrain', 'screenshot-camera']), 'left out: ' + split.leave.join(','));
-    assert(split.ship.length === mods.length - 2 && split.ship.every(id => !NOT_OPTIMIZATIONS[id]), 'shipped: the optimizations and system mods');
+    assert(JSON.stringify(split.leave) === JSON.stringify(['far-terrain', 'screenshot-camera', 'waypoint-notebook']), 'left out: ' + split.leave.join(','));
+    assert(split.ship.length === mods.length - 3 && split.ship.every(id => !NOT_OPTIMIZATIONS[id]), 'shipped: the optimizations and system mods');
     for (const id of SYSTEM_MODS) assert(split.ship.includes(id), `the system mod ${id} is not in the release`);
-    assert(JSON.stringify(build.INDEX_ONLY) === JSON.stringify(['far-terrain', 'screenshot-camera']), 'INDEX_ONLY');
+    assert(JSON.stringify(build.INDEX_ONLY) === JSON.stringify(['far-terrain', 'screenshot-camera', 'waypoint-notebook']), 'INDEX_ONLY');
     assert(build.releaseProblems(split).length === 0, 'this split is fine: ' + build.releaseProblems(split).join('; '));
-    const shipped = build.releaseProblems({ ship: [...split.ship, 'screenshot-camera'], leave: ['far-terrain'] });
+    const shipped = build.releaseProblems({ ship: [...split.ship, 'screenshot-camera'], leave: ['far-terrain', 'waypoint-notebook'] });
     assert(shipped.length === 1 && /screenshot-camera must not be bundled/.test(shipped[0]), 'bundling the camera fails: ' + shipped.join('; '));
-    const gone = build.releaseProblems({ ship: split.ship, leave: ['screenshot-camera'] });
+    const gone = build.releaseProblems({ ship: split.ship, leave: ['screenshot-camera', 'waypoint-notebook'] });
     assert(gone.length === 1 && /far-terrain is not among the bundled mods/.test(gone[0]), 'a missing one fails: ' + gone.join('; '));
     // Arcane is downloaded from Browse themes/soundpacks, never in the release.
     assert(build.INDEX_ONLY_THEMES.includes('arcane') && !build.chooseThemes().has('arcane'), 'arcane would be bundled');
   });
 
   test('LEGACY_SETTINGS covers every bundled mod that is not experimental, and nothing else', () => {
-    const want = mods.filter(m => !isNew(m.id) && !isSystemMod(m.id)).map(m => m.id).sort();
+    const want = mods.filter(m => !isNew(m.id) && !isSystemMod(m.id) && !isScriptMod(m.id)).map(m => m.id).sort();
     const have = Object.keys(modFolder.LEGACY_SETTINGS).sort();
     assert(JSON.stringify(want) === JSON.stringify(have), `want ${want.join(',')}\nhave ${have.join(',')}`);
     for (const [id, key] of Object.entries(modFolder.LEGACY_SETTINGS)) {
@@ -238,22 +252,24 @@ async function run() {
   // Mods whose description and details are for players only (the user's rule, 13 Dec 2026: what the mod does, its
   // keys and settings, where files go, what it needs; no version history, internals, measurements or stats hooks).
   // Their evidence level and "Not yet measured in the world." note live in their docs instead of the details: the
-  // file named here must carry them (far-terrain: its section of CHANGESEXPERIMENTAL.md; screenshot-camera: its
-  // CAMERA.md). The other new mods keep both notes in their details, as before. The plain "Nothing that is sent to
+  // file named here must carry them (far-terrain: its README.md; screenshot-camera: its CAMERA.md). The other new mods keep both notes in their details, as before. The plain "Nothing that is sent to
   // the game's server changes." sentence stays in every new mod's details.
   const NOTES_IN_DOCS = {
-    'far-terrain': () => {
-      const all = fs.readFileSync(path.join(ROOT, '..', 'CHANGESEXPERIMENTAL.md'), 'utf8');
-      const a = all.indexOf('### 11. Far terrain'), next = [all.indexOf('\n### ', a + 1), all.indexOf('\n## ', a)].filter(i => i > a);
-      return a >= 0 ? all.slice(a, next.length ? Math.min(...next) : undefined) : '';
-    },
+    'far-terrain': () => fs.readFileSync(path.join(ROOT, 'far-terrain', 'README.md'), 'utf8'),
     'screenshot-camera': () => fs.readFileSync(path.join(ROOT, 'screenshot-camera', 'CAMERA.md'), 'utf8'),
+    // The six from main: each one's own entry in docs/app/game-changes.md.
+    ...Object.fromEntries(FROM_MAIN.map(id => [id, () => {
+      const all = fs.readFileSync(path.join(ROOT, '..', 'docs', 'app', 'game-changes.md'), 'utf8');
+      const entry = all.split(/^(?=##)/m).find(s => s.startsWith('### ') && s.split('\n')[0].includes(`\`${id}\``));
+      return entry || '';
+    }])),
   };
   // Mods tried in the world (their docs have the numbers): no "Not yet measured in the world." note. far-terrain since
   // 1.0.0. screenshot-camera's code was tried in the world as far-terrain 1.9.0's camera, but not yet as its own mod,
   // so its CAMERA.md says so and keeps the note.
-  const MEASURED = new Set(['far-terrain']);
-  test('experimental mods: the eight planned fixes left (character-uploads retired), the two lake mods, far-terrain and screenshot-camera, on by default, each with its own off key and notes', () => {
+  // The six from main were measured in the world there (main's MEASUREMENTS.md).
+  const MEASURED = new Set(['far-terrain', ...FROM_MAIN]);
+  test('experimental mods: the eight planned fixes left (character-uploads retired), the two lake mods, far-terrain, screenshot-camera and the six from main, on by default, each with its own off key and notes', () => {
     assert(JSON.stringify(experimental.map(m => m.id)) === JSON.stringify(NEW_MODS), 'new mods: ' + experimental.map(m => m.id).join(','));
     for (const { id, info: { manifest: mf, patches: list } } of experimental) {
       assert(mf.defaultEnabled === true, `${id}: not on by default`);
@@ -398,6 +414,45 @@ async function run() {
     assert(ua({}) === 'Mozilla/5.0 Test Asciiwraps', ua({}));
     assert(ua({ __asciiwrapsVersion: '1.3.0 <b>' }) === 'Mozilla/5.0 Test Asciiwraps', 'a bad version is used');
     assert(ua({ __asciiwrapsVersion: 13 }) === 'Mozilla/5.0 Test Asciiwraps', 'a number is used');
+  });
+  // The game's own sendPose, as it is and patched, through the same walk: both must send the same poses at the same times.
+  test('pose-send-key: the patched sendPose sends exactly what the game\'s own does, also while down and after a correction', () => {
+    const text = read('game_web_app.js');
+    const cut = t => {
+      const from = t.indexOf('      var poseTransmission = {'), to = t.indexOf('      function sendTalk(');
+      assert(from > 0 && to > from, 'sendPose not found');
+      return t.slice(from, to);
+    };
+    const make = t => new Function('window', 'ak_wsState', 'ak_renderTrace', 'performance', 'isRuntimePlayable', 'buildPoseSnapshot', 'sendSocketMessage',
+      `${cut(t)}\nreturn { send: sendPose, correct: at => { if (window.akCombatDown && poseTransmission.pose) poseTransmission.pose = Object.assign({}, poseTransmission.pose, at); } };`);
+    const patched = engine.apply(byId.get('pose-send-key'), text);
+    assert(patched.applied, patched.note);
+    let clock = 0;
+    const win = {}, state = { connected: true, socket: {}, currentZoneId: 'a' };
+    const runs = [text, patched.text].map(t => {
+      const sent = [];
+      const api = make(t)(win, state, {}, { now: () => clock }, () => true, () => null, m => { sent.push(clock + ' ' + JSON.stringify(m)); return true; });
+      return { sent, api };
+    });
+    let seed = 20261222, downs = 0, back = 0;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    let pose = { sprite: 1, action: 0, posX: 0, posY: 0, posZ: 0, dir: 0, deckA: undefined }, corrected = null;
+    for (let i = 0; i < 60000; i++) {
+      clock += rnd() * 40;
+      if (rnd() < 0.004) { win.akCombatDown = !win.akCombatDown; if (win.akCombatDown) downs++; }
+      if (rnd() < 0.01) { corrected = { posX: Math.floor(rnd() * 4), posY: Math.floor(rnd() * 4), posZ: 0 }; for (const r of runs) r.api.correct(corrected); }
+      const k = rnd();
+      if (k < 0.15) pose = { ...pose, posX: Math.floor(rnd() * 4) };
+      else if (k < 0.2) pose = { ...pose, action: Math.floor(rnd() * 3) };
+      else if (k < 0.24 && corrected) { pose = { ...pose, ...corrected }; back++; }
+      else if (k < 0.242) state.socket = {};
+      else pose = { ...pose };
+      for (const r of runs) r.api.send(pose);
+    }
+    assert(downs > 50 && back > 500 && runs[0].sent.length > 1000, `the walk did not cover enough: down ${downs}, back ${back}, sent ${runs[0].sent.length}`);
+    assert(runs[0].sent.length === runs[1].sent.length, `${runs[0].sent.length} sends, patched ${runs[1].sent.length}`);
+    const at = runs[0].sent.findIndex((m, i) => m !== runs[1].sent[i]);
+    assert(at === -1, `send ${at}: ${runs[0].sent[at]} / patched ${runs[1].sent[at]}`);
   });
   return results;
 }
@@ -616,35 +671,12 @@ async function systemTests(mods) {
 function experimentalEquivalence(test) {
   const src = id => require(path.join(ROOT, id, 'patches.src.js'));
   // A small deterministic random source. It starts where the retired
-  // character-uploads test (the first one here) used to leave it, so the
-  // tests below see the same inputs as before (lake-mesh-memo's reuse count
-  // depends on them).
-  let seed = 3888443392;
+  // readback-copy test (the first one here until 17 Dec 2026; before it, the
+  // retired character-uploads test) used to leave it, so the tests below see
+  // the same inputs as before (lake-mesh-memo's reuse count depends on them).
+  let seed = 721088512;
   const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296; };
   const pick = list => list[Math.floor(rnd() * list.length)];
-
-  test('readback-copy: the copy writes exactly what the game\'s loop writes', () => {
-    const { COPY, GAME_LOOP } = src('readback-copy');
-    const mine = new Function(`${COPY}\nreturn asciiwrapsReadbackCopy;`)();
-    const game = new Function('read', 'rw', 'rh', 'w', 's0', 's1', 'dst', 'sunDst', 'invdDst', 'refl', GAME_LOOP);
-    for (let round = 0; round < 200; round++) {
-      const w = 1 + Math.floor(rnd() * 40), h = 1 + Math.floor(rnd() * 30);
-      const s0 = Math.floor(rnd() * w), s1 = Math.floor(rnd() * h);
-      const rw = 1 + Math.floor(rnd() * (w - s0)), rh = 1 + Math.floor(rnd() * (h - s1));
-      const read = new Uint32Array(rw * rh * 4).map(() => (rnd() * 4294967296) >>> 0);
-      const refl = rnd() < 0.3, hasSun = rnd() < 0.7, hasInvd = !refl && rnd() < 0.7;
-      const make = () => {
-        const base = new Uint32Array(w * h * 2).map(() => (rnd() * 4294967296) >>> 0);
-        return { dst: base, sun: hasSun ? new Uint8Array(w * h).fill(7) : null, invd: hasInvd ? new Uint32Array(w * h).fill(9) : null };
-      };
-      const a = make(), b = { dst: a.dst.slice(), sun: a.sun && a.sun.slice(), invd: a.invd && a.invd.slice() };
-      game(read, rw, rh, w, s0, s1, a.dst, a.sun, a.invd, refl);
-      mine(read, rw, rh, w, s0, s1, b.dst, b.sun && !refl ? b.sun : null, b.invd);
-      assert(a.dst.every((v, i) => v === b.dst[i]), 'samples differ');
-      if (a.sun) assert(a.sun.every((v, i) => v === b.sun[i]), 'sun bytes differ');
-      if (a.invd) assert(a.invd.every((v, i) => v === b.invd[i]), 'fog depth differs');
-    }
-  });
 
   test('lake-mesh-memo: a reused mesh pass leaves the engine\'s memory exactly as the pass itself would', () => {
     const { MEMO } = src('lake-mesh-memo');
@@ -738,391 +770,6 @@ function experimentalEquivalence(test) {
       if (verify) { assert(st.verified > 3000 && st.mismatches === 0, `verify: ${st.verified} compared, ${st.mismatches} differ`); assert(reused === 0, 'reused in verify mode'); }
       else { assert(reused > 3000 && reused === st.hits, `only ${reused} passes reused (${ran} ran)`); assert(m.memo.slots.length <= 4, 'more than four results kept'); }
     }
-  });
-
-  // lake-render-cache: its page script run here against a model of the engine.
-  // then() runs at once, so the whole load is synchronous in these tests.
-  // The engine build of 13 Dec 2026 (client build 4b156bd0c5b3); see the BUILD and A comments in page.js.
-  const LRC = { size: 988091, sha256: 'c0139aa16fc97f414da22be4d2328d90d53470faa3f46a28b1d6f3cb32708160', terrainCalls: [175128, 185110], narrowCall: 203493 };
-  const LA = { lake: 1370784, narrow: 1370785, needFull: 1370786, cellBox: 1370788, mask: 1370820, sunShading: 1269448, reflecting: 1368820, scissor: 211632, mainRenderer: 1369064 };
-  const lakeRenderCache = (opts = {}) => {
-    const now = value => value && typeof value.then === 'function' ? value : ({ then(f) { try { return now(f(value)); } catch (err) { return failed(err); } }, catch() { return this; } });
-    const failed = err => ({ then() { return this; }, catch(f) { return now(f(err)); } });
-    const unwrap = t => { let out; t.then(v => { out = v; }); return out; };
-    const code = fs.readFileSync(path.join(ROOT, 'lake-render-cache', 'page.js'), 'utf8');
-    const memory = opts.memory || new WebAssembly.Memory({ initial: 64 }), MALLOC0 = 3 << 20;
-    const u8 = () => new Uint8Array(memory.buffer), i32 = () => new Int32Array(memory.buffer);
-    let brk = MALLOC0;
-    const seen = { source: null, imports: null, hud: [], mesh: [], notes: [], timers: [] };
-    const model = opts.model || {};
-    const exportsObject = Object.assign({
-      memory,
-      awC: (p, q, n) => { const m = u8(); for (let i = 0; i < n; i++) if (m[p + i] !== m[q + i]) return m[p + i] - m[q + i]; return 0; },
-      P() {},
-      Q: n => { const at = brk; brk += (n + 15) & ~15; if (brk > memory.buffer.byteLength) return 0; return at; },
-    }, model.exports ? model.exports(memory) : { awT() {}, awU: () => 0 });
-    const hud = (...args) => { seen.hud.push(args); };
-    const mesh = frame => { seen.mesh.push(frame); return model.mesh ? model.mesh(frame, memory) : 0; };
-    const fakeWA = {
-      Memory: WebAssembly.Memory,
-      instantiate(source, imports) { seen.source = source; seen.imports = imports; return now({ instance: { exports: opts.noExports ? { memory } : exportsObject }, module: {} }); },
-    };
-    const window = { __asciilandsPerfOff: {}, Web_IsInGameReady: () => 1 };
-    if (opts.internals) window.__asciiwrapsLakeCacheTest = true;
-    const digest = opts.digest || (bytes => require('crypto').createHash('sha256').update(bytes).digest());
-    const sandbox = {
-      window, WebAssembly: fakeWA, ArrayBuffer, Uint8Array, Int32Array, Float32Array, Object, Map, String, Error, Math, Number, parseInt,
-      console: { info: text => seen.notes.push(String(text)) }, localStorage: { getItem: () => (opts.every ? String(opts.every) : null) },
-      crypto: { subtle: { digest: (_name, bytes) => now(new Uint8Array(digest(bytes)).buffer) } },
-      setInterval: fn => { seen.timers.push(fn); return seen.timers.length; }, clearInterval() {},
-    };
-    vm.runInNewContext(code, sandbox, { filename: 'lake-render-cache/page.js' });
-    const load = (bytes, imports = { a: { D: hud, l: mesh, k: () => 0 }, other: 1 }) => unwrap(fakeWA.instantiate(bytes, imports));
-    // A stand-in for the engine's bytes (the model's digest says it is the build): what the page script checks is there.
-    const loadModel = () => {
-      const synthetic = new Uint8Array(LRC.size);
-      synthetic.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 3, 3, 0xcc, 0x07, 0, 7, 3, 0x81, 0x02, 0, 10, 3, 0xcc, 0x07, 0]);
-      synthetic[23] = 0; // a custom section over the rest
-      const rest = LRC.size - 23 - 5; synthetic.set([0, (rest & 0x7f) | 0x80, ((rest >> 7) & 0x7f) | 0x80, ((rest >> 14) & 0x7f) | 0x80, (rest >> 21) & 0x7f], 23);
-      for (const at of LRC.terrainCalls) synthetic.set([0x10, 0x9d, 0x02], at);
-      synthetic.set([0x10, 0x94, 0x02], LRC.narrowCall);
-      load(synthetic);
-      seen.timers.forEach(f => f());
-    };
-    return { memory, u8, i32, seen, window, st: window.__asciiwrapsLakeCache, internals: window.__asciiwrapsLakeCacheTest, load, loadModel, hud, MALLOC0 };
-  };
-  const modelDigest = () => Buffer.from(LRC.sha256, 'hex');
-  const clientWasm = () => {
-    const dir = process.env.ASCIIWRAPS_CLIENT_DIR;
-    if (!dir) return null;
-    return [path.join(dir, 'index.wasm'), path.join(dir, '..', 'wasm', 'index.wasm'), path.join(dir, '..', 'index.wasm')].find(f => fs.existsSync(f)) || null;
-  };
-  const stubImports = bytes => { const a = {}; for (const im of WebAssembly.Module.imports(new WebAssembly.Module(bytes))) a[im.name] = () => 0; return { a }; };
-
-  test('lake-render-cache: another engine build is loaded exactly as the game sent it', () => {
-    for (const make of [() => new Uint8Array(1000), () => { const b = new Uint8Array(LRC.size); b[5] = 1; return b; }]) {
-      const m = lakeRenderCache(), bytes = make(), imports = { a: { D: m.hud, l: () => 0 } };
-      m.load(bytes, imports);
-      assert(m.seen.source === bytes && m.seen.imports === imports, 'the engine or its imports were changed');
-      assert(m.st.patched === false && /left as it is/.test(m.st.note) && m.seen.notes.length === 1, 'no note: ' + m.seen.notes.join('|'));
-    }
-    // The build it knows, but the mod cannot get what it needs from it: loaded again as the game sent it.
-    const file = clientWasm();
-    if (file) {
-      const m = lakeRenderCache({ noExports: true }), bytes = new Uint8Array(fs.readFileSync(file)), imports = { a: { D: m.hud, l: () => 0 } };
-      m.load(bytes, imports);
-      assert(m.seen.source === bytes && m.seen.imports === imports && m.st.patched === false, 'a failed change was not undone');
-    }
-  });
-
-  test('lake-render-cache: the changed engine is the game\'s engine but for three calls, one added function and four exports', () => {
-    const file = clientWasm();
-    if (!file) { results.skipped.push('lake-render-cache engine checks (no index.wasm beside ASCIIWRAPS_CLIENT_DIR)'); return; }
-    const m = lakeRenderCache(), bytes = new Uint8Array(fs.readFileSync(file));
-    assert(require('crypto').createHash('sha256').update(bytes).digest('hex') === LRC.sha256, 'index.wasm is another build than the mod was written for');
-    m.load(bytes);
-    const out = m.seen.source;
-    assert(out !== bytes && m.st.patched === true && m.st.note === 'applied', 'not applied: ' + m.st.note);
-    assert(WebAssembly.validate(out), 'the changed engine does not validate');
-    const before = new WebAssembly.Module(bytes), after = new WebAssembly.Module(out);
-    const names = mod => WebAssembly.Module.exports(mod).map(e => e.kind + ' ' + e.name);
-    assert(JSON.stringify(names(after)) === JSON.stringify([...names(before), 'function awT', 'function awC', 'function awU', 'function awN']), 'exports differ by more than the four added');
-    assert(JSON.stringify(WebAssembly.Module.imports(after)) === JSON.stringify(WebAssembly.Module.imports(before)), 'imports differ');
-    // Section by section: all the same, except one more function (type, body), four more exports, and in the
-    // code the three calls (two bytes each).
-    const sections = b => { const list = []; let p = 8; while (p < b.length) { const id = b[p++]; let size = 0, s = 0, x; do { x = b[p++]; size += (x & 0x7f) * 2 ** s; s += 7; } while (x & 0x80); list.push({ id, at: p, size }); p += size; } return list; };
-    const sa = sections(bytes), sb = sections(out);
-    assert(sa.map(s => s.id).join() === sb.map(s => s.id).join(), 'sections differ');
-    const calls = [...LRC.terrainCalls, LRC.narrowCall];
-    for (const [i, a] of sa.entries()) {
-      const b = sb[i], grown = { 3: 1, 7: 26, 10: null }[a.id];
-      if (grown === undefined) { assert(a.size === b.size && Buffer.compare(bytes.subarray(a.at, a.at + a.size), out.subarray(b.at, b.at + b.size)) === 0, 'section ' + a.id + ' differs'); continue; }
-      if (a.id !== 10) { assert(b.size === a.size + grown, 'section ' + a.id + ' grew by ' + (b.size - a.size)); continue; }
-      const differ = [];
-      for (let k = 2; k < a.size; k++) if (bytes[a.at + k] !== out[b.at + k]) differ.push(a.at + k);
-      assert(JSON.stringify(differ) === JSON.stringify(calls.flatMap(at => [at + 1, at + 2]).sort((x, y) => x - y)), 'code differs at ' + differ.slice(0, 12).join(','));
-      // The added function: 16 parameters in, the gate, then the render function with the same 16.
-      const added = [...out.subarray(b.at + a.size, b.at + b.size)];
-      assert(added[0] === added.length - 1 && added.slice(-4).join() === [0x10, 0x94, 0x02, 0x0b].join(), 'the added function does not end in call 276');
-    }
-    for (const at of LRC.terrainCalls) assert(bytes[at] === 0x10 && bytes[at + 1] === 0x9d && bytes[at + 2] === 0x02, 'not call 285 at ' + at);
-    assert(bytes[LRC.narrowCall] === 0x10 && bytes[LRC.narrowCall + 1] === 0x94 && bytes[LRC.narrowCall + 2] === 0x02, 'not call 276');
-    // The imports object the engine gets passes every other HUD call on unchanged.
-    assert(m.seen.imports.other === 1 && typeof m.seen.imports.a.k === 'function', 'other imports lost');
-    m.seen.imports.a.D(11, 22, 33, 44, 1); m.seen.imports.a.D(1, 5, 3, 129, 0); m.seen.imports.a.D(1, 5, 3, 131, 65535);
-    assert(JSON.stringify(m.seen.hud) === JSON.stringify([[11, 22, 33, 44, 1], [1, 5, 3, 129, 0], [1, 5, 3, 131, 65535]]), 'HUD calls not passed on');
-
-    // The real changed engine, run: the added function asks the gate (level bits, 131) and returns without
-    // rendering when the gate set the byte; the engine's memcmp compares.
-    const calledWith = [];
-    let mem = null;
-    const imports = stubImports(out);
-    imports.a.D = (a, b, c, d, e) => { calledWith.push([a, b, c, d, e]); if (d === 131) new Uint8Array(mem.buffer)[a] = 1; };
-    const e = new WebAssembly.Instance(after, imports).exports;
-    mem = Object.values(e).find(v => v instanceof WebAssembly.Memory);
-    e.awN(1, 2n, 3, 4, 1053, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
-    assert(JSON.stringify(calledWith) === JSON.stringify([[LA.needFull, 5, new Int32Array(new Float32Array([1053]).buffer)[0], 131, 0x7fffffff]]), 'gate call: ' + JSON.stringify(calledWith));
-    const top = mem.buffer.byteLength, bytes8 = new Uint8Array(mem.buffer);
-    bytes8.fill(7, top - 9000, top - 8000); bytes8.fill(7, top - 5000, top - 4000);
-    assert(e.awC(top - 9000, top - 5000, 1000) === 0, 'memcmp: equal blocks differ');
-    bytes8[top - 4500] = 9;
-    assert(e.awC(top - 9000, top - 5000, 1000) !== 0, 'memcmp: different blocks equal');
-  });
-
-  test('lake-render-cache: the map between two camera positions agrees with the engine\'s own screen-to-world function', () => {
-    const file = clientWasm();
-    if (!file) return;
-    const bytes = new Uint8Array(fs.readFileSync(file)), m = lakeRenderCache({ internals: true });
-    m.load(bytes);
-    const e = new WebAssembly.Instance(new WebAssembly.Module(m.seen.source), stubImports(m.seen.source)).exports;
-    const mem = Object.values(e).find(v => v instanceof WebAssembly.Memory), top = mem.buffer.byteLength, R = [top - 200000, top - 100000], scratch = top - 300000;
-    const T = m.internals, dv = new DataView(mem.buffer);
-    T.engine(e, mem, scratch);
-    // The fields the engine's function reads (perspective branch), filled with a camera of our own.
-    const camera = (r, c) => {
-      new Uint8Array(mem.buffer).fill(0, r, r + 12528); dv.setUint8(r + 12077, 1); dv.setInt32(r + 11808, c.gen, true);
-      const cs = Math.cos(c.yaw) * c.scale, sn = Math.sin(c.yaw) * c.scale;
-      dv.setFloat64(r + 11960, cs, true); dv.setFloat64(r + 11968, -sn, true); dv.setFloat64(r + 11976, sn * 0.5, true); dv.setFloat64(r + 11984, cs * 0.5, true);
-      dv.setFloat64(r + 12000, c.zx, true); dv.setFloat64(r + 12008, c.tx, true); dv.setFloat64(r + 12016, c.ty, true);
-      dv.setFloat32(r + 12240, c.px, true); dv.setFloat32(r + 12244, c.py, true); dv.setFloat32(r + 12252, c.ox, true); dv.setFloat32(r + 12256, c.oy, true);
-      dv.setFloat32(r + 12264, 386, true); dv.setFloat32(r + 12268, 205, true);
-    };
-    const un = (r, x, y, z) => { const p = scratch + 800; dv.setInt32(p, x, true); dv.setInt32(p + 4, y, true); dv.setInt32(p + 8, z, true); return e.awU(r, p, p + 16) ? [dv.getFloat32(p + 16, true), dv.getFloat32(p + 20, true)] : null; };
-    let tried = 0, worst = 0, mapped = 0;
-    for (let round = 0; round < 150; round++) {
-      const a = { gen: round * 2 + 1, yaw: rnd() * 6.28, scale: 1 + rnd() * 3, zx: rnd() * 0.2, tx: rnd() * 2000 - 1000, ty: rnd() * 2000 - 1000, px: (rnd() - 0.5) * 0.002, py: (rnd() - 0.5) * 0.002, ox: rnd() * 400, oy: rnd() * 300 };
-      const b = Object.assign({}, a, { gen: round * 2 + 2, tx: a.tx + (rnd() - 0.5) * 12, ty: a.ty + (rnd() - 0.5) * 12, ox: a.ox + (rnd() - 0.5) * 4, oy: a.oy + (rnd() - 0.5) * 4 });
-      camera(R[0], a); camera(R[1], b);
-      const z = 1053, box = [40 + Math.floor(rnd() * 60), 30 + Math.floor(rnd() * 40), 200 + Math.floor(rnd() * 150), 120 + Math.floor(rnd() * 70)];
-      const then = T.planeMap(R[0], box, z), nowMap = T.planeMap(R[1], box, z);
-      if (!then || !nowMap) continue;
-      const map = T.motionMap(nowMap, then, box);
-      if (typeof map === 'string') continue;
-      mapped++;
-      for (let k = 0; k < 20; k++) {
-        const x = box[0] + Math.floor(rnd() * (box[2] - box[0])), y = box[1] + Math.floor(rnd() * (box[3] - box[1])), wb = un(R[1], x, y, z);
-        if (!wb) continue;
-        const [u, v] = T.apply(map.h, x - map.nowCx, y - map.nowCy), px = u + map.thenCx, py = v + map.thenCy, rx = Math.round(px), ry = Math.round(py);
-        const wa = un(R[0], rx, ry, z), wa1 = un(R[0], rx + 1, ry, z), wa2 = un(R[0], rx, ry + 1, z);
-        if (!wa || !wa1 || !wa2) continue;
-        // The world point at the mapped (fractional) cell of the old camera, from the engine's answers around it,
-        // against the world point of the cell under the new camera: the same point of the lake plane.
-        const fx = px - rx, fy = py - ry, at = [wa[0] + (wa1[0] - wa[0]) * fx + (wa2[0] - wa[0]) * fy, wa[1] + (wa1[1] - wa[1]) * fx + (wa2[1] - wa[1]) * fy];
-        const cell = Math.min(Math.hypot(wa1[0] - wa[0], wa1[1] - wa[1]), Math.hypot(wa2[0] - wa[0], wa2[1] - wa[1]));
-        tried++; worst = Math.max(worst, Math.hypot(at[0] - wb[0], at[1] - wb[1]) / cell);
-      }
-    }
-    assert(mapped > 60 && tried > 1000, `only ${mapped} camera pairs mapped, ${tried} points`);
-    assert(worst < 0.05, `the map is off by up to ${worst.toFixed(3)} cells`);
-  });
-
-  // A model of the engine's lake render, for the two tests below. The lake plane carries a pattern (squares of
-  // PATTERN world units); the camera looks at it with a mild perspective and moves. Samples are W x H, cells
-  // (W - 4) / 2 x (H - 4) / 2; a cell coordinate c is the sample coordinate 2c + 2, as in the engine.
-  const lakeModel = () => {
-    const W = 132, H = 100, CW = (W - 4) / 2, CH = (H - 4) / 2, PATTERN = 24, R_MAIN = 1 << 21, R = R_MAIN + 65536, SAMPLES = R + 100000, SUN = SAMPLES + 200000, INVD = SUN + 100000, FRAME = INVD + 100000, MASK = FRAME + 4096, STACK = 1 << 20, TERRAIN = 5000;
-    const cam = { x: 500, y: 300, q: 0.002 }, counts = { terrain: 0, mesh: 0 };
-    // z: height; what stands higher is nearer the camera and moves more when the camera does.
-    const DOCK_UP = 200, bits = v => new Int32Array(new Float32Array([v]).buffer)[0];
-    const world = (cx, cy, z = state.level) => { const k = 1 / (1 + cam.q * cy + 0.002 * (z - state.level)); return [cam.x + cx * k, cam.y + cy * 1.5 * k]; };
-    const pattern = (wx, wy, salt) => (Math.imul((Math.floor(wx / PATTERN) * 73856093) ^ (Math.floor(wy / PATTERN) * 19349663) ^ salt, 2654435761) >>> 0);
-    const state = { level: 1053, generation: 1, narrow: 1, lakeOn: 1, sun: 0, key: new Uint8Array(208), box: [6, 5, CW - 6, CH - 5], scissor: [4, 4, W - 4, H - 4], dock: [520, 330, 560, 350], stamp: 0 };
-    const exportsFor = memory => ({
-      awU(renderer, p, out) { const w = new Int32Array(memory.buffer), f = new Float32Array(memory.buffer), [x, y] = world(w[p >> 2], w[(p + 4) >> 2], w[(p + 8) >> 2]); f[out >> 2] = x; f[(out + 4) >> 2] = y; return 1; },
-      awT(a, b, c, d, r) {
-        counts.terrain++;
-        const w = new Int32Array(memory.buffer), m = new Uint8Array(memory.buffer), refl = m[LA.reflecting] === 1, s = [w[LA.scissor >> 2], w[(LA.scissor + 4) >> 2], w[(LA.scissor + 8) >> 2], w[(LA.scissor + 12) >> 2]];
-        for (let y = s[1]; y < s[3]; y++) for (let x = s[0]; x < s[2]; x++) {
-          const [wx, wy] = world((x + 0.5 - 2) / 2, (y + 0.5 - 2) / 2), at = (SAMPLES >> 2) + (y * W + x) * 2;
-          if (!refl) { w[at] = (pattern(wx, wy, 1) & 0xffff) | (state.generation << 16 & 0xff0000); w[at + 1] = bits(state.level); }
-          else if (pattern(wx, wy, 2) % 3 === 0) w[at] ^= 0x4000;
-        }
-      },
-    });
-    // The GPU mesh pass: a deck DOCK_UP above the lake (mesh samples: bit 27 set, 15-bit colour, their height),
-    // the sun byte, the fog depth.
-    const mesh = (frame, memory) => {
-      counts.mesh++;
-      const w = new Int32Array(memory.buffer), m = new Uint8Array(memory.buffer), f = frame >> 2, refl = w[f + 4] !== 0, s = [w[f + 8], w[f + 9], w[f + 10], w[f + 11]];
-      for (let y = s[1]; y < s[3]; y++) for (let x = s[0]; x < s[2]; x++) {
-        const [wx, wy] = world((x + 0.5 - 2) / 2, (y + 0.5 - 2) / 2, state.level + DOCK_UP), at = (SAMPLES >> 2) + (y * W + x) * 2;
-        const inside = wx >= state.dock[0] && wx < state.dock[2] && wy >= state.dock[1] && wy < state.dock[3];
-        if (refl) { if (inside) w[at] ^= 0x200; continue; }
-        if (inside) { w[at] = (0x09 << 24) | (pattern(wx, wy, 3) & 0x7fff); w[at + 1] = bits(state.level + DOCK_UP); m[SUN + y * W + x] = 200; w[(INVD >> 2) + y * W + x] = 0x3f000000 + (pattern(wx, wy, 4) & 0xff); }
-      }
-      return 1;
-    };
-    // One frame of the engine's lake loop for one lake: [gate, narrow render,] maybe a full render.
-    // imports: the D and l the engine got (or the model's own, for the plain run).
-    const frame = (memory, D, l, plain) => {
-      const m = new Uint8Array(memory.buffer), w = new Int32Array(memory.buffer), f32 = new Float32Array(memory.buffer);
-      const render = narrow => {
-        const c = STACK + 4096, r = R;
-        w[LA.mainRenderer >> 2] = R_MAIN; w[R_MAIN >> 2] = R;
-        w[(r + 11812) >> 2] = W; w[(r + 11816) >> 2] = H; w[(r + 11820) >> 2] = SAMPLES; f32[(r + 12056) >> 2] = state.level;
-        m.fill(0, c, c + 736); m.set(state.key, c + 528); w[(c + 528 + 8) >> 2] = state.generation; f32[(c + 528 + 128) >> 2] = state.level;
-        new Float64Array(memory.buffer, c + 528 + 24, 3).set([cam.x, cam.y, cam.q]);
-        new Float64Array(memory.buffer, c, 2).set([cam.x, cam.y]);
-        const s = narrow ? state.scissor : [0, 0, W, H];
-        w.set(s, LA.scissor >> 2); w.set(state.box, LA.cellBox >> 2); w[LA.mask >> 2] = MASK;
-        m[LA.lake] = state.lakeOn; m[LA.narrow] = narrow ? 1 : 0; m[LA.sunShading] = state.sun; m[LA.reflecting] = 0;
-        for (let i = 0; i < W * H; i++) { w[(SAMPLES >> 2) + i * 2] = 0; w[(SAMPLES >> 2) + i * 2 + 1] = 0x7f7fffff; m[SUN + i] = 0; w[(INVD >> 2) + i] = 0; }
-        D(TERRAIN, 5, c, 129, r);
-        const fr = FRAME >> 2;
-        w.fill(0, fr, fr + 32); w[fr] = W; w[fr + 1] = H; w[fr + 2] = SAMPLES; w[fr + 3] = SUN; w[fr + 4] = 0; w.set(s, fr + 8); w[fr + 29] = INVD; w[fr + 13] = state.stamp;
-        l(FRAME);
-        m[LA.reflecting] = 1;
-        D(TERRAIN, 5, c, 129, r);
-        w[fr + 4] = 1; w[fr + 29] = 0;
-        l(FRAME);
-        m[LA.reflecting] = 0;
-      };
-      for (let cy = 0; cy < CH; cy++) for (let cx = 0; cx < CW; cx++) m[MASK + cy * CW + cx] = cx >= state.box[0] && cx < state.box[2] && cy >= state.box[1] && cy < state.box[3] ? 1 : 0;
-      if (state.narrow) {
-        m[LA.needFull] = 0;
-        if (plain) render(true); else { D(LA.needFull, 5, new Int32Array(new Float32Array([state.level]).buffer)[0], 131, 0x7fffffff); if (!m[LA.needFull]) render(true); }
-        if (state.reflections || m[LA.needFull]) { m[LA.needFull] = 0; render(false); }
-      } else render(false);
-      D(4, 5, 6, 7, 1);   // the HUD's own call
-    };
-    const samples = memory => new Int32Array(memory.buffer, SAMPLES, W * H * 2).slice();
-    // Whether two states of the memory show the same: everything alike, except that outside the lake's cells the
-    // samples (and their sun bytes and fog depth) may differ, and so may the scissor and the narrow flag (a full
-    // render where the engine's own frame had a narrow one covers more, and shows the same in the lake).
-    const shows = (got, want, limit) => {
-      const skip = [[LA.scissor, LA.scissor + 16], [LA.narrow, LA.narrow + 1], [FRAME + 32, FRAME + 48], [SAMPLES, SAMPLES + W * H * 8], [SUN, SUN + W * H], [INVD, INVD + W * H * 4]].sort((a, b) => a[0] - b[0]);
-      let i = 0;
-      for (const [from, to] of [...skip, [limit, limit]]) { for (; i < from; i++) if (got[i] !== want[i]) return 'memory differs at ' + i; i = to; }
-      const g32 = new Int32Array(got.buffer, 0, limit >> 2), w32 = new Int32Array(want.buffer, 0, limit >> 2);
-      for (let cy = state.box[1]; cy < state.box[3]; cy++) for (let cx = state.box[0]; cx < state.box[2]; cx++) for (let k = 0; k < 4; k++) {
-        const at = (cy * 2 + 2 + (k >> 1)) * W + cx * 2 + 2 + (k & 1);
-        if (g32[(SAMPLES >> 2) + at * 2] !== w32[(SAMPLES >> 2) + at * 2] || g32[(SAMPLES >> 2) + at * 2 + 1] !== w32[(SAMPLES >> 2) + at * 2 + 1]) return 'a lake sample differs: ' + at;
-        if (got[SUN + at] !== want[SUN + at] || g32[(INVD >> 2) + at] !== w32[(INVD >> 2) + at]) return 'the sun byte or fog depth of a lake sample differs: ' + at;
-      }
-      return '';
-    };
-    return { W, H, CW, CH, cam, state, counts, exportsFor, mesh, frame, samples, shows, SAMPLES, SUN, INVD };
-  };
-
-  test('lake-render-cache: camera still, an answered terrain query leaves the engine\'s memory exactly as the query itself would', () => {
-    for (const mode of ['reuse', 'verify', 'off']) {
-      const L = lakeModel(), m = lakeRenderCache({ digest: modelDigest, model: { exports: L.exportsFor, mesh: L.mesh } });
-      m.loadModel();
-      assert(m.st.patched, 'not applied: ' + m.st.note);
-      if (mode === 'verify') m.st.verify = true;
-      if (mode === 'off') m.window.__asciilandsPerfOff.lakeRenderCache = true;
-      const plain = { D: (a, b, c, d, r) => { if (r > 65535 && d === 129) L.exportsFor(m.memory).awT(a, b, c, d, r); }, l: f => L.mesh(f, m.memory) };
-      const D = m.seen.imports.a.D, l = m.seen.imports.a.l, S = L.state;
-      let answered = 0, hud = 0, changed = false;   // never two changes in a row: the frame after a change is a still one
-      for (let f = 0; f < 500; f++) {
-        // Nothing moves; now and then something a query reads changes.
-        const p = changed ? 1 : rnd();
-        changed = p < 0.09;
-        if (p < 0.02) S.key[Math.floor(rnd() * 8) + 16] ^= 1 << Math.floor(rnd() * 8);
-        else if (p < 0.03) S.generation++;
-        else if (p < 0.05) S.dock[0] += 1;                       // something moved in the lake view (the reflection's samples differ)
-        else if (p < 0.06) S.sun = S.sun ? 0 : 1;
-        else if (p < 0.07) S.lakeOn = S.lakeOn ? 0 : 1;
-        else if (p < 0.08) S.narrow = S.narrow ? 0 : 1;
-        else if (p < 0.09) S.reflections = !S.reflections;
-        const before = m.u8().slice(0, m.MALLOC0);
-        L.frame(m.memory, plain.D, plain.l, true);
-        const want = m.u8().slice(0, m.MALLOC0);
-        m.u8().set(before);
-        const t0 = L.counts.terrain, h0 = m.seen.hud.length;
-        L.frame(m.memory, D, l, false);
-        // (After reflections in the lake the gate skips narrow renders for a while: the full one shows the same.)
-        const differs = L.shows(m.u8().slice(0, m.MALLOC0), want, m.MALLOC0);
-        if (differs) throw new Error(`${mode}: frame ${f}: ${differs}`);
-        const made = L.counts.terrain - t0;
-        answered += made < 2 ? 1 : 0;
-        hud += m.seen.hud.length - h0;
-        if (mode === 'off') assert(m.st.hits === 0 && m.st.narrowSkipped === 0, 'worked while off');
-      }
-      assert(hud === 500, 'HUD calls lost');
-      // (Only the rare frame that is both right after a change and the gate's narrow retry is put together from the last one.)
-      assert(m.st.reused < 10, 'approximated with a still camera: ' + m.st.reused);
-      if (mode === 'reuse') assert(m.st.hits > 100 && m.st.mismatches === 0, `only ${m.st.hits} queries answered`);
-      if (mode === 'verify') assert(m.st.verified > 100 && m.st.mismatches === 0 && m.st.hits === 0, `verify: ${m.st.verified} compared, ${m.st.mismatches} differ`);
-      void answered;
-    }
-  });
-
-  test('lake-render-cache: camera moving, every second lake render is put together from the last one, and follows the camera', () => {
-    const run = (opts = {}) => {
-      const L = lakeModel(), m = lakeRenderCache({ digest: modelDigest, model: { exports: L.exportsFor, mesh: L.mesh }, every: opts.every });
-      m.loadModel();
-      if (opts.off) m.window.__asciilandsPerfOff.lakeMotion = true;
-      if (opts.measure) m.st.measure = true;
-      Object.assign(L.state, opts.state || {});
-      const plain = { D: (a, b, c, d, r) => { if (r > 65535 && d === 129) L.exportsFor(m.memory).awT(a, b, c, d, r); }, l: f => L.mesh(f, m.memory) };
-      const D = m.seen.imports.a.D, l = m.seen.imports.a.l, out = { approx: 0, real: 0, share: [], stale: [], deck: [], exact: 0, L, m };
-      const inLake = (x, y) => { const cx = (x - 2) >> 1, cy = (y - 2) >> 1; return cx >= L.state.box[0] && cx < L.state.box[2] && cy >= L.state.box[1] && cy < L.state.box[3]; };
-      let last = null;
-      for (let f = 0; f < (opts.frames || 60); f++) {
-        // The camera walks: about 1.5 cells a frame, with a jump where asked.
-        L.cam.x += 1.3; L.cam.y += 0.9;
-        if (opts.jumpAt === f) { L.cam.x += 400; L.cam.y -= 200; }
-        if (opts.still && f >= opts.still) { L.cam.x -= 1.3; L.cam.y -= 0.9; }
-        const before = m.u8().slice(0, m.MALLOC0);
-        L.frame(m.memory, plain.D, plain.l, true);
-        const want = L.samples(m.memory), wantAll = m.u8().slice(0, m.MALLOC0);
-        m.u8().set(before);
-        const t0 = L.counts.terrain, g0 = L.counts.mesh;
-        L.frame(m.memory, D, l, false);
-        const got = L.samples(m.memory), approximated = L.counts.terrain === t0 && L.counts.mesh === g0;
-        const differ = (a, b) => { let n = 0, d = 0; for (let y = 0; y < L.H; y++) for (let x = 0; x < L.W; x++) if (inLake(x, y)) { n++; if (a[(y * L.W + x) * 2] !== b[(y * L.W + x) * 2]) d++; } return d / n; };
-        if (approximated) {
-          out.approx++; out.share.push(differ(got, want));
-          // The deck's own samples (it stands above the plane, so it moves by more than the water does).
-          { let n = 0, d = 0; for (let i = 0; i < L.W * L.H; i++) if ((want[i * 2] >>> 24) & 8) { n++; if (got[i * 2] !== want[i * 2]) d++; } if (n > 200) out.deck.push(d / n); }
-          if (last) out.stale.push(differ(last, want));   // what leaving the old samples where they were would give
-        } else {
-          out.real++;
-          if (!L.shows(m.u8().slice(0, m.MALLOC0), wantAll, m.MALLOC0)) out.exact++;
-          last = got;
-        }
-        out.lastApproximated = approximated;
-        if (opts.each) opts.each(f, approximated, out);
-      }
-      return out;
-    };
-    const mean = list => list.reduce((a, b) => a + b, 0) / (list.length || 1);
-    // Default: one real render in two.
-    const a = run();
-    assert(a.deck.length > 20 && mean(a.deck) < 0.12, `the deck above the water differs in ${(mean(a.deck) * 100).toFixed(1)}% of its samples`);
-    assert(a.approx >= 28 && a.approx <= 30 && a.real >= 30, `approximated ${a.approx} of 60 frames`);
-    assert(a.exact === a.real, 'a real render differs from the engine\'s own');
-    assert(a.m.st.reused === a.approx, 'counter: ' + a.m.st.reused);
-    // The pattern's squares are 24 world units, a sample about half a unit: only samples at the squares' and the
-    // dock's edges can land on the other side (the nearest kept sample is up to half a sample off).
-    assert(mean(a.share) < 0.05 && Math.max(...a.share) < 0.09, `approximation differs in ${(mean(a.share) * 100).toFixed(1)}% of the lake's samples (worst ${(Math.max(...a.share) * 100).toFixed(1)}%)`);
-    assert(mean(a.stale) > mean(a.share) * 2.5, `following the camera gains too little: ${(mean(a.stale) * 100).toFixed(1)}% without, ${(mean(a.share) * 100).toFixed(1)}% with`);
-    // every = 3: two in three; every = 1 and the off key: none.
-    const three = run({ every: 3 });
-    assert(three.approx >= 38 && three.approx <= 40, `every 3: ${three.approx} of 60`);
-    assert(mean(three.share) < 0.07, `every 3 differs in ${(mean(three.share) * 100).toFixed(1)}%`);
-    for (const none of [run({ every: 1 }), run({ off: true })]) assert(none.approx === 0 && none.exact === none.real && none.real === 60, 'approximated while it should not');
-    // A jump: that frame is rendered for real, whatever its turn.
-    for (const jumpAt of [20, 21]) run({ jumpAt, each: (f, approximated) => { if (f === jumpAt) assert(!approximated, 'approximated across a jump'); } });
-    // New terrain (its generation) and another level: real.
-    const gen = run({ each: (f, approximated, o) => { if (f === 29 || f === 30) o.L.state.generation++; if (f === 30 || f === 31) assert(!approximated, 'approximated across a terrain change'); } });
-    assert(gen.approx > 20, 'stopped approximating');
-    // Standing still again: the first still frame is real and exact, and so is every one after.
-    run({ still: 30, each: (f, approximated) => { if (f > 30) assert(!approximated, 'approximated while still'); } });
-    // The engine's full render after a narrow one (reflections in the lake): the narrow one is skipped once the
-    // last frame ended in full, and the picture is still the full render's.
-    const refl = run({ state: { reflections: true } });
-    assert(refl.m.st.narrowSkipped >= 50, `only ${refl.m.st.narrowSkipped} narrow renders skipped`);
-    assert(refl.exact === refl.real && refl.approx >= 25, `with reflections: ${refl.approx} approximated, ${refl.exact}/${refl.real} exact`);
-    assert(mean(refl.share) < 0.05, `with reflections differs in ${(mean(refl.share) * 100).toFixed(1)}%`);
-    // Measure mode: nothing is approximated, every frame is the engine's own, and the drift is reported.
-    const q = run({ measure: true });
-    assert(q.approx === 0 && q.exact === 60, `measure mode showed ${q.approx} approximated frames, ${q.exact} exact`);
-    const d = q.m.st.drift, report = q.m.st.driftReport();
-    assert(d.frames >= 27 && d.cells > 10000 && d.samples === d.cells * 4, `drift: ${JSON.stringify(d)}`);
-    assert(report.samplesDiffer > 0 && report.samplesDiffer < 0.06 && report.cellsDiffer >= report.samplesDiffer && report.cellsDiffer < 0.15, `drift report: ${JSON.stringify(report)}`);
-    assert(d.colourSamples > 0 && report.meanColourError >= 0 && report.meanColourError < 40 && d.heightSamples > 0 && report.meanHeightError < 8 && report.cellsNoticeable <= report.cellsDiffer, `drift report: ${JSON.stringify(report)}`);
   });
 
   test('combat-calls: the engine\'s collider list is the same as with a rebuild every frame, and is rebuilt only on a change', () => {

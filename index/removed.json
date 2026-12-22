@@ -1,6 +1,37 @@
 {
   "format": 1,
   "kind": "removed",
-  "sequence": 1,
-  "removed": []
+  "sequence": 7,
+  "removed": [
+    {
+      "id": "lake-render-cache",
+      "reason": "No longer needed: it only worked with an older version of the game and has done nothing since.",
+      "date": "2026-12-22"
+    },
+    {
+      "id": "readback-copy",
+      "reason": "No longer needed: the game now has its own setting for this.",
+      "date": "2026-12-22"
+    },
+    {
+      "id": "character-uploads",
+      "reason": "No longer needed: the game now does this itself.",
+      "date": "2026-12-22"
+    },
+    {
+      "id": "discovery-sync",
+      "reason": "No longer needed: the game now does this itself.",
+      "date": "2026-12-22"
+    },
+    {
+      "id": "lazy-state",
+      "reason": "No longer needed: the game now does this itself.",
+      "date": "2026-12-22"
+    },
+    {
+      "id": "structure-updates",
+      "reason": "No longer needed: the game now does this itself.",
+      "date": "2026-12-22"
+    }
+  ]
 }

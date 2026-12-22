@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "place-notes",
+  "name": "Place notes",
+  "version": "1.0.0",
+  "author": "you",
+  "description": "Write short notes and keep them with the place where you wrote them.",
+  "main": "mod.js"
+}

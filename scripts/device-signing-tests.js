@@ -69,7 +69,7 @@ function makeMod(dir, id, { privateKey = null, page = false, network = ['https:/
   fs.mkdirSync(dir, { recursive: true });
   const manifest = {
     format: 2, id, name: 'Mod ' + id, version, author: 'tester', type: 'Utility', description: 'A test.',
-    main: 'mod.js', network, ...(page ? { page: 'page.js' } : {}),
+    main: 'mod.js', network, ...(page ? { page: 'page.js', pageOff: 'window.__t = 0;' } : {}),
   };
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   fs.writeFileSync(path.join(dir, 'mod.js'), 'asciiwraps.state.get();\n');
@@ -228,8 +228,11 @@ async function tests() {
     makeMod(path.join(modsDir, 'loose-mod'), 'loose-mod', { network: [] });
     const frame = { url: 'https://asciilands.io/play/' };
     const contents = { isDestroyed: () => false, mainFrame: frame, send() {}, id: 1 };
+    const injections = new Map();   // as mods.js: what a call of updateInjection finds
+    const updates = [];
     const modsApi = {
-      allocateWorld: (() => { let n = 1400; return () => n++; })(), addInjection() {}, updateInjection() {},
+      allocateWorld: (() => { let n = 1400; return () => n++; })(), addInjection(spec) { injections.set(spec.id, spec); },
+      updateInjection(id) { const s = injections.get(id); if (s) updates.push({ id, on: s.enabled(), stop: s.stopMain ? s.stopMain() : null }); },
       setGameMods() {}, setStateFeed() {}, gameModsChanged() {}, isGamePage: url => /asciilands\.io\/play/.test(url),
       themeState: () => ({ active: null }),
     };
@@ -348,8 +351,20 @@ async function tests() {
       await scriptmods.storage.set('dev-mod', 'b', '"x"');
       scriptmods.storage.flush();
       assert(fs.existsSync(scriptmods.storage.fileOf('dev-mod')), 'setup');
+      updates.length = 0;
       await scriptmods.removeForIndex('dev-mod');
       assert(!fs.existsSync(scriptmods.storage.fileOf('dev-mod')), 'the data is still there after the index removed the mod');
+    });
+    await test('a running mod that is deleted stops at once: its page code is off and its stop code is at hand', async () => {
+      const stopped = id => updates.find(u => u.id === 'gamemod:' + id && !u.on && /window\.__t = 0;/.test(u.stop || ''));
+      assert(stopped('dev-mod'), 'removed by the index: ' + JSON.stringify(updates));
+      makeMod(path.join(modsDir, 'dev-mod'), 'dev-mod', { privateKey: deviceKey(), page: true });
+      scriptmods.setDeveloperMode(true);
+      dialogAnswer = 0;
+      assert((await scriptmods.setEnabled('dev-mod', true, { confirm: true })).ok && scriptmods.gameCodeRuns('dev-mod'), 'setup');
+      updates.length = 0;
+      assert((await scriptmods.remove('dev-mod')).ok, 'not removed');
+      assert(stopped('dev-mod'), 'deleted by the player: ' + JSON.stringify(updates));
     });
   } finally {
     console.warn = origWarn; console.log = origLog;
@@ -453,23 +468,23 @@ async function tests() {
     const page = fakePage();
     const api = startPrelude(page, null);
     let s = api.state.get();
-    for (const k of ['inWorld', 'region', 'x', 'y', 'theme', 'worldTime', 'dayPeriod', 'camera', 'indoors', 'menuOpen', 'viewport']) assert(k in s, 'no ' + k);
-    assert(s.worldTime === null && s.dayPeriod === null && s.camera === null && s.indoors === false && s.menuOpen === false, JSON.stringify(s));
+    for (const k of ['inWorld', 'region', 'x', 'y', 'realm', 'theme', 'worldTime', 'dayPeriod', 'camera', 'indoors', 'menuOpen', 'viewport']) assert(k in s, 'no ' + k);
+    assert(s.worldTime === null && s.dayPeriod === null && s.camera === null && s.realm === null && s.indoors === false && s.menuOpen === false, JSON.stringify(s));
     assert(s.viewport.width === 1280 && s.viewport.height === 720, 'viewport');
     page.nodes.set('zone-clock', { hidden: false, textContent: '☼ 14:05', title: 'Day, world time' });
-    page.attrs.set('data-asciiwraps-view', JSON.stringify({ camera: 'telescope', indoors: true }));
-    page.attrs.set('data-position-readout', JSON.stringify({ zone: 'explore-p19-m12', x: 3, y: -4 }));
+    page.attrs.set('data-asciiwraps-view', JSON.stringify({ camera: 'telescope', indoors: true, realm: 'eu' }));
+    page.attrs.set('data-position-readout', JSON.stringify({ zone: 'explore-p20-m11', x: 3, y: -4 }));
     page.bodyClasses.add('game-menu-open');
     page.g.innerWidth = 800;
     s = api.state.get();
     assert(s.worldTime === '14:05' && s.dayPeriod === 'Day', 'clock: ' + s.worldTime + ' ' + s.dayPeriod);
-    assert(s.camera === 'telescope' && s.indoors === true && s.menuOpen === true && s.viewport.width === 800, JSON.stringify(s));
-    assert(s.inWorld && s.region === 'explore-p19-m12' && s.x === 3, 'position');
+    assert(s.camera === 'telescope' && s.realm === 'eu' && s.indoors === true && s.menuOpen === true && s.viewport.width === 800, JSON.stringify(s));
+    assert(s.inWorld && s.region === 'explore-p20-m11' && s.x === 3, 'position');
     assert(Object.isFrozen(s) && Object.isFrozen(s.viewport), 'not frozen');
-    page.attrs.set('data-asciiwraps-view', JSON.stringify({ camera: 'hacked', indoors: 'yes' }));
+    page.attrs.set('data-asciiwraps-view', JSON.stringify({ camera: 'hacked', indoors: 'yes', realm: 'xx' }));
     page.nodes.get('zone-clock').hidden = true;
     s = api.state.get();
-    assert(s.camera === null && s.indoors === false && s.worldTime === null, 'bad values are not dropped');
+    assert(s.camera === null && s.realm === null && s.indoors === false && s.worldTime === null, 'bad values are not dropped');
   });
   await test('the page reader writes the camera view and the interior view', async () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'position-reader.js'), 'utf8');
@@ -484,11 +499,12 @@ async function tests() {
     const ctx = vm.createContext(page.g);
     vm.runInContext(source, ctx);
     const view = () => JSON.parse(page.attrs.get('data-asciiwraps-view'));
-    assert(view().camera === 'play' && view().indoors === false, JSON.stringify(view()));
+    assert(view().camera === 'play' && view().indoors === false && view().realm === null, JSON.stringify(view()));
+    page.g.BROWSERLANDS_RUNTIME = { realm: 'na' };
     page.g.akCameraInspect = true;
     mask.hidden = false;
     page.g.__positionReader.start();
-    assert(view().camera === 'telescope', 'telescope: ' + JSON.stringify(view()));
+    assert(view().camera === 'telescope' && view().realm === 'na', 'telescope: ' + JSON.stringify(view()));
     mask.hidden = true;
     page.g.BrowserlandsInterior = { state: () => ({ active: true }) };
     page.g.__positionReader.start();

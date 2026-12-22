@@ -84,7 +84,9 @@
      confirmInstall(parent, plan)          -> Promise<boolean>
      approvalDialog(parent, id)            -> Promise<boolean>
    and for main.js, preload and the broker: preloadArgument(), runnable(id), storageCall(id, op, key, json),
-   anyRunning(), themeChanged(), installablePath(p); for mods.js:
+   anyRunning(), themeChanged(), installablePath(p); for share links
+   (share-receive.js): shareTarget(id), shareFor(id), shareHandler(id),
+   runsInGame(id); for mods.js:
    activePatches(), perfOffKeys(). */
 const { app, dialog } = require('electron');
 const fs = require('fs');
@@ -261,17 +263,23 @@ function syntaxProblem(info) {
   }
   return (m.worker && asScript(info.scripts[m.worker].toString('utf8'), m.worker))
     || (m.page && asScript(info.scripts[m.page].toString('utf8'), m.page))
+    || (m.share && m.share.handler && asScript(info.scripts[m.share.handler].toString('utf8'), m.share.handler))
     || (m.pageOff && asScript(m.pageOff, 'pageOff'))
     || null;
 }
 
+// What seedBuiltins has just read and checked in the mods folder (official
+// signature): init() uses it instead of reading far-terrain's 967 data files
+// a second time at every start (some 0.4 to 0.6 s). Emptied by init().
+const justRead = new Map();         // id -> format.readFolder's result
 // Reads one installed mod's folder and checks it (signature included).
 function readInstalled(id) {
   const dir = path.join(modsRoot, id);
-  let info = null;
+  let info = justRead.get(id) || null;
+  justRead.delete(id);
   let problem = null;
   try {
-    info = format.readFolder(dir, trustedKeys(), { deviceKeys: deviceKeys() });
+    info = info || format.readFolder(dir, trustedKeys(), { deviceKeys: deviceKeys() });
     if (info.manifest.id !== id) problem = `Its manifest says id "${info.manifest.id}", but it is installed as "${id}".`;
     else if (info.signed && !info.verified) problem = 'Its signature does not match: it was changed after it was signed, or signed with another key.';
     else if (info.signer === 'device' && !developerMode) problem = DEVICE_OFF[0].toUpperCase() + DEVICE_OFF.slice(1) + '.';
@@ -400,11 +408,13 @@ function scriptsFor(id) {
   const rec = installed.get(id);
   if (!rec || !rec.info || !rec.info.manifest.main) return null;
   const { info } = rec;
-  const cacheKey = info.hash + (info.verified ? ':signed' : '');
+  const cacheKey = info.hash + (info.verified ? ':signed:' + signerOf(info) : '');
   if (!builtCache.has(cacheKey)) {
     const m = info.manifest;
     builtCache.set(cacheKey, runtime.build({
       id, name: m.name, signed: info.verified,
+      // asciiwraps.share works only for an official mod that declares it (the broker checks again).
+      share: !!m.share && signerOf(info) === 'official',
       main: info.scripts[m.main].toString('utf8'),
       worker: m.worker ? info.scripts[m.worker].toString('utf8') : null,
     }));
@@ -535,11 +545,14 @@ function seedBuiltins({ legacySettings = {}, dir = paths.builtinModsDir } = {}) 
   try {
     fs.mkdirSync(modsRoot, { recursive: true });
     actions = modFolder.seed({ bundled, modsDir: modsRoot, keys: trustedKeys(), state, legacyOff, removed: new Set(removedIds.keys()) });
+    for (const a of actions) if (a.info && a.info.verified && a.info.signer === 'official') justRead.set(a.id, a.info);
     // An index mod deleted outside the app counts as deleted by the player.
     for (const id of modFolder.noteMissingIndexed(state, modsRoot, bundledIds)) console.log(`scriptmods: ${id} (from the mod index) was deleted; it is not downloaded again on its own`);
   } catch (err) {
     console.error('scriptmods: could not put the bundled mods in the mods folder:', err.message);
   }
+  // Only what they are is needed from here on, not their files (20 MB of far-terrain's data).
+  bundled = bundled.map(b => ({ ...b, info: { ...b.info, scripts: null, files: null, data: null } }));
   saveState();
   const by = {};
   for (const a of actions) (by[a.action] = by[a.action] || []).push(a.id);
@@ -561,6 +574,7 @@ function init(options) {
   // Pending storage writes reach the disk before the app quits.
   if (app && typeof app.on === 'function') app.on('will-quit', () => storage.flush());
   scan();
+  justRead.clear();
   require('./mod-broker.js').register({
     scriptmods: module.exports, getGameContents, isGamePage: modsApi.isGamePage,
     themeId: () => (modsApi.themeState().active || null),
@@ -603,6 +617,8 @@ function summary(rec) {
     network,
     networkIgnored: !!info && !info.verified && network.length > 0,
     worker: !!(m && m.worker),
+    // What it takes by share link (its "share" noun), or null.
+    share: m && m.share ? m.share.noun : null,
     problem: blockedBy(rec),
     // Game code runs in the open game (from its next load, after a change).
     running: runs(rec.id) || (gameCodeRuns(rec.id) && gameOpen()),
@@ -636,7 +652,7 @@ async function inspect(file) {
     id: m.id, name: m.name, version: m.version, author: m.author, description: m.description,
     type: m.type, details: m.details, experimental: m.experimental, changesGameCode: m.changesGameCode, script: !!m.main,
     signed: info.signed, verified: info.verified, signer: signerOf(info), network: m.network.slice(),
-    networkIgnored: !info.verified && m.network.length > 0, worker: !!m.worker,
+    networkIgnored: !info.verified && m.network.length > 0, worker: !!m.worker, share: m.share ? m.share.noun : null,
     hash: info.hash, bytes: info.bytes, source, target, exists: fs.existsSync(target),
   };
 }
@@ -706,13 +722,13 @@ async function remove(id) {
   if (path.dirname(dir) !== path.resolve(modsRoot)) return { ok: false, error: 'Bad id.' };
   const applies = appliesFor(id);
   delete state.mods[id];
+  updateGameCode(id);               // its page code stops now; it needs the mod's manifest
   installed.delete(id);
   // A bundled mod the player removed is not put back at the next start.
   if (bundledIds.has(id) || state.builtins[id]) state.builtins[id] = { ...(state.builtins[id] || { seeded: null }), deleted: true, modified: false };
   // One from the mod index likewise: not downloaded again on its own.
   if (state.indexed[id]) state.indexed[id].deleted = true;
   saveState();
-  updateGameCode(id);
   try { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
   catch (err) { emit(); return { ok: false, error: `The folder could not be removed: ${err.message}`, applies }; }
   storage.deleteMod(id);            // its asciiwraps.storage data goes with it
@@ -805,7 +821,7 @@ const onChange = fn => {
 function showBox(parent, options) {
   return parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
 }
-const asks = ({ worker, network, verified, script = true, changesGameCode = false }) => {
+const asks = ({ worker, network, verified, script = true, changesGameCode = false, share = null, signer = null }) => {
   const lines = [];
   if (changesGameCode) lines.push('- change the game\'s own code and page as they load (only Verified or device-signed mods may)');
   if (!script) return lines.join('\n') || '- nothing';
@@ -815,6 +831,8 @@ const asks = ({ worker, network, verified, script = true, changesGameCode = fals
     '- keep its own saved data on this PC (up to 256 KB, deleted with the mod)',
   );
   if (worker) lines.push('- run a background worker');
+  // Share links reach only mods signed with the official key (share-receive.js).
+  if (share && signer === 'official') lines.push(`- receive a ${share} someone shares with you by link (you are asked each time)`);
   if (verified) {
     lines.push(network.length
       ? `- connect to these addresses, and no others but the game's public API (read only):\n    ${network.join('\n    ')}`
@@ -924,6 +942,46 @@ function runnable(id) {
   return { ok: true, mod: { id, signed: rec.info.signed && rec.info.verified, network: rec.info.manifest.network.slice() } };
 }
 
+// ---------------------------------------------------------------- share links
+// Whether a share link can go to this mod (share-receive.js), before the
+// player is asked: { ok: true, mod: { id, name, share, enabled } } or
+// { ok: false, why, name? }. why: 'not-installed', 'not-signed' (unsigned,
+// or signed on this PC: only the official key counts), 'no-share' (its
+// installed version declares none) or 'blocked' (with text: removed by the
+// mod index, or a problem). mod.enabled says whether it is on (and
+// approved); share-receive.js refuses a link for a mod that is off.
+function shareTarget(id) {
+  const rec = format.isModId(id) ? installed.get(id) : null;
+  if (!rec || isSystem(id)) return { ok: false, why: 'not-installed' };
+  const m = manifestOf(rec);
+  const name = m ? m.name : id;
+  if (!rec.info || rec.problem) return { ok: false, why: 'blocked', name, text: rec.problem || 'it could not be read' };
+  if (signerOf(rec.info) !== 'official') return { ok: false, why: 'not-signed', name };
+  if (!m.share) return { ok: false, why: 'no-share', name };
+  const why = blockedBy(rec);
+  if (why) return { ok: false, why: 'blocked', name, text: why };
+  const entry = state.mods[id];
+  return { ok: true, mod: { id, name, share: m.share, enabled: !!entry && entry.enabled && isApproved(entry, rec.info) } };
+}
+// For the broker: the share declaration of a mod that runs, is signed with
+// the official key and declares one; else null.
+function shareFor(id) {
+  if (!runnable(id).ok) return null;
+  const rec = installed.get(id);
+  return signerOf(rec.info) === 'official' && rec.info.manifest.share ? rec.info.manifest.share : null;
+}
+// The text of the share handler (share.handler) of a mod shareTarget()
+// accepts, with its file name: { file, source }, or null.
+function shareHandler(id) {
+  const target = shareTarget(id);
+  if (!target.ok || !target.mod.share.handler) return null;
+  const file = target.mod.share.handler;
+  const bytes = installed.get(id).info.scripts[file];
+  return bytes ? { file, source: bytes.toString('utf8') } : null;
+}
+// Whether the mod runs in the open game window now (its world is there).
+const runsInGame = id => runs(id) && gameOpen() && modsApi.isGamePage(getGameContents().getURL());
+
 // Tells running mods the theme changed (their state feed's theme).
 function themeChanged() {
   const contents = getGameContents();
@@ -983,11 +1041,11 @@ async function removeForIndex(id) {
   refuseSystem(id);
   const applies = installed.has(id) ? appliesFor(id) : 'now';
   delete state.mods[id];
+  updateGameCode(id);               // its page code stops now; it needs the mod's manifest
   installed.delete(id);
   modFolder.removeForIndex({ id, modsDir: modsRoot, state });
   storage.deleteMod(id);
   saveState();
-  updateGameCode(id);
   emit();
   return { ok: true, applies };
 }
@@ -997,6 +1055,6 @@ module.exports = {
   setDeviceKey, setDeveloperMode, getDeveloperMode,
   prepare, seedBuiltins, init, list, inspect, install, remove, setEnabled, getAllowUnsigned, setAllowUnsigned, onChange,
   confirmInstall, approvalDialog,
-  preloadArgument, runnable, anyRunning, themeChanged, installablePath, trustedKeys, ModError, EXTENSION,
+  preloadArgument, runnable, anyRunning, themeChanged, installablePath, trustedKeys, ModError, EXTENSION, shareTarget, shareFor, shareHandler, runsInGame,
   activePatches, perfOffKeys, dataFile, gameCodeRuns, officialGameCodeRuns, isSystem, modsDir: modsRoot, storageCall, storage,
 };

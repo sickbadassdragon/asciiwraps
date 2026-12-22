@@ -2,7 +2,7 @@
   "format": 2,
   "id": "preset-density",
   "name": "Optimization Mod #23",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "author": "asciiwraps",
   "type": "Game Optimization",
   "description": "Draws fewer pixels: the High and Ultra presets no longer raise Glyph density.",

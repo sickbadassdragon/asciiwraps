@@ -141,7 +141,7 @@ function main() {
     }
     const abs = a => a.map(Math.abs);
     console.log(`wiki heights: ${dl.length} regions; |min diff| median ${pct(abs(dl), 0.5).toFixed(2)} m, p90 ${pct(abs(dl), 0.9).toFixed(2)} m; |max diff| median ${pct(abs(dh), 0.5).toFixed(2)} m, p90 ${pct(abs(dh), 0.9).toFixed(2)} m`);
-    for (const id of ['explore-p19-m12', 'explore-p20-m12']) { const r = rows.find(s => s.startsWith(id + ' ')); if (r) console.log('  ' + r); }
+    for (const id of ['explore-p20-m11', 'explore-p20-m12']) { const r = rows.find(s => s.startsWith(id + ' ')); if (r) console.log('  ' + r); }
   }
 
   if (o.png) {

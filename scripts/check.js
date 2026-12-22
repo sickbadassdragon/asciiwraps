@@ -22,8 +22,8 @@
    (scripts/recommend-tests.js: the preset, glyph density and resolution
    rules, and the GPU type), the uninstaller tests
    (scripts/uninstall-tests.js: checkTarget's refusals, shipped-files.json
-   and the .bat text), the mod index's signatures (index\mods.json and
-   removed.json must verify with the app's key) and the mod index tests
+   and the .bat text), the mod index's signatures (index\mods.json,
+   removed.json and uri.json must verify with the app's key) and the mod index tests
    (scripts/mod-index-tests.js: signatures, sequences, removals, auto-update,
    hashes, hosts, offline, packages; mocked fetch), and the developer mode
    tests (scripts/device-signing-tests.js: this PC's own signing key, its
@@ -33,8 +33,11 @@
    is one, must verify with the app's key) and the loader update tests
    (scripts/loader-update-tests.js: the list's signature and label,
    sequences, versions and channels, addresses, sizes and hashes, zip
-   names, the app's side, and the helper's swap and rollback in a temporary
-   folder). */
+   names, the app's side, the helper's swap and rollback in a temporary
+   folder, the code updates and the installer, the start guard and boot.js,
+   and released 1.3.4's updater against a new list and zip), and the share link tests (scripts/share-link-tests.js: the
+   manifest's "share" and its handler, the link data and address, routes,
+   the inbox, the share handler's rules). */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -84,7 +87,7 @@ try {
   else console.log(`bundled mods: ${mods} up to date${warnings.length ? ' (unsigned allowed)' : ' and signed'}`);
 }
 
-// The mod index (index\): both files signed with the app's key.
+// The mod index (index\): every file signed with the app's key.
 {
   const modIndex = require('../src/mod-index.js');
   const { PUBLIC_KEY_PEM } = require('../src/mod-signing-key.js');
@@ -96,7 +99,7 @@ try {
   }
   for (const p of problems) console.error('FAIL mod index: ' + p);
   if (problems.length) failed++;
-  else console.log('mod index: index/mods.json and index/removed.json signed');
+  else console.log(`mod index: ${Object.values(modIndex.KINDS).map(f => 'index/' + f).join(', ')} signed`);
 }
 
 // The loader's update list (index\loader.json): signed with the app's key
@@ -140,13 +143,22 @@ try {
   console.log(`google sign-in tests: ${google.passed} passed, ${google.failed} failed`);
   const publicApi = await require('./public-api-tests.js').run();
   console.log(`public API tests: ${publicApi.passed} passed, ${publicApi.failed} failed`);
+  const shareLinks = await require('./share-link-tests.js').run();
+  console.log(`share link tests: ${shareLinks.passed} passed, ${shareLinks.failed} failed`);
   const index = await require('./mod-index-tests.js').run();
   console.log(`mod index tests: ${index.passed} passed, ${index.failed} failed`);
+  const pageScripts = await require('./page-scripts-tests.js').run();
+  console.log(`page script tests: ${pageScripts.passed} passed, ${pageScripts.failed} failed`);
   const device = await require('./device-signing-tests.js').run();
   console.log(`developer mode, storage and state tests: ${device.passed} passed, ${device.failed} failed`);
   const loaderUpdate = await require('./loader-update-tests.js').run();
   console.log(`loader update tests: ${loaderUpdate.passed} passed, ${loaderUpdate.failed} failed`);
-  process.exit(failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || farTerrain.failed || google.failed || publicApi.failed || index.failed || device.failed || loaderUpdate.failed ? 1 : 0);
+  const sideBySide = await require('./side-by-side-tests.js').run();
+  for (const s of sideBySide.skipped) console.log('side-by-side tests: skipped ' + s);
+  console.log(`side-by-side tests: ${sideBySide.passed} passed, ${sideBySide.failed} failed`);
+  const docs = await require('./docs-tests.js').run();
+  console.log(`docs tests: ${docs.passed} passed, ${docs.failed} failed`);
+  process.exit(failed || docs.failed || sideBySide.failed || install.failed || recolour.failed || scriptMods.failed || builtins.failed || recommended.failed || uninstall.failed || farBuildings.failed || farTerrain.failed || google.failed || publicApi.failed || shareLinks.failed || index.failed || pageScripts.failed || device.failed || loaderUpdate.failed ? 1 : 0);
 })().catch(err => {
   console.error('tests could not run:', err && err.stack || err);
   process.exit(1);

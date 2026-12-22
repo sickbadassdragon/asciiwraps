@@ -15,7 +15,10 @@
    off switch kept; a deleted mod not downloaded again; hash and size
    mismatches, disallowed hosts (in the index and in a redirect), http, too
    large answers and timeouts refused; offline start with the cached copies;
-   packages with a data folder, with extra files or signed by another key. */
+   packages with a data folder, with extra files or signed by another key;
+   uri.json (the share links' routes): its checks (names, ids, duplicates,
+   size), signature and sequence, the app's own copy seeded, the fetch at
+   launch and on demand, route -> id, and build-index's route rules. */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -380,6 +383,48 @@ async function tests() {
     await ix.refresh();
     assert(!fs.existsSync(path.join(w.modsDir, 'opt-two')), 'downloaded again');
   });
+  // Every mod a release ever bundled or the index offered (add a new one here when it ships): one that is no longer
+  // among the mods must be on the removed list, or players who got it keep it for good (22 Dec 2026: four retired on
+  // 13 December had been forgotten).
+  const SHIPPED = ['asciiwraps-report', 'auto-half-resolution', 'character-uploads', 'combat-calls', 'discovery-sync', 'effect-overlay', 'far-terrain', 'forge-screen',
+    'game-menu', 'gc-savings', 'ground-wear', 'hud-updates', 'instant-panels', 'interior-view', 'lake-mesh-memo', 'lake-render-cache', 'lazy-state', 'mesh-cache',
+    'paint-containment', 'pose-calls', 'preset-density', 'readback-copy', 'region-crossing', 'region-edge-guide', 'screenshot-camera', 'structure-updates', 'waypoint-notebook', 'world-effects'];
+  await test('no shipped mod was dropped without the removed list', async () => {
+    const removed = new Set(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'index', 'removed.json'), 'utf8')).removed.map(r => r.id));
+    const offered = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'index', 'mods.json'), 'utf8')).mods.map(m => m.id);
+    for (const id of [...SHIPPED, ...offered]) {
+      const here = fs.existsSync(path.join(__dirname, '..', 'builtin-mods', id, 'manifest.json'));
+      assert(here !== removed.has(id), id + (here ? ' is on the removed list but still in builtin-mods' : ' is gone from builtin-mods but not on the removed list (build-index.js --remove)'));
+    }
+  });
+  // The real files of index\, with the app's own key.
+  await test('the retired mods in this repo\'s index: signed, neither bundled nor offered, and deleted from a player\'s mods folder', async () => {
+    const official = [require('../src/mod-signing-key.js').PUBLIC_KEY_PEM], dir = path.join(__dirname, '..', 'index');
+    const table = {};
+    for (const n of ['mods.json', 'removed.json']) for (const f of [n, n + '.sig']) table[BASE + f] = fs.readFileSync(path.join(dir, f));
+    const removed = JSON.parse(table[BASE + 'removed.json']).removed, offered = JSON.parse(table[BASE + 'mods.json']).mods.map(m => m.id);
+    for (const id of ['readback-copy', 'lake-render-cache']) assert(removed.some(r => r.id === id), id + ' is not on the removed list');
+    const w = world();
+    for (const { id, reason } of removed) {
+      assert(reason && !offered.includes(id) && !fs.existsSync(path.join(__dirname, '..', 'builtin-mods', id)), id + ': no reason, still offered or still bundled');
+      // A player's copy: put in by an older app, or by the index; one changed by hand; one switched off.
+      fs.mkdirSync(path.join(w.modsDir, id), { recursive: true });
+      fs.writeFileSync(path.join(w.modsDir, id, 'manifest.json'), '{}');
+      w.state.mods[id] = { enabled: id !== 'readback-copy' };
+      w.state.builtins[id] = { seeded: 'x', deleted: false, modified: id === 'readback-copy' };
+      w.state.indexed[id] = { version: '1.0.0', hash: 'x', deleted: false };
+    }
+    fs.mkdirSync(path.join(w.modsDir, 'my-own-mod')); fs.writeFileSync(path.join(w.modsDir, 'my-own-mod', 'manifest.json'), '{}');
+    const host = makeHost(w.modsDir, w.state, official);
+    // As scriptmods.js lists them: every mod folder, also one whose files are damaged (these are).
+    host.installed = () => Object.fromEntries(fs.readdirSync(w.modsDir).map(id => [id, { name: id, version: '', verified: false, modified: false }]));
+    const ix = modIndex.create({ dir: w.dir, keys: official, fetch: mockFetch(table), baseUrl: BASE, autoUpdate: () => false, host });
+    ix.loadCached();
+    await ix.refresh();
+    const left = fs.readdirSync(w.modsDir);
+    assert(left.join() === 'my-own-mod', 'left in the mods folder: ' + left.join());
+    for (const { id } of removed) assert(!w.state.mods[id] && !w.state.indexed[id] && w.state.builtins[id].deleted && ix.isRemoved(id), id + ': still in the state');
+  });
   await test('a removed index that does not verify is ignored: nothing is removed', async () => {
     const w = world();
     const table = { [opt.entry.url]: opt.bytes };
@@ -502,6 +547,150 @@ async function tests() {
     await refused(() => modIndex.validateIndex('mods', { ...modsIndex(1, []), looks: [look('2', { id: 'original' })] }), /id/);
     await refused(() => modIndex.validateIndex('mods', { ...modsIndex(1, []), looks: [look('2', { url: 'https://example.com/x.theme' })] }), /url/);
     await refused(() => modIndex.validateIndex('mods', { ...modsIndex(1, []), looks: [look('2'), look('3')] }), /twice/);
+  });
+  await test('share: an entry may carry a mod\'s "share" (checked, kept clean); one this app does not know is left out, not the whole index', async () => {
+    const share = { noun: 'waypoint', button: 'Add waypoint', fields: [{ key: 'name', label: 'Name', type: 'text', max: 40 }, { key: 'x', label: 'X', type: 'int', min: -5, max: 5 }] };
+    const v = modIndex.validateIndex('mods', modsIndex(1, [{ ...opt.entry, share }, opt2.entry]));
+    assert(v.mods[0].share && v.mods[0].share.noun === 'waypoint' && v.mods[0].share.fields[1].min === -5 && v.mods[0].share.fields[0].optional === false, JSON.stringify(v.mods[0]));
+    assert(!('share' in v.mods[1]), 'share added to an entry without one');
+    // Read again, the clean copy is the same (build-index compares them).
+    assert(JSON.stringify(modIndex.validateIndex('mods', modsIndex(1, JSON.parse(JSON.stringify(v.mods)))).mods) === JSON.stringify(v.mods), 'not stable');
+    for (const patch of [{ share: { ...share, fields: [] } }, { share: { ...share, extra: 1 } }, { share: 'waypoint' }, { share: null }, { id: 'opt_one', share }]) {
+      const got = modIndex.validateIndex('mods', modsIndex(1, [{ ...opt.entry, ...patch }, opt2.entry]));
+      assert(got.mods.length === 2 && !('share' in got.mods[0]) && got.mods[0].version === opt.entry.version, JSON.stringify([patch, got.mods[0]]));
+    }
+  });
+  // ---------------------------------------------------------------- uri.json
+  const uriIndex = (sequence, routes) => ({ format: 1, kind: 'uri', sequence, routes });
+  await test('uri.json: routes are checked (names, mod ids, each id once, at most 500)', async () => {
+    const v = modIndex.validateIndex('uri', { ...uriIndex(2, { pins: 'way-points', 'old-maps': 'map-notes' }), generated: '2026-12-14T00:00:00Z' });
+    assert(v.kind === 'uri' && v.sequence === 2 && v.routes.pins === 'way-points' && Object.keys(v.routes).join() === 'pins,old-maps', JSON.stringify(v));
+    assert(Object.keys(modIndex.validateIndex('uri', uriIndex(1, {})).routes).length === 0, 'empty');
+    const bad = (routes, pattern) => refused(() => modIndex.validateIndex('uri', uriIndex(1, routes)), pattern);
+    for (const name of ['Pins', '-pins', 'pi_ns', 'p.ins', 'a'.repeat(33), '', 'pins/x', ' pins']) await bad({ [name]: 'way-points' }, /not a route/);
+    for (const id of ['Way', 'way_points', '', 5, null, ['x'], 'a'.repeat(65), '../x']) await bad({ pins: id }, /mod id/);
+    await bad({ pins: 'way-points', more: 'way-points' }, /two routes/);
+    await bad(Object.fromEntries(Array.from({ length: 501 }, (_, i) => ['r' + i, 'm' + i])), /more than 500/);
+    assert(Object.keys(modIndex.validateIndex('uri', uriIndex(1, Object.fromEntries(Array.from({ length: 500 }, (_, i) => ['r' + i, 'm' + i])))).routes).length === 500, '500');
+    await refused(() => modIndex.validateIndex('uri', { format: 1, kind: 'uri', sequence: 1, routes: [] }), /routes/);
+    await refused(() => modIndex.validateIndex('uri', { format: 1, kind: 'uri', sequence: 1 }), /routes/);
+    await refused(() => modIndex.validateIndex('uri', { format: 1, kind: 'uri', sequence: 0, routes: {} }), /sequence/);
+    await refused(() => modIndex.validateIndex('uri', { format: 1, kind: 'mods', sequence: 1, routes: {} }), /kind/);
+    await refused(() => modIndex.validateIndex('uri', { format: 2, kind: 'uri', sequence: 1, routes: {} }), /format/);
+    // A key that would be an object's own prototype elsewhere is just a bad name here.
+    await refused(() => modIndex.validateIndex('uri', JSON.parse('{"format":1,"kind":"uri","sequence":1,"routes":{"__proto__":"x"}}')), /not a route/);
+  });
+  await test('uri.json: signed like the others (its own kind), rollbacks refused, cached', async () => {
+    const dir = fresh('store');
+    const store = modIndex.createStore({ dir, keys });
+    const s3 = signed('uri', uriIndex(3, { pins: 'way-points' }), key);
+    await refused(() => store.accept('uri', s3.bytes, modIndex.signIndex('mods', s3.bytes, key.privateKey)), /signature does not verify/);
+    const byOther = signed('uri', uriIndex(3, { pins: 'way-points' }), other);
+    await refused(() => store.accept('uri', byOther.bytes, byOther.sig), /signature does not verify/);
+    const tampered = Buffer.from(s3.bytes.toString('utf8').replace('way-points', 'evil-mod'));
+    await refused(() => store.accept('uri', tampered, s3.sig), /signature does not verify/);
+    assert(store.accept('uri', s3.bytes, s3.sig).routes.pins === 'way-points', 'not accepted');
+    const s2 = signed('uri', uriIndex(2, { pins: 'other-mod' }), key);
+    await refused(() => store.accept('uri', s2.bytes, s2.sig), /lower than 3/);
+    const s3b = signed('uri', uriIndex(3, { pins: 'other-mod' }), key);
+    await refused(() => store.accept('uri', s3b.bytes, s3b.sig), /same sequence/);
+    const again = modIndex.createStore({ dir, keys });
+    again.load();
+    assert(again.get('uri').routes.pins === 'way-points' && again.sequence('uri') === 3, 'cached copy not loaded');
+    await refused(() => again.accept('uri', s2.bytes, s2.sig), /lower than 3/);
+  });
+  await test('uri.json: the app\'s own copy is used on a first run, and replaces an older cached one, never a newer one', async () => {
+    const bundledDir = fresh('bundled');
+    fs.mkdirSync(bundledDir, { recursive: true });
+    const put = (dir, s) => { fs.writeFileSync(path.join(dir, 'uri.json'), s.bytes); fs.writeFileSync(path.join(dir, 'uri.json.sig'), s.sig + '\n'); };
+    const s4 = signed('uri', uriIndex(4, { pins: 'way-points' }), key);
+    put(bundledDir, s4);
+    const dir = fresh('store');
+    const first = modIndex.createStore({ dir, keys, bundledDir });
+    first.load();
+    assert(first.get('uri') && first.get('uri').sequence === 4, 'not seeded');
+    assert(fs.readFileSync(path.join(dir, 'uri.json')).equals(s4.bytes), 'the seed is not cached');
+    // A newer one fetched later stays; the older bundled copy does not replace it.
+    const s6 = signed('uri', uriIndex(6, { pins: 'way-points', maps: 'map-notes' }), key);
+    first.accept('uri', s6.bytes, s6.sig);
+    const later = modIndex.createStore({ dir, keys, bundledDir });
+    later.load();
+    assert(later.get('uri').sequence === 6 && later.get('uri').routes.maps === 'map-notes', 'a newer cached copy was replaced');
+    // An app update ships a newer copy: it is used.
+    const s7 = signed('uri', uriIndex(7, { pins: 'way-points', maps: 'map-notes', notes: 'notes-mod' }), key);
+    put(bundledDir, s7);
+    const updated = modIndex.createStore({ dir, keys, bundledDir });
+    updated.load();
+    assert(updated.get('uri').sequence === 7, 'a newer bundled copy was not used');
+    // A bundled copy that does not verify is not used (and logged).
+    const badDir = fresh('bundled-bad');
+    fs.mkdirSync(badDir, { recursive: true });
+    put(badDir, { bytes: s4.bytes, sig: signed('uri', uriIndex(4, {}), other).sig });
+    const logs = [];
+    const bad = modIndex.createStore({ dir: fresh('store'), keys, bundledDir: badDir, log: t => logs.push(t) });
+    bad.load();
+    assert(bad.get('uri') === null && logs.some(t => /not used/.test(t)), JSON.stringify(logs));
+    // Only uri.json is seeded from the app's folder.
+    const modsDirB = fresh('bundled-mods');
+    fs.mkdirSync(modsDirB, { recursive: true });
+    const sm = signed('mods', modsIndex(1, [opt.entry]), key);
+    fs.writeFileSync(path.join(modsDirB, 'mods.json'), sm.bytes); fs.writeFileSync(path.join(modsDirB, 'mods.json.sig'), sm.sig);
+    const onlyUri = modIndex.createStore({ dir: fresh('store'), keys, bundledDir: modsDirB });
+    onlyUri.load();
+    assert(onlyUri.get('mods') === null, 'mods.json was seeded from the app\'s folder');
+  });
+  await test('refreshList: a mod listed since the last launch is found, nothing is installed; false when the list cannot be fetched', async () => {
+    const w = world(), table = {};
+    serve(table, 'mods', signed('mods', modsIndex(1, []), key));
+    serve(table, 'removed', signed('removed', removedIndex(1, []), key));
+    const ix = modIndex.create({ dir: w.dir, keys, fetch: mockFetch(table), baseUrl: BASE, autoUpdate: () => ({ optimizations: true, mods: true }), host: makeHost(w.modsDir, w.state, keys) });
+    ix.loadCached();
+    await ix.refresh();
+    assert(!ix.available().length, 'listed too early');
+    serve(table, 'mods', signed('mods', modsIndex(2, [opt.entry]), key));
+    assert(await ix.refreshList() === true && ix.available().length === 1 && !ix.available()[0].installed, 'the new entry is not listed, or was installed');
+    for (const k of Object.keys(table)) delete table[k];
+    assert(await ix.refreshList() === false && ix.available().length === 1, 'a failed fetch lost the copy in use');
+  });
+  await test('uri.json: fetched at launch with the rest, resolves routes both ways; an unknown route can fetch it again; its failure is not an index error', async () => {
+    const w = world();
+    const table = {};
+    serve(table, 'mods', signed('mods', modsIndex(1, []), key));
+    serve(table, 'removed', signed('removed', removedIndex(1, []), key));
+    serve(table, 'uri', signed('uri', uriIndex(1, { pins: 'way-points' }), key));
+    const fetch = mockFetch(table);
+    const ix = modIndex.create({ dir: w.dir, keys, fetch, baseUrl: BASE, autoUpdate: false, host: makeHost(w.modsDir, w.state, keys) });
+    ix.loadCached();
+    assert(ix.resolveRoute('pins') === null && ix.routes() === null, 'a route before any uri.json');
+    await ix.refresh();
+    assert(fetch.calls.includes(BASE + 'uri.json') && fetch.calls.includes(BASE + 'uri.json.sig'), 'uri.json not fetched');
+    assert(ix.resolveRoute('pins') === 'way-points' && ix.routeOf('way-points') === 'pins', 'resolve');
+    assert(ix.resolveRoute('nope') === null && ix.routeOf('nope') === null && ix.resolveRoute('toString') === null, 'unknown');
+    serve(table, 'uri', signed('uri', uriIndex(2, { pins: 'way-points', maps: 'map-notes' }), key));
+    assert(await ix.refreshRoutes() === true && ix.resolveRoute('maps') === 'map-notes', 'fetched again');
+    serve(table, 'uri', signed('uri', uriIndex(1, { maps: 'evil' }), key));
+    assert(await ix.refreshRoutes() === false && ix.resolveRoute('maps') === 'map-notes', 'a rollback was taken');
+    // Not published (404): only logged; the index status stays ok.
+    const w2 = world();
+    const t2 = {};
+    serve(t2, 'mods', signed('mods', modsIndex(1, []), key));
+    serve(t2, 'removed', signed('removed', removedIndex(1, []), key));
+    const logs = [];
+    const ix2 = modIndex.create({ dir: w2.dir, keys, fetch: mockFetch(t2), baseUrl: BASE, autoUpdate: false, host: makeHost(w2.modsDir, w2.state, keys), log: t => logs.push(t) });
+    ix2.loadCached();
+    await ix2.refresh();
+    assert(ix2.status().ok === true && logs.some(t => /uri\.json not updated/.test(t)), JSON.stringify({ status: ix2.status(), logs }));
+  });
+  await test('uri.json: build-index\'s route rules: the mod must be in mods.json and share; a route never changes mods', () => {
+    const shareDecl = { noun: 'pin', button: 'Add', fields: [{ key: 'n', label: 'N', type: 'int' }] };
+    const mods = modIndex.validateIndex('mods', modsIndex(1, [{ ...opt.entry, share: shareDecl }, opt2.entry]));
+    assert(modIndex.routeProblems({ pins: 'opt-one' }, mods, null).length === 0, 'a good route refused');
+    assert(/not in index\/mods\.json/.test(modIndex.routeProblems({ pins: 'unknown-mod' }, mods, null).join()), 'unknown mod');
+    assert(/declares no "share"/.test(modIndex.routeProblems({ pins: 'opt-two' }, mods, null).join()), 'no share');
+    assert(/not in index\/mods\.json/.test(modIndex.routeProblems({ pins: 'opt-one' }, null, null).join()), 'no mods.json');
+    const before = modIndex.validateIndex('uri', uriIndex(1, { pins: 'opt-two' }));
+    assert(/cannot name opt-one now/.test(modIndex.routeProblems({ pins: 'opt-one' }, mods, before).join()), 'a route changed mods');
+    assert(modIndex.routeProblems({ other: 'opt-one' }, mods, before).length === 0, 'a new route for the mod refused');
   });
   await test('looks: only installed ones are updated, only to a newer version, only with the setting on', () => {
     const index = { looks: [look('3'), look('1.0.0', { kind: 'pack', id: 'moon-sounds' })] };

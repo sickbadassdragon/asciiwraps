@@ -3,7 +3,7 @@
    rule table, and classifyGpu(), which reads app.getGPUInfo('complete').
    Plain node, no Electron (the writer is never called). Run by
    scripts/check.js (npm run check). */
-const { recommend, classifyGpu, physical, rows, describe, KEYS } = require('../src/recommend.js');
+const { recommend, withEtched, classifyGpu, physical, rows, describe, KEYS } = require('../src/recommend.js');
 
 const results = { passed: 0, failed: 0 };
 function test(name, fn) {
@@ -132,6 +132,29 @@ function run() {
     eq(c.after, 'full', 'after');
     eq(c.changes, true, 'canvasScale changes');
     eq(t.find(x => x.key === 'browserlands.graphicsDetail').before, null, 'missing is null');
+  });
+
+  test('Etched: its own copy is set too, only when the game has made it', () => {
+    const key = 'browserlands.etched';
+    const r = recommend({ cores: 4, memBytes: 4 * GB, gpu: INTEL, display: D1080 });
+    for (const none of [{}, null, { [key]: null }, { [key]: 'broken{' }, { [key]: '3' }, { [key]: '[]' }]) {
+      const w = withEtched(r, none);
+      assert(!Object.hasOwn(w.values, key), 'not made for ' + JSON.stringify(none));
+      eq(rows(w, none || {}).length, KEYS.length, 'no row');
+    }
+    const saved = '{"quality":"ultra","base":"ultra","custom":{},"reflections":true,"smooth":true,"density":"2","glyphs":0.5}';
+    const w = withEtched(r, { [key]: saved });
+    eq(w.values[key], '{"quality":"low","base":"low","custom":{},"reflections":false,"smooth":false,"density":"1","glyphs":0.5}', 'Low, World glyphs kept');
+    const row = rows(w, { [key]: saved }).find(x => x.key === key);
+    eq(row.changes, true, 'changes');
+    eq(describe(key, row.before), 'Ultra, glyph density Finest, water reflections On, smooth lighting On', 'before');
+    eq(describe(key, row.after), 'Low, glyph density Standard, water reflections Off, smooth lighting Off', 'after');
+    // Already as recommended: unchanged, and the first recommendation is not altered.
+    eq(withEtched(w, { [key]: w.values[key] }).values[key], w.values[key], 'the same text');
+    assert(!Object.hasOwn(r.values, key), 'the recommendation itself is left alone');
+    const high = withEtched(recommend({ cores: 8, memBytes: 16 * GB, gpu: NVIDIA, display: D1440 }), { [key]: saved });
+    eq(high.values[key], '{"quality":"custom","base":"high","custom":{"density":"1"},"reflections":true,"smooth":true,"density":"1","glyphs":0.5}', 'High');
+    eq(describe(key, high.values[key]), 'Custom on High, glyph density Standard, water reflections On, smooth lighting On', 'High named');
   });
 
   test('describe: values as the game names them', () => {

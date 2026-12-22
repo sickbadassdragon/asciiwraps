@@ -25,10 +25,17 @@
                     userData whose last folder is "Asciilands Desktop";
                     never when --user-data-dir was given
    Anything else is dropped (and logged by the caller). If userData or, in a
-   packaged app, the exe fails, nothing is deleted at all. */
-const path = require('path').win32;
+   packaged app, the exe fails, nothing is deleted at all.
 
-const APP_NAME = 'Asciilands Desktop';
+   An installed copy (the Setup exe: its uninstaller sits beside the exe) is
+   removed by that uninstaller, which also takes the shortcuts and the
+   Settings > Apps entry, and deletes the whole install folder; so the folder
+   must pass too, or nothing is deleted. */
+const path = require('path').win32;
+const { DISPLAY_NAME } = require('./app-name.js');
+
+const APP_NAME = 'Asciilands Desktop';      // the internal name: the folders and files it may delete
+const UNINSTALLER_NAME = `Uninstall ${APP_NAME}.exe`;
 const BAD_CHARS = /["%!^&|<>*?\u0000-\u001f\u007f\u2028\u2029]/;
 
 const lower = p => p.toLowerCase();
@@ -200,7 +207,8 @@ function readShipped(text, appDir, ctx) {
      resourcesPath, userData, userDataFlag, extraPaths: [paths],
      appName, isFile(p), isDir(p), readText(p), realpath(p) (all optional but isFile/isDir/readText)
    }
-   plan: { mode: 'exe' | 'zip' | 'source', userData, exe, appDir, files, dirs, extraDirs } */
+   plan: { mode: 'exe' | 'installer' | 'zip' | 'source', userData, exe, appDir, files, dirs, extraDirs,
+           uninstaller (installer mode) } */
 function planUninstall(input) {
   const appName = input.appName || APP_NAME;
   const realpath = input.realpath || null;
@@ -221,7 +229,7 @@ function planUninstall(input) {
 
   // The program.
   let mode = 'source';
-  let exe = null, appDir = null, files = [], dirs = [];
+  let exe = null, appDir = null, files = [], dirs = [], uninstaller = null, programDir = null;
   if (input.isPackaged && input.portableExe) {
     mode = 'exe';
     const r = checkTarget(input.portableExe, 'exe', ctx);
@@ -234,7 +242,7 @@ function planUninstall(input) {
     if (!r.ok) return abort('The program (' + input.execPath + ') cannot be uninstalled safely: ' + r.reason + '.');
     if (!realMatches(r.path)) return abort('The program (' + r.path + ') is reached through a link.');
     exe = r.path;
-    const dir = path.dirname(exe);
+    const dir = programDir = path.dirname(exe);
     // The folder itself must pass the basic rules to be named in the .bat at
     // all; the files are checked one by one inside it.
     const basic = basicProblem(dir, { protected: [] });
@@ -255,10 +263,21 @@ function planUninstall(input) {
     // protected one.
     const d = checkTarget(dir, 'appDir', ctx);
     if (d.ok) appDir = d.path; else dropped.push(d);
+    const own = path.join(dir, UNINSTALLER_NAME);
+    if (input.isFile(own)) {
+      mode = 'installer';
+      // Its uninstaller deletes the folder whole, so a doubtful one stops here.
+      if (!d.ok) return abort('The install folder (' + dir + ') cannot be uninstalled safely: ' + d.reason + '.');
+      const u = checkTarget(own, 'shipped', { ...ctx, appDir: dir });
+      if (!u.ok || !realMatches(u.path)) return abort('The uninstaller (' + own + ') cannot be used safely.');
+      uninstaller = u.path;
+      files = [];
+      dirs = [];
+    }
   }
 
   // The data folder.
-  const u = checkTarget(input.userData, 'userData', { ...ctx, appDir: mode === 'zip' ? path.dirname(exe) : null, exe });
+  const u = checkTarget(input.userData, 'userData', { ...ctx, appDir: programDir, exe });
   if (!u.ok) return abort('The data folder (' + input.userData + ') cannot be uninstalled safely: ' + u.reason + '.');
   if (!realMatches(u.path)) return abort('The data folder (' + u.path + ') is reached through a link.');
   const userData = u.path;
@@ -269,13 +288,13 @@ function planUninstall(input) {
     if (!p) continue;
     // Electron's folders usually live inside userData: nothing to add.
     if (typeof p === 'string' && (same(p, userData) || isInside(userData, p))) continue;
-    const r = checkTarget(p, 'extra', { ...ctx, userData, appDir: mode === 'zip' ? path.dirname(exe) : null });
+    const r = checkTarget(p, 'extra', { ...ctx, userData, appDir: programDir });
     if (!r.ok) { dropped.push(r); continue; }
     if (!realMatches(r.path)) { dropped.push({ ...r, ok: false, reason: 'reached through a link' }); continue; }
     if (!extraDirs.some(q => same(q, r.path))) extraDirs.push(r.path);
   }
 
-  return { ok: true, plan: { mode, userData, exe, appDir, files, dirs, extraDirs }, dropped };
+  return { ok: true, plan: { mode, userData, exe, appDir, files, dirs, extraDirs, ...(uninstaller ? { uninstaller } : {}) }, dropped };
 }
 
 // The confirm dialog's text.
@@ -291,6 +310,9 @@ function confirmText(plan) {
   lines.push('');
   if (plan.mode === 'exe') {
     lines.push('- The program:', '   ' + plan.exe);
+  } else if (plan.mode === 'installer') {
+    lines.push('- The program folder, with everything in it:', '   ' + plan.appDir,
+      '- Its shortcuts, its entry in Settings > Apps and the asciiwraps: links');
   } else if (plan.mode === 'zip') {
     const folder = path.dirname(plan.exe);
     lines.push('- The program: ' + plan.files.length + ' files the app shipped in', '   ' + folder,
@@ -299,7 +321,7 @@ function confirmText(plan) {
     lines.push("The program itself isn't deleted when run from source.");
   }
   lines.push('', "This can't be undone.");
-  return { message: 'Uninstall ' + APP_NAME + '?', detail: lines.join('\n') };
+  return { message: 'Uninstall ' + DISPLAY_NAME + '?', detail: lines.join('\n') };
 }
 
 const q = p => '"' + p + '"';
@@ -311,6 +333,7 @@ function buildBat(plan, pid) {
   const all = [plan.userData, ...(plan.extraDirs || []), ...(plan.files || []), ...(plan.dirs || [])];
   if (plan.exe) all.push(plan.exe);
   if (plan.appDir) all.push(plan.appDir);
+  if (plan.uninstaller) all.push(plan.uninstaller);
   for (const p of all) {
     const problem = basicProblem(p, { protected: [] });
     if (problem) throw new Error('refusing to write ' + p + ' into the .bat: ' + problem);
@@ -321,7 +344,7 @@ function buildBat(plan, pid) {
   // name first (Git's find.exe, say) must not change what the .bat does.
   L.push('set "SYS=%SystemRoot%\\System32"');
   L.push('%SYS%\\chcp.com 65001 >nul');
-  L.push('title ' + APP_NAME + ' uninstall');
+  L.push('title ' + DISPLAY_NAME + ' uninstall');
   L.push('echo Uninstalling... Please wait.');
   // Wait for the app (pid) to exit, up to 60 s.
   L.push('set /a waited=0');
@@ -334,11 +357,22 @@ function buildBat(plan, pid) {
   L.push('goto wait');
   L.push(':still');
   L.push('echo.');
-  L.push(`echo ${APP_NAME} is still running, so nothing was uninstalled.`);
+  L.push(`echo ${DISPLAY_NAME} is still running, so nothing was uninstalled.`);
   L.push('echo Close it and choose Uninstall again.');
   L.push('%SYS%\\timeout.exe /t 5 /nobreak >nul 2>nul || %SYS%\\PING.EXE -n 6 127.0.0.1 >nul');
   L.push('(goto) 2>nul & del "%~f0"');
   L.push(':gone');
+  // An installed copy: its own uninstaller first (the shortcuts, the Apps
+  // entry, the program). _?= (last, never quoted) makes it run here, so this
+  // waits for it; it cannot delete itself then, so that is done below.
+  if (plan.mode === 'installer') {
+    L.push(`${q(plan.uninstaller)} /S /currentuser _?=${plan.appDir}`);
+    L.push('if not errorlevel 1 goto uninstalled');
+    L.push(`echo The uninstaller did not finish, so nothing else was removed. Uninstall ${DISPLAY_NAME} from Windows Settings, Apps.`);
+    L.push('%SYS%\\timeout.exe /t 8 /nobreak >nul 2>nul || %SYS%\\PING.EXE -n 9 127.0.0.1 >nul');
+    L.push('(goto) 2>nul & del "%~f0"');
+    L.push(':uninstalled');
+  }
   // Delete, and try again for a few seconds while helper processes let go.
   L.push('set /a tries=0');
   L.push(':remove');
@@ -348,6 +382,9 @@ function buildBat(plan, pid) {
     for (const f of plan.files) L.push('del /f /q ' + q(f) + ' 2>nul');
     for (const d of plan.dirs) L.push('rd ' + q(d) + ' 2>nul');
     if (plan.appDir) L.push('rd ' + q(plan.appDir) + ' 2>nul');
+  } else if (plan.mode === 'installer') {
+    L.push('del /f /q ' + q(plan.uninstaller) + ' 2>nul');
+    L.push('rd ' + q(plan.appDir) + ' 2>nul');
   }
   for (const d of [plan.userData, ...(plan.extraDirs || [])]) L.push('if exist ' + q(d) + ' rd /s /q ' + q(d) + ' 2>nul');
   const left = [];
@@ -370,6 +407,6 @@ function buildBat(plan, pid) {
 }
 
 module.exports = {
-  APP_NAME, checkTarget, basicProblem, protectedFolders, readShipped, shippedEntryProblem,
+  APP_NAME, UNINSTALLER_NAME, checkTarget, basicProblem, protectedFolders, readShipped, shippedEntryProblem,
   planUninstall, confirmText, buildBat, isInside, same,
 };

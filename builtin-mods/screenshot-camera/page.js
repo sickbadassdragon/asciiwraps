@@ -12,10 +12,11 @@
    the numpad's - and +) zoom (1.1.0; 1.2.0: not in the free camera, which
    keeps its own zoom); with the camera up its keys are its
    own, even those bound to world controls (camGate). In it a key (Space) saves a photo at 1 to 4
-   times the density ([ and ] choose; 2 by default; capped by the GPU's
-   limits): the glyph density and the canvas's pixels go up together for the
-   photo's frames only, the composed canvas is read right after the
-   compositor draws, both are put back, and a worker makes the PNG, which the
+   times the pixels ([ and ] choose; 2 by default; capped by the GPU's
+   limits), and as many more glyphs as the game's engine can draw of the same
+   view (photoPlan, 1.3.0): both go up for the photo's frames only, the
+   composed canvas is read right after the compositor draws, both are put
+   back, and a worker makes the PNG, which the
    app saves into Pictures\Asciilands (asciiwraps:save-photo, only while this
    mod's game code runs: src/photo-save.js).
 
@@ -24,7 +25,8 @@
    and night sky show in it as in the telescope. The two page scripts share
    a small contract on window, both sides reading the other only if present:
    - published here, read by far-terrain:
-       window.__asciiwrapsCameraGlyph  the glyph scale G (an integer 2 to 4)
+       window.__asciiwrapsCameraGlyph  the glyph scale G (an integer 2 to 4,
+         rounded: how many times the screen's columns the photo has)
          while a dense photo is taken, deleted otherwise. far-terrain's sky
          and torch glyphs are then drawn in glyph cells of G x G cells, so a
          photo keeps the stars' count and size as seen in play. Absent:
@@ -61,15 +63,53 @@
   // fits the GPU's texture, renderbuffer and viewport limits on each side and CAM_MAX_PIXELS in all (the drawing buffer
   // and the compositor's scene texture are 4 bytes a pixel each, twice that with the readback). A limit not known counts
   // as WebGL's least (4096). { scale, max, capped: the chosen scale did not fit }.
-  function cameraScale(want, width, height, limits) {
+  // pixels: another budget than CAM_MAX_PIXELS (Etched: CAM_MAX_ETCHED).
+  function cameraScale(want, width, height, limits, pixels) {
     const W = Math.max(1, Math.floor(width) || 1), H = Math.max(1, Math.floor(height) || 1), l = limits || {};
     const pos = v => (Number(v) > 0 ? Number(v) : 4096);
     const vp = Array.isArray(l.maxViewport) || ArrayBuffer.isView(l.maxViewport) ? l.maxViewport : [];
     const side = Math.min(pos(l.maxTexture), pos(l.maxRenderbuffer));
     let max = 1;
-    for (const s of CAM_SCALES) if (W * s <= Math.min(side, pos(vp[0])) && H * s <= Math.min(side, pos(vp[1])) && W * H * s * s <= CAM_MAX_PIXELS) max = s;
+    for (const s of CAM_SCALES) if (W * s <= Math.min(side, pos(vp[0])) && H * s <= Math.min(side, pos(vp[1])) && W * H * s * s <= (pixels || CAM_MAX_PIXELS)) max = s;
     const w = CAM_SCALES.includes(Math.round(want)) ? Math.round(want) : CAM_DEFAULT;
     return { scale: Math.min(w, max), max, capped: w > max };
+  }
+  // Etched draws the world into a multisampled target with a depth buffer, about 32 bytes a pixel: 24 million pixels are
+  // 0.8 GB of graphics memory, and running out of it costs the game its graphics context.
+  const CAM_MAX_ETCHED = 24e6;
+  // What the engine can draw (1.3.0; read out of its own code): a frame of more than 1024 columns or rows is refused (the
+  // page then drew the memory at address 0: bands of coloured noise), a render detail over 4 is taken as 1 (the photo
+  // showed a view several times too wide), and a camera zoom over 8 is cut to 8 (the same, less).
+  const CAM_MAX_CELLS = 1024, CAM_MAX_DETAIL = 4, CAM_MAX_VIEW = 8;
+  // The photo's glyph cell in pixels: the smallest whose frame the engine can draw with the same view, never larger than
+  // the screen's own cell at the photo's scale (the glyphs of the screen, sharper). The cell's maths is the game's own
+  // Resize; the factor (the engine's zoom, in cells) is the screen's times how much smaller the cell looks, so the photo
+  // frames exactly the screen's view (the game's detailFactor rounds: 3 % wider at 4x in a 1920 x 1080 window).
+  //   p: { width, height (CSS), dpr, scale (pixels, 1 to 4), detail (akGraphicsDetail), mag (akViewMagnification),
+  //        factor (akDetailFactor now), cell (now), ratio (canvas pixels per CSS pixel now), zoom (the camera's own, in the
+  //        telescope's mode), views: [the engine's zooms now, which grow with the factor] }
+  //   size(width, height, ratio), snap(cell): the game's.
+  // { cell, cols, rows, factor, glyph } or null when no cell will do.
+  function photoPlan(p, size, snap) {
+    const ratio = p.dpr * p.scale, area = size(p.width, p.height, ratio), mag = Math.max(1, Number(p.mag) || 1);
+    const same = Math.max(1, Math.ceil(p.cell * ratio / p.ratio - 1e-6)), last = same + 1;   // as large as on the screen
+    const first = Math.min(same, Math.max(1, Math.ceil(p.height * ratio * mag / (124 * (Number(p.detail) || 1) * p.scale)))), now = size(p.width, p.height, p.ratio);
+    // The authored glyph sizes end at 40 pixels: a larger cell is a whole number of the largest (its glyphs at 2 or 3 times), when that is clearly too small.
+    const most = snap(1e6), fit = c => { const s = snap(c); return s === most && c > s * 1.25 ? Math.ceil(c / s) * s : s; };
+    for (let c = first, tried = 0; c <= last; c++) {
+      const cell = fit(c);
+      if (cell === tried) continue; tried = cell;
+      if (cell > same * 1.25) return null;   // glyphs clearly larger than the screen's: rather a lower scale
+      const cols = Math.floor(area[0] / cell), rows = Math.floor(area[1] / cell);
+      if (cols < 1 || rows < 1) return null;
+      if (cols > CAM_MAX_CELLS || rows > CAM_MAX_CELLS) continue;
+      const k = (p.cell / p.ratio) / (cell / ratio), factor = (Number(p.factor) || 1) * k;
+      if (factor * Math.max(1, Number(p.zoom) || 1) > CAM_MAX_DETAIL * (1 + 1e-9)) continue;
+      if ((p.views || []).some(v => v > 0 && v <= CAM_MAX_VIEW && v * k > CAM_MAX_VIEW * 1.0005)) continue;
+      const glyph = Math.max(1, Math.min(4, Math.round(cols / Math.max(1, Math.floor(now[0] / p.cell)))));
+      return { cell, cols, rows, factor, glyph };
+    }
+    return null;
   }
   // The next scale up (dir 1) or down (-1), within 1 to 4.
   const cameraStep = (scale, dir) => Math.max(CAM_SCALES[0], Math.min(CAM_SCALES[CAM_SCALES.length - 1], Math.round(scale) + (dir > 0 ? 1 : -1)));
@@ -91,7 +131,7 @@
     if (CAM_SCALES.includes(old)) return { scale: old, migrate: true };
     return { scale: CAM_DEFAULT, migrate: false };
   }
-  // The camera's zoom (1.1.0): times the view's own, CAM_ZOOM_MIN to CAM_ZOOM_MAX, a press a step of CAM_ZOOM_STEP
+  // The camera's zoom (1.1.0; working since 1.3.0): times the view's own, CAM_ZOOM_MIN to CAM_ZOOM_MAX, a press a step of CAM_ZOOM_STEP
   // on the grid of its powers (so 1x is always on the way back), the ends clamped.
   const CAM_ZOOM_MIN = 0.25, CAM_ZOOM_MAX = 4, CAM_ZOOM_STEP = 1.25;
   function zoomStep(z, dir) {
@@ -154,7 +194,7 @@
   const CAM_ROWS = { camera: 'asciiwrapsCamera', shot: 'asciiwrapsCameraShot', bigger: 'asciiwrapsCameraBigger', smaller: 'asciiwrapsCameraSmaller',
     zoomIn: 'asciiwrapsCameraZoomIn', zoomOut: 'asciiwrapsCameraZoomOut' };
   const cam = { stopped: false, glyph: 1, busy: false, saving: false, up: false, hint: null, toast: null, toastTimer: 0, bound: false, bindTries: 0, status: '',
-    last: null, enc: null, encId: 0, encWait: new Map(), scale: CAM_DEFAULT, gate: false };
+    last: null, enc: null, encId: 0, encWait: new Map(), scale: CAM_DEFAULT, gate: false, savedAt: -1e9 };
   try {
     const s = storedScale(k => localStorage.getItem(k));
     cam.scale = s.scale;
@@ -220,12 +260,26 @@
     camApi.key({ code: m[1], repeat: m[2] === '1' }, true, camFree());
   }
   document.addEventListener('asciiwraps-camera-key', camGateKey);
+  const camEtched = () => { try { const E = window.Browserlands && window.Browserlands.effects; return !!(E && typeof E.quiet === 'function' && E.quiet()); } catch { return false; } };
+  // The engine's numbers, 0 when it does not have them.
+  const engine = (name, ...a) => { try { return Number(window.Module['_' + name](...a)) || 0; } catch { return 0; } };
+  // How to draw a photo of F times the screen's pixels now (photoPlan), or null.
+  function camPlan(F, dpr) {
+    const RR = window.BrowserlandsRenderResolution, lab = camLab(), H = innerHeight, mag = Math.max(1, Number(window.akViewMagnification) || 1);
+    const cell = Number(window.ak_cell_height) || 0, ratio = Number(window.ak_ratio) || dpr, free = camFree();
+    if (!cell) return null;
+    const views = [engine('AK_GetGameplayCameraZoom')];
+    if (free) views.push(engine('AK_CameraExperimentValue', 6));
+    return photoPlan({ width: innerWidth, height: H, dpr, scale: F, detail: window.akGraphicsDetail, mag, factor: window.akDetailFactor, cell, ratio,
+      zoom: !free && lab && typeof lab.zoomNow === 'function' ? lab.zoomNow() : 1, views },
+    (w, h, r) => RR.size(w, h, r), c => (window.akSnapCell ? window.akSnapCell(c) : c));
+  }
   // Limits of the game's canvas context, the base canvas (Full resolution, the device's pixels) and the scale it allows.
   function camFit() {
     const gl = window.ak_ctx, l = {};
     try { if (gl && !gl.isContextLost()) { l.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE); l.maxRenderbuffer = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE); l.maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS); } } catch {}
-    const dpr = Number(window.akNativePixelRatio) || window.devicePixelRatio || 1;
-    return { ...cameraScale(cam.scale, innerWidth * dpr, innerHeight * dpr, l), dpr, limits: l };
+    const dpr = Number(window.akNativePixelRatio) || window.devicePixelRatio || 1, etched = camEtched();
+    return { ...cameraScale(cam.scale, innerWidth * dpr, innerHeight * dpr, l, etched ? CAM_MAX_ETCHED : 0), dpr, etched, limits: l };
   }
   function camHintEl() {
     let h = cam.hint;
@@ -241,7 +295,7 @@
   function camHint() {
     if (!cam.up) { if (cam.hint) cam.hint.hidden = true; return; }
     const f = camFit(), h = camHintEl();
-    const scale = f.capped ? f.max + '× (' + cam.scale + '× is over this GPU\'s limit)' : f.scale + '×';
+    const scale = f.capped ? f.max + '× (' + cam.scale + '× is too large here)' : f.scale + '×';
     // The camera's keys are its own while it is up (1.1.0), so no word about world controls that share them.
     const b = camKeys(), lab = camLab();
     let zoom = 0;
@@ -310,7 +364,6 @@
   // A photo waits for far-terrain's land of this view while it loads (CAM_LOAD_MS at most); then the frame settles at
   // the raised size (CAM_SETTLE_MAX frames or CAM_SETTLE_MS at most).
   const CAM_LOAD_MS = 8000, CAM_SETTLE_MAX = 12, CAM_SETTLE_MS = 6000;
-  const camFrame = () => new Promise(r => requestAnimationFrame(r));
   // The PNG encoder: a worker (the page's main thread only reads the pixels): rows flipped (WebGL reads bottom up),
   // then OffscreenCanvas.convertToBlob.
   function camEncoder() {
@@ -338,6 +391,8 @@
     w.onerror = e => { for (const f of cam.encWait.values()) f({ error: e.message || 'encoder failed' }); cam.encWait.clear(); };
     return w;
   }
+  // A minute at most for the encoder, and for the app to save it (a photo that never ends would block the next).
+  const within = (p, what) => { let t = 0; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(what + ' took too long')), 60000); })]).finally(() => clearTimeout(t)); };
   function camEncode(px, w, h) {
     return new Promise((resolve, reject) => {
       const id = ++cam.encId;
@@ -356,6 +411,8 @@
     const fbKind = two ? gl.READ_FRAMEBUFFER : gl.FRAMEBUFFER, fb = gl.getParameter(two ? gl.READ_FRAMEBUFFER_BINDING : gl.FRAMEBUFFER_BINDING);
     const pack = two ? gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) : null, align = gl.getParameter(gl.PACK_ALIGNMENT);
     const px = new Uint8Array(w * h * 4);
+    // An error of the game's own from before would be read as this one's.
+    for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);
     try {
       gl.bindFramebuffer(fbKind, null); if (two) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
       gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -364,9 +421,13 @@
     }
     const err = gl.getError();
     if (err !== gl.NO_ERROR) throw new Error('reading the canvas failed (GL error ' + err + ')');
+    // Nothing at all in it (every pixel looked at is 0): no picture, never saved as one.
+    let any = false;
+    for (let i = 0, step = Math.max(1, Math.floor(w * h / 20000)) * 4; i < px.length && !any; i += step) any = !!(px[i] | px[i + 1] | px[i + 2]);
+    if (!any) throw new Error('the picture came out empty');
     return { px, w, h };
   }
-  // A photo. Never lowers anything the game draws: density and canvas go up for the photo's frames only, then exactly back.
+  // A photo. Never lowers anything the game draws: pixels and glyphs go up for the photo's frames only, then exactly back.
   async function shoot() {
     const lab = camLab(), RR = window.BrowserlandsRenderResolution, E = window.Browserlands && window.Browserlands.effects, gl = window.ak_ctx;
     if (cam.busy || cam.saving || cam.stopped) return;
@@ -374,27 +435,30 @@
     const save = window.__asciiwrapsPhoto && window.__asciiwrapsPhoto.save;
     if (typeof save !== 'function') { camToast('Photos need Asciilands Desktop with photo saving (this app is older).', true); return; }
     cam.busy = true;
-    const m = { scale: 0, capped: false, loadWaitMs: 0, settleFrames: 0, settleMs: 0, settled: false, readMs: 0, hitchMs: 0, restoreMs: 0, encodeMs: 0, saveMs: 0,
-      width: 0, height: 0, bytes: 0, cells: '', cellsBefore: '', far: false, torches: 0, error: '' };
-    const before = { ratio: Object.prototype.hasOwnProperty.call(RR, 'ratio') ? RR.ratio : undefined, hadDetail: Object.prototype.hasOwnProperty.call(window, 'akGraphicsDetail'),
-      detail: window.akGraphicsDetail, cw: gl.canvas.width, ch: gl.canvas.height };
+    const m = { scale: 0, glyph: 1, capped: false, lowered: 0, etched: false, loadWaitMs: 0, settleFrames: 0, settleMs: 0, settled: false, readMs: 0, hitchMs: 0, restoreMs: 0,
+      encodeMs: 0, saveMs: 0, width: 0, height: 0, bytes: 0, cells: '', cellsBefore: '', detail: 0, detailBefore: 0, far: false, torches: 0, error: '' };
+    const own = k => (Object.prototype.hasOwnProperty.call(RR, k) ? RR[k] : undefined);
+    const before = { ratio: own('ratio'), detailFactor: own('detailFactor') };
     const finish = E.finish;
-    let raised = false, restored = false, wrapped = false, tRaise = 0;
-    // Back exactly as it was: the resolution's own ratio(), the density, the glyph scale, one Resize and a fresh frame.
+    let raised = false, wrapped = null, tRaise = 0, giveUp = null;
+    const zoomApply = () => { try { if (typeof lab.zoomApply === 'function') lab.zoomApply(); } catch {} };
+    // Back exactly as it was: the resolution's own ratio() (which sets its cell again) and detailFactor(), the glyph scale, one Resize and
+    // a fresh frame. The density setting (akGraphicsDetail) is never touched (1.3.0).
     const restore = () => {
-      if (restored) return; restored = true;
-      if (wrapped && E.finish !== finish) E.finish = finish;
+      if (wrapped) { if (E.finish === wrapped) E.finish = finish; wrapped = null; }
       if (!raised) return;
+      raised = false;
       const t = performance.now();
-      if (before.ratio === undefined) delete RR.ratio; else RR.ratio = before.ratio;
-      if (before.hadDetail) window.akGraphicsDetail = before.detail; else delete window.akGraphicsDetail;
+      for (const k of ['ratio', 'detailFactor']) if (before[k] === undefined) delete RR[k]; else RR[k] = before[k];
       setGlyph(1);
-      try { window.Resize(null); } catch (err) { m.error = m.error || 'restore: ' + (err && err.message || err); }
+      try { window.Resize(null); zoomApply(); } catch (err) { m.error = m.error || 'restore: ' + (err && err.message || err); }
       far().redraw();
       m.restoreMs = +(performance.now() - t).toFixed(1);
       m.hitchMs = +(performance.now() - tRaise).toFixed(1);
     };
-    const watchdog = setTimeout(() => { m.error = m.error || 'timed out'; restore(); }, 30000);
+    // Whatever happens, 30 s and the photo is given up: everything back, and the promise it waits on ends (1.3.0: it
+    // could wait for ever, and the camera took no more photos).
+    const watchdog = setTimeout(() => { restore(); if (giveUp) giveUp(new Error('it took too long')); }, 30000);
     try {
       // 1. far-terrain mid-load (if it is there): wait for the land in view.
       const t0 = performance.now();
@@ -405,64 +469,92 @@
       }
       m.loadWaitMs = Math.round(performance.now() - t0);
       cam.status = 'Taking the photo...'; camHint();
-      await camFrame();
-      // 2. Up: canvas pixels (Full resolution times the scale: ratio() of render-resolution.js, which Resize asks) and
-      // glyph density, by the same factor, so the cell keeps its size in pixels and the view gets scale x the cells.
-      const f = camFit(), F = f.scale, link = far(), b = link.begin();
-      m.scale = F; m.capped = f.capped; m.far = !!b.far; m.torches = b.torches || 0;
-      m.cellsBefore = (window.ak_width | 0) + 'x' + (window.ak_height | 0);
-      // From here to the restore: no reset of the camera (it waits), and the game's slow-readback trial and misdraw
-      // check leave these frames out (patches.json screenshot-camera-checks; far-terrain's trial and parity too).
+      await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 250); });   // a frame for the hint to show; not for ever in a window that draws none
+      if (!lab.cameraUp()) throw Object.assign(new Error('the camera was put down first'), { quiet: true });
+      // 2. Up: canvas pixels (Full resolution times the scale: ratio() of render-resolution.js, which Resize asks) and the
+      // glyph cell (its cell, which Resize takes as it is), as small as the engine can draw it (photoPlan). A size that
+      // cannot be had (no cell for it, or the browser gives a smaller canvas) is tried again one scale lower.
+      const f = camFit(), link = far(), b = link.begin();
+      m.capped = f.capped; m.etched = f.etched; m.far = !!b.far; m.torches = b.torches || 0;
+      m.cellsBefore = (window.ak_width | 0) + 'x' + (window.ak_height | 0); m.detailBefore = window.akDetailFactor;
+      // From here to the restore: no change of the camera's mode (it waits), and the game's speed trials and misdraw
+      // check leave these frames out (patches.json screenshot-camera-checks and -light; far-terrain's trial and parity too).
       setBusy(true); lab.hold(true);
       tRaise = performance.now();
-      if (F > 1) {
-        RR.ratio = function (width, height, deviceRatio) { this.cell = 0; return deviceRatio * F; };
-        window.akGraphicsDetail = (Number(before.detail) || 1) * F;
-        setGlyph(F); raised = true;
-        window.Resize(null);
-        link.redraw();
+      let F = f.scale, plan = null, want = null;
+      for (;; F--) {
+        const W = Math.floor(innerWidth * f.dpr * F), H = Math.floor(innerHeight * f.dpr * F);
+        // At 1x nothing changes, unless the canvas is at less than Full (Half resolution): a photo is never less.
+        if (F === 1 && gl.canvas.width >= W - 1) break;
+        plan = camPlan(F, f.dpr);
+        if (plan) {
+          const ratio = f.dpr * F, cell = plan.cell, factor = plan.factor;
+          RR.ratio = function () { this.cell = cell; return ratio; };
+          RR.detailFactor = () => factor;
+          setGlyph(plan.glyph); raised = true;
+          window.Resize(null); zoomApply();
+          want = { W, H };
+          if (gl.canvas.width === W && gl.canvas.height === H && gl.drawingBufferWidth === W && gl.drawingBufferHeight === H &&
+              window.ak_max_width === plan.cols && window.ak_max_height === plan.rows && window.akDetailFactor > 0 && window.akDetailFactor <= CAM_MAX_DETAIL * (1 + 1e-9)) { link.redraw(); break; }
+          restore();
+        }
+        if (F === 1) throw new Error('the game cannot draw this view as a photo');
+        m.lowered++;
       }
+      m.scale = F; m.glyph = raised ? plan.glyph : 1; m.detail = window.akDetailFactor;
       // 3. Settle and read: at the compositor's draw, once the frame is drawn at the new size (and, with far-terrain,
       // its far land drawn into a pass of the new size and the torches' mask of that size in); then everything back in
-      // the same task.
+      // the same task. A frame that is not of that size, or that the engine did not draw (its address is 0), is never
+      // saved (1.3.0: the last one was, whatever it was).
       const shot = await new Promise((resolve, reject) => {
-        let frames = 0;
-        const want = Math.floor(innerWidth * f.dpr * F) - 1;
-        E.finish = function () {
+        let frames = 0, left = 0;
+        const end = err => { clearInterval(left); restore(); reject(err); };
+        giveUp = end;
+        const good = () => !!window.ak_prev_mem && !gl.isContextLost() && (!raised || (gl.canvas.width === want.W && gl.canvas.height === want.H &&
+          gl.drawingBufferWidth === want.W && gl.drawingBufferHeight === want.H && window.ak_width === plan.cols && window.ak_height === plan.rows));
+        wrapped = E.finish = function () {
           const out = finish.apply(this, arguments);
+          if (wrapped === null) return out;
           try {
             frames++;
-            const sized = !raised || (gl.canvas.width >= want && gl.drawingBufferWidth === gl.canvas.width && gl.drawingBufferHeight === gl.canvas.height);
+            const ok = good(), late = frames >= CAM_SETTLE_MAX || performance.now() - tRaise > CAM_SETTLE_MS;
             // At 1x nothing changed: the next frame as it is (a still camera runs no new pass to wait for).
-            const done = !raised || (sized && frames >= 3 && link.ready(b, raised));
+            const done = ok && (!raised || (frames >= 3 && link.ready(b, raised)));
             if (frames === 2 && raised) link.redraw();
-            if (done || frames >= CAM_SETTLE_MAX || performance.now() - tRaise > CAM_SETTLE_MS) {
+            if (done || (late && ok)) {
               m.settleFrames = frames; m.settled = done; m.settleMs = Math.round(performance.now() - tRaise);
               m.cells = (window.ak_width | 0) + 'x' + (window.ak_height | 0);
               const a = performance.now(), r = camRead(gl);
               m.readMs = +(performance.now() - a).toFixed(1);
-              restore();
-              resolve(r);
-            }
-          } catch (err) { restore(); reject(err); }
+              clearInterval(left); restore(); resolve(r);
+            } else if (late) end(new Error('the game did not draw it at this size'));
+          } catch (err) { end(err); }
           return out;
         };
-        wrapped = true;
+        // No frame composed at all (a crossing holds the picture, the window is hidden, the graphics card was lost).
+        left = setInterval(() => {
+          if (gl.isContextLost()) end(new Error('the graphics card dropped the game\'s picture; try a smaller scale'));
+          else if (performance.now() - tRaise > CAM_SETTLE_MS + 2000) end(new Error('the game is not drawing the world just now'));
+        }, 200);
       });
+      giveUp = null;
       clearTimeout(watchdog);
       if (!m.hitchMs) m.hitchMs = +(performance.now() - tRaise).toFixed(1);
       // 4. The camera is free again (a release of its key while the photo was taken lets it down now).
       cam.busy = false; setBusy(false); lab.hold(false);
       cam.saving = true; cam.status = 'Saving the photo...'; camHint();
       m.width = shot.w; m.height = shot.h;
-      const e0 = performance.now(), enc = await camEncode(shot.px, shot.w, shot.h);
+      const e0 = performance.now(), enc = await within(camEncode(shot.px, shot.w, shot.h), 'making the PNG');
       m.encodeMs = Math.round(performance.now() - e0);
-      const s0 = performance.now(), res = await save(new Uint8Array(enc.png));
+      // The app saves one photo a second at most: a quicker one waits its turn (1.3.0: it was lost).
+      const wait = 1100 - (performance.now() - cam.savedAt);
+      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      const s0 = cam.savedAt = performance.now(), res = await within(save(new Uint8Array(enc.png)), 'saving it');
       m.saveMs = Math.round(performance.now() - s0); m.bytes = enc.png.byteLength;
       if (!res || !res.ok) throw new Error(res && res.error || 'the app did not save it');
       m.name = res.name;
-      const mb = enc.png.byteLength / 1048576;
-      camToast('Photo saved: ' + shot.w + ' × ' + shot.h + ' (' + (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + ' MB), Pictures\\Asciilands\\' + res.name);
+      const mb = enc.png.byteLength / 1048576, low = m.lowered ? ' at ' + m.scale + '×, the most that fits' : '';
+      camToast('Photo saved' + low + ': ' + shot.w + ' × ' + shot.h + ' (' + (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + ' MB), Pictures\\Asciilands\\' + res.name);
     } catch (err) {
       m.error = String(err && err.message || err);
       restore();
@@ -473,8 +565,8 @@
       if (cam.busy) { cam.busy = false; setBusy(false); try { lab.hold(false); } catch {} }
       cam.saving = false; cam.status = ''; camHint();
       // Checks: everything as it was.
-      m.restoredOk = (before.ratio === undefined ? !Object.prototype.hasOwnProperty.call(RR, 'ratio') : RR.ratio === before.ratio) &&
-        window.akGraphicsDetail === before.detail && E.finish === finish && cam.glyph === 1 && window.__asciiwrapsCameraGlyph === undefined;
+      m.restoredOk = own('ratio') === before.ratio && own('detailFactor') === before.detailFactor &&
+        E.finish === finish && cam.glyph === 1 && window.__asciiwrapsCameraGlyph === undefined;
       cam.last = m;
     }
   }

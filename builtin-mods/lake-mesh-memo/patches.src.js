@@ -2,7 +2,7 @@
 /* lake-mesh-memo: the source of patches.json (node
    scripts/build-builtin-mods.js writes it; never edit patches.json by hand).
 
-   What is slow (measured 9 Dec 2026, see CHANGESEXPERIMENTAL.md fix 10): a lake in view
+   What is slow (measured 9 Dec 2026, see docs/app/measurements.md): a lake in view
    makes the engine draw the whole world a second time at the lake's level
    (index.wasm, the water-body loop after the main render), and with
    reflections in the lake that second render covers the whole screen. The

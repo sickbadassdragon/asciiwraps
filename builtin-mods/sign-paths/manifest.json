@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "sign-paths",
+  "name": "Optimization Mod #26",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Smoother walking near signs in towns.",
+  "details": "Checking whether a wall hides a sign looks only at the buildings near it instead of every building in the region. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "offKey": "signPaths",
+  "patches": "patches.json"
+}

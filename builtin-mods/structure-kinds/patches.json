@@ -1,0 +1,12 @@
+[
+  {
+    "id": "kind-by-type",
+    "file": "browserlands/interiors.js",
+    "edits": [
+      {
+        "find": "  const kind=row=>{\n    const type=row.structure_type,hit=kinds.get(row);\n    if(hit&&hit.type===type)return hit.kind;\n    const value=String(type||'').replace(/^(wood|stone)_/,'');\n    kinds.set(row,{type,kind:value});return value;\n  };",
+        "replace": "  const __alKinds=new Map();\n  const kind=row=>{\n    const type=row.structure_type;\n    if(typeof type!=='string'||(globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.structureKinds))){const hit=kinds.get(row);if(hit&&hit.type===type)return hit.kind;const value=String(type||'').replace(/^(wood|stone)_/,'');kinds.set(row,{type,kind:value});return value;}\n    let v=__alKinds.get(type);\n    if(v===undefined){v=type.replace(/^(wood|stone)_/,'');__alKinds.set(type,v);}\n    return v;\n  };"
+      }
+    ]
+  }
+]

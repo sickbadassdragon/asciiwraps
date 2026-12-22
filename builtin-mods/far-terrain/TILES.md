@@ -1,9 +1,9 @@
 # Far-terrain tiles (FTT1, FTT2)
 
-The players' buildings (1.5.0: feed, fetching, the baked FTB1 format, drawing)
-are in BUILDINGS.md.
+The players' buildings (feed, fetching, the baked FTB1 format, drawing) are in
+[BUILDINGS.md](BUILDINGS.md).
 
-## Changes from the agreed format (read first)
+## Things to know (read first)
 
 1. **Heights are in game z units, not metres.** `hMin`, `hMax` (header and
    index.json) and the decoded heights use the unit of the game's own z:
@@ -23,16 +23,14 @@ are in BUILDINGS.md.
 3. **Tiles are deflated** (zlib, `DecompressionStream('deflate')`), whole file,
    still named `<region-id>.bin`. A file starting with `FTT1` is uncompressed
    (the baker writes those with `--raw`); anything else is inflated first.
-   index.json says `"compression": "deflate"`. 2.9x smaller (3.1 MB instead
-   of 8.9 MB for the first 107 tiles; 15.6 MB for all 889).
+   index.json says `"compression": "deflate"`. About 2.9x smaller.
 4. index.json has extra fields (ignore them if not needed): top level
    `compression`, `zUnit`, `zPerMetre`, `colour`; per region `hexMin`,
    `hexMax` (height range inside the hex only), `name`, `biome`, `map` (the
    source map file).
-5. **FTT2 (Dec 9, far-terrain 1.2.0):** the same tile with two vegetation
-   grids appended (biome id, foliage density) and the biome table in
-   index.json (`vegetation`); see Vegetation. Every shipped tile is FTT2.
-   Readers of FTT1 read FTT2 by its first 24 + 5·N² bytes.
+5. **FTT2:** the FTT1 tile with two vegetation grids appended (biome id, foliage density) and the
+   biome table in index.json (`vegetation`); see Vegetation. Every shipped tile is FTT2. Readers of
+   FTT1 read FTT2 by its first 24 + 5·N² bytes.
 
 ## Files
 
@@ -97,19 +95,14 @@ index and says so).
    of temperate greens sharing a colour: 12/20, 17/20, 3/11, and 0/1/12 in the
    other variant); family and density right for 100%. Colours from tables not
    on disk (46 of 94, 20% of all points) have no id, only the family.
-2. **Biome per point**: the classifier of the sound research
-   (`asciiwraps-research/audio/tools/biome-core.js`, DESIGN.md 2.5.2 steps 1
-   and 5) with the palette entries as tokens: signatures from the cores of
-   the cleanest hexes of each label (all 966 tiles), candidates = the labels
-   of the hex a point lies in, its neighbours and their zones' base biomes,
-   ln 4 margin in a 3-point window, 5 × 5 majority, water and shore neutral;
-   then the grassland rule (plains / savanna / thorn scrub only where meadow,
-   savanna or scrub ground shows within 160 m; plain temperate green is
-   forest). **Measured** against the 83 cached 16 m grids of the research
-   (cell i against point i, 8 m apart): raw biome the same for 94.2% of
-   cells (96.1% inside the hexes); zone after the grassland rule against
-   their blob zones 95.3% (97.1%). Worst grids: savanna / thorn scrub edges
-   (p21-p17 76%, p17-m6 77%).
+2. **Biome per point**: a classifier with the palette entries as tokens: signatures from the cores of
+   the cleanest hexes of each label (all 966 tiles), candidates = the labels of the hex a point lies in,
+   its neighbours and their zones' base biomes, ln 4 margin in a 3-point window, 5 × 5 majority, water
+   and shore neutral; then the grassland rule (plains / savanna / thorn scrub only where meadow,
+   savanna or scrub ground shows within 160 m; plain temperate green is forest). **Measured** against
+   83 reference 16 m grids (cell i against point i, 8 m apart): raw biome the same for 94.2% of cells
+   (96.1% inside the hexes); zone after the grassland rule 95.3% (97.1%). Worst grids: savanna / thorn
+   scrub edges (p21-p17 76%, p17-m6 77%).
 3. **Foliage density**: the ground's density times the biome's `trees`,
    blurred (5 × 5 points, 1-2-3-2-1) so forest edges feed out, 0 at or below
    the sea surface + 0.5 m. 0..255.

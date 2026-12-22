@@ -44,4 +44,9 @@ contextBridge.exposeInMainWorld('launcher', {
     if (typeof fn !== 'function') return;
     ipcRenderer.on('launcher:changed', () => { try { fn(); } catch {} });
   },
+  // fn() when the app wants Browse mods shown (a share link for a mod the player lacks).
+  onOpenBrowse: fn => {
+    if (typeof fn !== 'function') return;
+    ipcRenderer.on('launcher:open-browse', () => { try { fn(); } catch {} });
+  },
 });

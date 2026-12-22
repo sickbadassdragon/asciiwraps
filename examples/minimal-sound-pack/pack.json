@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "minimal-sound-pack",
+  "name": "Minimal sound pack",
+  "author": "you",
+  "version": "1.0.0",
+  "description": "A soft chime when menus open and close.",
+  "license": "CC0-1.0"
+}

@@ -1,0 +1,6 @@
+/* The app removes this stylesheet itself when the mod is switched off. */
+html.clock-highlight #zone-clock {
+  font-weight: bold !important;
+  color: #ffe08a !important;
+  text-shadow: 0 0 3px #000;
+}

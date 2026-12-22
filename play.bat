@@ -1,13 +1,13 @@
 @echo off
 setlocal EnableExtensions
 rem ------------------------------------------------------------------------
-rem  Runs Asciilands Desktop straight from this folder (no build needed).
+rem  Runs the Asciiwraps Modloader straight from this folder (no build needed).
 rem  Changes to the files here apply the next time you start it.
 rem  Logins and settings are the same as the installed app's
 rem  (%APPDATA%\Asciilands Desktop).
 rem ------------------------------------------------------------------------
 cd /d "%~dp0"
-title Asciilands Desktop
+title Asciiwraps Modloader
 
 where node >nul 2>nul
 if errorlevel 1 goto nonode
@@ -35,11 +35,11 @@ if errorlevel 1 (
   goto failed
 )
 
-echo  Starting Asciilands Desktop...
+echo  Starting Asciiwraps Modloader...
 call node node_modules\electron\cli.js . %*
 if errorlevel 1 (
   echo.
-  echo  Asciilands Desktop stopped with an error ^(see above^).
+  echo  Asciiwraps Modloader stopped with an error ^(see above^).
   goto failed
 )
 exit /b 0

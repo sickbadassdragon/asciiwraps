@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "key-handlers",
+  "name": "Optimization Mod #30",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Less work while you hold a key or turn the mouse wheel.",
+  "details": "Each key press asks the game only for what it needs instead of copying its whole state. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "offKey": "keyChecks",
+  "patches": "patches.json"
+}

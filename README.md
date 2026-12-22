@@ -1,208 +1,99 @@
-# asciiwraps
+<p align="center"><img src="docs/banner.png" alt="asciiwraps" width="640"></p>
 
-An unofficial Windows desktop app for [Asciilands](https://asciilands.io/play/). It loads the official
-game from asciilands.io and adds themes, a custom CSS layer and performance fixes. Once installed,
-the app is called **Asciilands Desktop**.
+# Asciiwraps Modloader
+
+Play [Asciilands](https://asciilands.io/play/) in its own Windows app, with themes, sound packs and
+mods you can switch on and off.
+
+> [!IMPORTANT]
+> **New here? Start with the [install guide](https://asciiwraps.com/install/).**
+> It shows what to download and what to do when Windows warns you.
 
 > [!NOTE]
-> Fan-made. Not made by or affiliated with the Asciilands developers. The game and its content
-> belong to them.
+> The Modloader is still experimental. Its version numbers start with **1**. Main, our simpler app
+> that only makes the game faster, starts with **2**. They are separate apps, so Modloader 1.x is not
+> an old version of Main. [Which one should I get?](https://github.com/sickbadassdragon/asciiwraps#readme)
 
-## Features
+## What you can do
 
-- A launcher: Play, Configure themes and mods, Recommended settings, Uninstall
-- Its own window with F11 full screen, running on your dedicated GPU
-- Themes for the menus and HUD (fonts, colours, images, sounds, music) that switch live
-- Sound packs that replace game sounds and music, on top of any theme
-- A Configure screen with the theme, the sound pack, script mods and their warnings in one place
-- Recommended settings: the game's own video settings chosen for your PC, written only when you
-  press Apply, with Undo
-- Script mods (`.asciimod`): small add-ons that run apart from the game's code, with a read-only
-  feed of your own region and position. Verified ones are signed by the maintainer and may reach
-  only the addresses they list, never the game's servers; unsigned ones are off by default and
-  never get network access
-- Install a `.theme`, `.asciisound` or `.asciimod` file from the Mods menu, the Configure screen
-  or by dropping it onto the window; make your own themes and sound packs with the
-  [theme creator](https://sickbadassdragon.github.io/asciiwraps/theme/) and
-  [sound editor](https://sickbadassdragon.github.io/asciiwraps/sound/)
-- `custom.css` in your mods folder for your own tweaks, applied as soon as you save
-- Position readout under the minimap
-- Frame rate cap in even steps of your refresh rate (never below 20 fps: the game's loop also sends
-  your position, 20 times a second)
-- Game optimizations (interior view and Dollhouse mask, HUD and timer updates, menu closing,
-  world effects, worn ground, region crossings, the forge screen), each a bundled mod in your mods
-  folder, with no change to anything sent to the server and switchable one by one in Configure
-  (Performance > Game optimizations...), listed as Optimization Mod #1 to #23 (see CHANGES.md for
-  which is which). Crossing into a large town froze for about 1.1 s; now about 0.5 s
-- Larger JS memory nursery on PCs with 8 GB of RAM or more, for fewer garbage-collection pauses
-- Chests, stations and market stalls open instantly while the server responds (the instant-panels mod, Optimization Mod #13)
-- **Ctrl+Shift+M** opens the app menu anywhere
-- An Uninstall button that removes the program and its data folder, and nothing else
+- **Change the look.** Themes restyle the menus and HUD, and most changes show while you play.
+- **Change the sound.** Sound packs replace the game's sounds and music, and work with any theme.
+- **Add mods** from the list in the app:
+  - **Waypoint Notebook**: save as many waypoints as you like and share one with a link.
+  - **Far terrain**: see distant land, towns and the night sky through the telescope.
+  - **Screenshot camera**: take large, sharp pictures without the HUD.
+- **Play more smoothly.** The same speed fixes as Main are included, each with its own switch.
+- **Get settings that suit your PC.** **Recommended settings** suggests video settings, and nothing
+  changes until you press **Apply**.
 
-## Build it yourself
+## Installing
 
-Requirements: Windows 10/11 (64-bit) and [Node.js LTS](https://nodejs.org/) (default install options).
+Get the newest **Asciiwraps Modloader** (version 1.x) from the
+[releases page](https://github.com/sickbadassdragon/asciiwraps/releases):
 
-1. Get the code: **Code > Download ZIP** and extract it, or
-   `git clone https://github.com/sickbadassdragon/asciiwraps.git`.
-2. Run `build.bat`. The first run downloads Electron and the build tools (~300 MB, a few minutes).
-3. The output is `dist\Asciilands-Desktop-<version>-win-x64-local.zip`, with its checksum in
-   `dist\SHA256SUMS.txt`.
+- **Installer** (`Asciiwraps-Modloader-Setup-….exe`), the easiest. It adds shortcuts and doesn't
+  need admin rights.
+- **Portable** (`Asciiwraps-Modloader-…-portable.exe`): one file that runs from anywhere.
+- **Zip** (`Asciiwraps-Modloader-…-win-x64.zip`): extract all of it, then run `Asciilands Desktop.exe`.
 
-`build.bat --public` builds exactly what is published on Releases (only the themes in this repo),
-named `Asciilands-Desktop-<version>-win-x64.zip`. A build without `--public` takes every theme in
-your `themes\` folder, including ones you may not share, so its name ends in `-local`.
-Your own build's checksum will differ from the release's, because zips record file times.
+You need 64-bit Windows 10 or 11. Windows may say it "protected your PC", because the app isn't
+code-signed. Choose **More info**, then **Run anyway**. Only do that for a copy from this GitHub page.
 
-Troubleshooting:
+## Using it
 
-- **`node` or `npm` not recognized:** open a new terminal, or restart after installing Node.js.
-- **Odd path errors:** move the folder to a short path outside OneDrive, e.g. `C:\asciiwraps`.
-- **Download errors:** delete `node_modules` and run `build.bat` again.
+The launcher opens first. Press **Play** to start the game, or **Themes and mods…** to change things.
 
-> [!TIP]
-> **Prefer the prebuilt app?** From [Releases](../../releases), download either
-> `Asciilands-Desktop.exe` (one file, nothing to extract) or the zip (extract it and run
-> `Asciilands Desktop.exe`). Your themes, mods, sound packs and script mods live in `%APPDATA%\Asciilands Desktop`.
-> Windows may show "Windows protected your PC" because the app isn't code-signed: choose **More info > Run anyway**.
+| I want to... | Do this |
+| --- | --- |
+| Get a mod | **Themes and mods…** > **Browse mods** > **Download** |
+| Get a theme or sound pack | **Themes and mods…** > **Browse themes/soundpacks** > **Download** |
+| Add a file someone sent me | Drop the `.asciimod`, `.theme` or `.asciisound` file on the game window, or press **Add files…** |
+| Change things while playing | Press **Ctrl+Shift+M** and open **Mods** |
+| Play full screen | Press **F11** |
+| Go back to the normal look | **Ctrl+Shift+M** > **Mods** > **Theme** > **Original** |
 
-## Using the app
+Mods start when the game loads, so the app offers to reload the game after you switch one.
 
-The app folder holds only the program. Everything of yours is in `%APPDATA%\Asciilands Desktop`:
+## Questions
 
-```
-Asciilands Desktop\                the app folder (or just Asciilands-Desktop.exe)
-  Asciilands Desktop.exe
-  resources\themes\                the themes that come with the app (read-only)
-  resources\shipped-files.json     every file the zip shipped, for Uninstall
+**Is this official?** No. It's fan-made and not affiliated with the Asciilands developers. It opens
+the real game from asciilands.io, and the game belongs to them.
 
-%APPDATA%\Asciilands Desktop\
-  themes\           installed themes, one folder each
-  sounds\           installed sound packs, one folder each
-  mods\             your custom.css and file overrides, and the mods,
-                    one folder each (the game optimizations come with the app)
-  mods\mods.json    which mods are on, and what you approved
-  settings.json     settings
-                    (logins and caches are here too)
-```
+**Are mods safe?** Mods marked **Verified** have been checked and signed by us, and can only connect
+to the addresses they list. Any other mod stays off until you turn on **Allow unsigned mods** and
+approve it. An unsigned mod can't reach the internet, apart from the game's public information, but
+it can still change what you see and click things in the game. Only allow ones you trust.
 
-An installed theme with the same id as one that comes with the app takes its place. Versions up to
-1.2 kept `themes\`, `mods\` and `sounds\` beside the exe: on the first start of a newer version the
-app copies them here once, never replacing a file that is already here. The old folders are left
-alone; delete them yourself when you like.
+**How do I update?** When a new version is out, the launcher shows an **Update** button. Most
+updates only download the part that changed. Mods, themes and sound packs you got from the list
+update by themselves; you can turn that off under **Themes and mods…**.
 
-**The launcher** opens first: **Play** opens the game, **Themes and mods** (Configure themes and mods),
-**Recommended settings** and **Uninstall** are below, in the style of a classic game launcher. **Exit**, or
-closing it without Play, quits.
+**Will I lose my things when I update?** No. Your settings, logins, themes and mods are kept apart
+from the app, in `%APPDATA%\Asciilands Desktop`.
 
-**Configure themes and mods** (in the launcher, or Alt > Mods > Configure themes and mods... from
-the game) picks the theme and the sound pack, switches script mods on and off, removes them, adds
-files, and lists every warning (unsigned mods, and the addresses each mod can connect to).
+**Can I use it with Main?** Yes. They share your Asciilands sign-in, and nothing else.
 
-- **Theme:** Alt > Mods > Theme, or Configure. **Original** is the unmodified game.
-- **Sound pack:** Alt > Mods > Sound pack, or Configure. Its sounds replace the theme's for the
-  sounds it lists; **None** turns it off.
-- **Installing:** Alt > Mods > Install theme, sound pack or script mod..., **Add files...** in
-  Configure, or drop a `.theme`, `.asciisound`, `.zip` or `.asciimod` file (or a theme or pack
-  folder) onto the game window. The app shows what it is and where it goes, and asks first. Only
-  pictures, fonts, sounds, stylesheets and text are installed from themes and packs.
-- **Your CSS:** Alt > Mods > Edit custom.css. It applies on top of any theme.
-- **Overriding a theme's file:** put a file at `mods\themes\<theme>\<same path>`.
-- **Turning things off:** Alt > Mods > Enable mods turns off the theme, your CSS and file overrides,
-  theme audio, the sound pack and the position readout. Script mods have their own switches in
-  Configure, and so do the game optimizations (the bundled mods, Performance > Game
-  optimizations...). The frame rate cap has its own switch in the Performance menu.
-- **Mods and sounds folders:** Alt > Mods > Open mods folder (or Sound pack > Open sounds folder)
-  opens them.
+**How do I remove it?** Press **Uninstall…** in the launcher. It lists what it will delete, your
+settings and mods included, and asks first. To keep those, use **Settings > Apps** (installer), or
+delete the exe (portable) or the app's folder (zip).
 
-**Script mods** are `.asciimod` files. Each one runs in the game page in its own isolated world,
-apart from the game's code, and gets a read-only feed of your region, position and theme. It can
-add its own display over the game. The app gives it no way to call the game's code or to reach
-the game's servers. It does share the page with the game, so it can read and change what the page
-shows; that is why unsigned mods need your approval.
+**Something is broken.** [Tell us on GitHub](https://github.com/sickbadassdragon/asciiwraps/issues/new),
+with the version number at the bottom of the launcher. If it might be a mod, switch your mods off and
+try again first.
 
-- **Verified:** signed with the maintainer's key. It may connect only to the addresses its signed
-  manifest lists (https or wss, never the game's servers, never addresses on your own network),
-  and only through the app, without your cookies.
-- **Unsigned:** nobody has checked it. It runs only after you turn on **Allow unsigned mods** in
-  Configure and then approve it, and it never gets network access.
+## Make your own
 
-Installing a mod doesn't turn it on. Turning it on shows what it can do and asks; if the mod
-changes in any way (a new version, an edited file), it is off until you approve it again. Mods
-start and stop when the game page loads, so the app offers to reload the game. While a mod is on,
-links the game page opens are shown to you before they open, and the game window can reach only
-the hosts the game itself uses (and Discord to sign in). Format and API:
-[docs/script-mod-format.md](docs/script-mod-format.md).
+The **[mod creator documentation](docs/making-mods/README.md)** starts from zero:
 
-**Recommended settings** (in the launcher) reads your PC's processor cores, memory, graphics card
-and screen, and the game's current video settings, and shows a table: each setting now, the
-recommended value and why. Nothing is written until you press **Apply**; it then writes the
-game's own video settings (preset, glyph density, water reflections, smooth terrain lighting,
-resolution) where the game keeps them. **Undo** puts back exactly what was there before, until
-the app quits. The game reads these when it loads, so the app offers to reload it.
+- [Your first mod](docs/making-mods/first-mod.md), step by step
+- [Themes](docs/making-mods/themes.md) and [sound packs](docs/making-mods/sound-packs.md), no code needed
+- [Everything a mod can use](docs/making-mods/api.md), with [examples](examples/README.md)
+- [Getting your mod signed](docs/making-mods/signing.md) and into the in-app list
 
-**Updating:** replace the app folder with the new zip's (delete the old folder first, or extract
-over it), or replace the single exe. Nothing of yours is in it, so everything is kept. Extracting
-over the old folder can leave files the old version had and the new one doesn't; Uninstall
-leaves those too.
+## More documentation
 
-**Uninstalling:** launcher > **Uninstall**. It lists what it will delete and asks; Cancel is the
-default. It deletes:
+[All documentation](docs/README.md), including [building it yourself](docs/app/building.md),
+[what the app changes in the game](docs/app/game-changes.md) and
+[faster settings for playing in a browser](docs/players/browser-settings.md).
 
-- `%APPDATA%\Asciilands Desktop`: installed themes, mods, sound packs, script mods, settings,
-  logins and caches
-- the program: the single exe, or for the zip, only the files the zip shipped (listed in
-  `resources\shipped-files.json`). Other files in that folder are kept, and the folder itself goes
-  only if it ends up empty.
-
-The app then quits, and a console window shows "Uninstalling... Please wait." while a `.bat` in
-`%TEMP%` deletes the rest; the `.bat` deletes itself last. If any path fails the safety checks
-(a protected folder such as your home, Documents or Program Files, a drive root, a link), nothing
-is deleted and it says why. Old `themes\`, `mods\` and `sounds\` folders from versions up to 1.2
-are not deleted.
-
-## Development
-
-| Command | What it does |
-|---|---|
-| `play.bat` (or `npm start`) | Run from source: the repo's `themes\` are the bundled themes; your data is in the profile folder (`--user-data-dir=<folder>` for a test profile) |
-| `npm run check` | Syntax-check every script, then run the install, recolour, script mod, recommended settings and uninstaller tests |
-| `npm run sign-mod -- <mod folder> [out.asciimod]` | Sign a script mod and write its `.asciimod` (needs the private key; see [docs/script-mod-format.md](docs/script-mod-format.md)) |
-| `npm run leak-check:repo` | Check every file git would share against the optional local term list (passes without one), and for private keys |
-| `build.bat` | Build a release zip (both leak checks included) |
-
-Run from source, `ASCIIWRAPS_TEST_MOD_PUBKEY=<file>` also trusts a test public key for script mods,
-and `ASCIIWRAPS_UNINSTALL_DRY_RUN=1` makes Uninstall write its `.bat` without starting it.
-
-| Path | Contents |
-|---|---|
-| `src\main.js` | window, menus, settings |
-| `src\paths.js`, `src\migrate.js` | where the folders are; the one-time copy of the old beside-the-exe folders |
-| `src\launcher\` | the launcher and the Configure screen |
-| `src\mods.js`, `src\themes.js` | theme loading, file overrides, live reload |
-| `src\recolor*.js` | palette recolouring (worker thread, disk cache) |
-| `src\theme-audio*.js`, `src\sound-packs.js` | theme sounds and music, sound packs |
-| `src\pack-install.js` | installing `.theme` / `.asciisound` files (its own zip reader) |
-| `src\scriptmods.js`, `src\scriptmod-format.js`, `src\scriptmod-runtime.js` | script mods: installing, approval, the `.asciimod` format and signature, what a mod runs with |
-| `src\mod-broker.js`, `src\mod-policy.js`, `src\mod-signing-key.js` | script mods' network broker and backstop, the address rules, the public key |
-| `src\recommend.js` | Recommended settings: the rules and the writer |
-| `src\uninstall.js`, `src\uninstall-plan.js` | the uninstaller and its path checks |
-| `src\game-patches.js`, `builtin-mods\` | the patch engine; the game optimizations as bundled mods (each `patches.json` is made from its `patches.src.js`) |
-| `src\page\` | the frame-rate limit's page script |
-| `scripts\` | build, zip, checks, tests, signing |
-
-Playing in the browser instead? [docs/browser-settings.md](docs/browser-settings.md) lists the in-game and browser settings that help most.
-
-Theme format: [docs/theme-format.md](docs/theme-format.md). Sound pack format:
-[docs/sound-pack-format.md](docs/sound-pack-format.md). Script mod format:
-[docs/script-mod-format.md](docs/script-mod-format.md). Only include assets you're allowed to share,
-with their licences in the theme's or pack's `licences\` folder.
-
-## Licence
-
-[Unlicense](LICENSE) (public domain). It covers this repository's code only. Asciilands, its assets and
-the game client belong to the Asciilands developers.
-
----
-
-Every change asciiwraps makes on top of the game, with measurements: [CHANGES.md](CHANGES.md).
+The code is public domain ([Unlicense](LICENSE)). Asciilands and its content belong to their developers.

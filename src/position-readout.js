@@ -5,7 +5,7 @@
    (the player's own region id and position, nothing else), and the minimap
    panel's place on screen, to sit just under it.
    It WRITES one element, div#position-readout, a short line such as
-       Region 19, -12 · x 312 y -45
+       Region 20, -11 · x 312 y -45
    and a <style> with its default look. Every default rule is wrapped in
    :where(), so any rule in a theme's or the player's custom.css wins.
 
@@ -101,7 +101,7 @@
     return box;
   }
 
-  // "explore-p19-m12" -> "19, -12", as the game's world map writes a
+  // "explore-p20-m11" -> "20, -11", as the game's world map writes a
   // region's coordinates. Any other id is shown as it is.
   function hexOf(zone) {
     const m = /^explore-([pm])(\d+)-([pm])(\d+)$/.exec(zone || '');

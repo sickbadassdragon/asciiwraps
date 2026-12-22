@@ -1,0 +1,30 @@
+{
+  "format": 2,
+  "id": "waypoint-notebook",
+  "name": "Waypoint Notebook",
+  "version": "2.2.3",
+  "author": "benchy",
+  "type": "Interface",
+  "description": "Save as many waypoints as you like, sort them into groups, and share one with a link.",
+  "details": "Press \"Save here\" in the My waypoints panel, or right-click the World map or Local map and choose \"Add to my waypoints\". Your waypoints show on the World map, the Local map, the minimap and the compass. Click one to rename it, give it a colour, an icon or a group, or remove it. Groups can be folded shut or hidden from the maps. Alt+M shrinks or opens the panel. To share a waypoint, click it, press Share and paste the link to a friend: it opens a page with a map of the spot, and a button that adds it to their notebook. Export and import keep a backup. Your waypoints stay on this PC. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "main": "mod.js",
+  "share": {
+    "noun": "waypoint",
+    "button": "Add waypoint",
+    "handler": "on-share.js",
+    "fields": [
+      { "key": "name", "label": "Name", "type": "text", "max": 60 },
+      { "key": "q", "label": "Region Q", "type": "int", "min": -200, "max": 200 },
+      { "key": "r", "label": "Region R", "type": "int", "min": -200, "max": 200 },
+      { "key": "x", "label": "X", "type": "int", "min": -1024, "max": 1024 },
+      { "key": "y", "label": "Y", "type": "int", "min": -1024, "max": 1024 },
+      { "key": "realm", "label": "Realm", "type": "text", "max": 2 },
+      { "key": "color", "label": "Colour", "type": "text", "max": 12, "optional": true,
+        "options": ["red", "orange", "yellow", "green", "blue", "purple", "pink", "white"] },
+      { "key": "icon", "label": "Icon", "type": "text", "max": 12, "optional": true,
+        "options": ["flag", "pin", "star", "heart", "cross", "gem", "home", "shop", "chest", "skull", "sword", "pickaxe", "tree", "herb", "fish", "campfire", "boat", "cave", "circle", "square", "triangle"] }
+    ],
+    "map": { "q": "q", "r": "r", "x": "x", "y": "y", "realm": "realm" }
+  }
+}

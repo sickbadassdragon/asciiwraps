@@ -1,6 +1,6 @@
 'use strict';
 /* asciiwraps-report (a system mod: part of the app, always on, not in the mod
-   list; docs/script-mod-format.md "System mods"): the source of patches.json
+   list; docs/app/mod-internals.md): the source of patches.json
    (node scripts/build-builtin-mods.js writes it; never edit patches.json by
    hand).
 

@@ -1,0 +1,16 @@
+{
+  "format": 2,
+  "id": "room-early",
+  "name": "Optimization Mod #28",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Smoother walking in towns, outdoors and in large halls.",
+  "details": "Working out which room you are in looks only at the buildings next to you, and the room you are in is remembered while nothing changes. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "offKey": [
+    "roomEarly",
+    "roomMemo"
+  ],
+  "patches": "patches.json"
+}

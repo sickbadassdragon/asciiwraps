@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "public-api-fetch",
+  "name": "Public API fetch example",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "description": "Example: reads the list of towns from the game's public API and logs it to the console.",
+  "main": "mod.js"
+}

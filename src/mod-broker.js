@@ -38,6 +38,10 @@
    not, may use its own storage (mod-storage.js through scriptmods.js);
    checks 1 and 2 (minus the signature) apply, and the id is always the one
    built into the calling world's bridge, so a mod reaches only its own data.
+   Share links (asciimod:share-take, asciimod:share-link; share-receive.js
+   does the work, setShare): checks 1 and 2, and the mod must be signed with
+   the official key (not this PC's own) and declare "share"; the id is the
+   bridge's, so a mod takes only its own items and makes only its own links.
    Left open: the name is resolved again by the network stack after the
    check, so a host that changes its DNS answer in between (rebinding)
    could still reach a private address; the session resolver check narrows
@@ -328,6 +332,29 @@ function storageCall(event, modId, op, key, json) {
   return ctx.scriptmods.storageCall(mod.id, op, typeof key === 'string' ? key : undefined, typeof json === 'string' ? json : undefined);
 }
 
+// ---------------------------------------------------------------- share links
+let share = null;                   // share-receive.js (main.js setShare)
+const setShare = service => { share = service; };
+function shareMod(event, modId) {
+  if (!senderOk(event)) return { reason: 'not from the game page' };
+  if (!share) return { reason: 'share links are not ready' };
+  const r = modRuns(modId);
+  if (!r.mod) return { reason: r.reason };
+  const declared = ctx.scriptmods.shareFor(modId);
+  if (!declared) return { reason: 'share links are for Verified mods whose manifest declares "share"' };
+  return { mod: r.mod, declared };
+}
+function shareTake(event, modId) {
+  const { mod, declared, reason } = shareMod(event, modId);
+  if (!mod) return { error: reason };
+  return { value: share.take(mod.id, declared) };
+}
+function shareLink(event, modId, data, copy) {
+  const { mod, declared, reason } = shareMod(event, modId);
+  if (!mod) return { error: reason };
+  return share.link(mod.id, declared, data, copy === true);
+}
+
 // ---------------------------------------------------------------- register
 let registered = false;
 function register(context) {
@@ -344,6 +371,8 @@ function register(context) {
   ipcMain.handle('asciimod:socket-close', safe((event, modId, id, code, reason) => socketClose(event, String(modId), Number(id), code, reason)));
   ipcMain.handle('asciimod:theme', event => (senderOk(event) ? ctx.themeId() : null));
   ipcMain.handle('asciimod:storage', safe((event, modId, op, key, json) => storageCall(event, String(modId), String(op), key, json)));
+  ipcMain.handle('asciimod:share-take', safe((event, modId) => shareTake(event, String(modId))));
+  ipcMain.handle('asciimod:share-link', safe((event, modId, data, copy) => shareLink(event, String(modId), data, copy)));
 }
 
 // ---------------------------------------------------------------- backstop
@@ -375,4 +404,4 @@ function installBackstop(contents) {
   });
 }
 
-module.exports = { storageCall, register, installBackstop, backstopStats, LIMITS, publicApiStats: () => (publicApiCache ? publicApiCache.stats() : null) };
+module.exports = { storageCall, register, setShare, installBackstop, backstopStats, LIMITS, publicApiStats: () => (publicApiCache ? publicApiCache.stats() : null) };

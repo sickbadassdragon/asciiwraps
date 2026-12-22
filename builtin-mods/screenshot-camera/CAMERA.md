@@ -1,22 +1,23 @@
-# Screenshot camera (screenshot-camera 1.2.0)
+# Screenshot camera
 
 A second telescope for photos. The telescope (F8) is for looking around and stays as it was: the
 oval view. The camera is its own key and shows the whole window as the view, with four small
 corner marks and a one-line hint at the bottom. Another key takes a photo at 1 to 4 times the
-glyph density and pixel size of the screen.
+pixel size of the screen, with as many more glyphs as the game's engine can draw.
 
-Until far-terrain 2.0.0 this was part of far-terrain (its 1.9.0 camera). It is its own mod now
-(Interface, Experimental, on by default, off key `screenshotCamera`) and needs no other mod; with
-far-terrain on, its photos look exactly as the 1.9.0 ones did (see [With far-terrain](#with-far-terrain)).
+It is its own mod (Interface, Experimental, on by default, off key `screenshotCamera`) and needs no
+other mod; with [Far terrain](../far-terrain/README.md) on, photos also show the far land (see
+[With far-terrain](#with-far-terrain)). It is not in the app's download; get it under **Browse mods**.
+Nothing sent to the game's server changes.
 
 ## Keys
 
 | Key (default) | What | Controls row |
 |---|---|---|
-| F7 (hold) | Camera up while held, like F8 for the telescope (1.1.0 toggled; held again since 1.2.0) | Camera (hold; screenshot camera) |
+| F7 (hold) | Camera up while held, like F8 for the telescope | Camera (hold; screenshot camera) |
 | Space | Take a photo (only with the camera up) | Camera: take photo |
 | `[` / `]` | Photo scale down / up (1x to 4x; default 2x; kept between runs) | Camera: smaller photo / larger photo |
-| `-` / `=` (also Num - / Num +, Shift+=) | Zoom out / in (1.1.0; 0.25x to 4x, 1.25x a press; not in the free camera, 1.2.0) | Camera: zoom out / zoom in |
+| `-` / `=` (also Num - / Num +, Shift+=) | Zoom out / in (0.25x to 4x, 1.25x a press; not in the free camera) | Camera: zoom out / zoom in |
 
 Holding F7 works from play, from the telescope and from the free camera:
 - **From play:** the telescope's view with the corner marks.
@@ -35,12 +36,14 @@ release is caught twice, by the game's Controls row and by camera-lab.js's key-u
 (whichever sees it first; in 4b156bd0c5b3 action-bindings.js loads before camera-lab.js); the second
 does nothing.
 
-**Zoom** is the engine's photo zoom scale (`AK_SetPhotoZoomScale`, the free camera's wheel zoom),
-in steps of 1.25x on its own grid (1x is always on the way back), 0.25x to 4x. It starts at 1x
-each time and the next change of mode puts it back (natively, as the telescope does). The hint
-shows it. In the free camera (1.2.0) the camera has no zoom: `-`, `=` and the numpad's keys are
-not the camera's there (not kept from the game, no `AK_SetPhotoZoomScale`), and the free camera
-keeps its own wheel and numpad zoom.
+**Zoom** goes in steps of 1.25x on its own grid (1x is always on the way back), 0.25x to 4x, less
+where the screen's glyph detail leaves less room (about 2.7x at Finest). It starts at 1x each time and
+the next change of mode puts it back. The hint shows it. The game's `AK_SetPhotoZoomScale` acts in the
+free camera only, and the telescope's view is drawn at 0.7 times the render detail there is when the
+gameplay zoom is set, so `zoomApply()` sets the detail times the zoom, the gameplay zoom as it is, and
+the detail back; `tick()` does it again when a Resize of the game's puts its own zoom back. In the free
+camera the camera has no zoom: `-`, `=` and the numpad's keys are not kept from the game, and the free
+camera keeps its own wheel and numpad zoom.
 
 All six are rows on the game's own Controls page (Settings > Controls) and rebind there like the
 game's own keys (saved by the game in `browserlands.actionBindings.v1`). F7 is a world row, so the
@@ -55,47 +58,60 @@ script of the game's, keeps the listed keys (`data-asciiwraps-camera-keys` on th
 by page.js only while the camera is up, plain key codes, no Ctrl, Alt or Meta, not in a text field)
 from the page and hands them to page.js (the `asciiwraps-camera-key` event).
 
-The rows keep the ids far-terrain 1.9.x used (`asciiwrapsCamera`, `asciiwrapsCameraShot`,
-`asciiwrapsCameraBigger`, `asciiwrapsCameraSmaller`), so a rebind made then still holds; 1.1.0
-adds `asciiwrapsCameraZoomIn` and `asciiwrapsCameraZoomOut`. The scale
-is kept in `localStorage` as `asciiwraps.screenshotCamera.scale`; on its first run the mod takes
-the scale far-terrain 1.9.x kept (`asciiwraps.farTerrain.cameraScale`), writes it under its own key
-and removes the old one.
+The rows' ids are `asciiwrapsCamera`, `asciiwrapsCameraShot`, `asciiwrapsCameraBigger`,
+`asciiwrapsCameraSmaller`, `asciiwrapsCameraZoomIn` and `asciiwrapsCameraZoomOut`. The scale is kept in
+`localStorage` as `asciiwraps.screenshotCamera.scale`.
 
 The hint reads, for example, `Space: photo 2x   [ ]: scale   - =: zoom 1x` (no zoom in the free camera). If the GPU cannot hold the chosen
-scale it shows the largest it can: `photo 3x (4x is over this GPU's limit)`.
+scale it shows the largest it can: `photo 3x (4x is too large here)`.
 
 ## How it works
 
 - **Camera mode** is the telescope's own mode (camera-lab mode 1, the patch
-  `screenshot-camera-view`, until far-terrain 2.0.0 `far-terrain-camera`) with a rectangle in place
+  `screenshot-camera-view`) with a rectangle in place
   of the oval: the same mask element (`#camera-telescope-mask`) draws only the corner marks. With
   the patch off, or the mod off: the telescope is exactly as before, and F7 does nothing. In the
-  free camera (1.1.0) the camera is that mode with its key list and the HUD hidden; the mask stays
-  hidden there, so far-terrain (2.1.0) sees the free camera and follows it.
+  free camera the camera is that mode with its key list and the HUD hidden; the mask stays
+  hidden there, so far-terrain sees the free camera and follows it.
 - **A photo:** if far-terrain is there and still loading land for the view, it waits (8 s at most).
-  Then for one capture it raises the canvas's pixel size and the glyph density together by the
-  scale (the game's own render resolution ratio and graphics detail; the cell size stays what it is
-  on screen in device pixels, so there are scale x scale as many cells), always from Full
-  resolution (Half is raised to Full, never lowered). It waits until the canvas has the new size and
-  at least 3 frames have been drawn (with far-terrain also until the far land was drawn in a mesh
-  pass of the new size and the torches were read at it; 12 frames or 6 s at most), reads the whole
-  composited picture in the same task as the last draw (the world viewport only), and puts
-  everything back as it was. A worker turns the pixels into a PNG; the app saves it.
+  Then for one capture it raises the canvas's pixels by the scale, always from Full resolution (Half
+  is raised to Full, also at 1x), and makes the glyphs as small as the engine can draw them (next
+  point). It waits until a frame of exactly that size was drawn, three frames at least (with
+  far-terrain also until the far land was drawn in a mesh pass of the new size and the torches were
+  read at it; 12 frames or 6 s at most), reads the whole composited picture in the same task as the
+  last draw (the world viewport only), and puts everything back as it was. A frame of another size,
+  one the engine did not draw, or an empty one is never saved: the photo ends with an error toast
+ . A worker turns the pixels into a PNG; the app saves it.
+- **What the engine can draw** (`photoPlan()` in page.js; the limits are in index.wasm): 1024 columns
+  and rows (over it `Render` returns 0 and the page draws the memory at address 0: coloured noise), a
+  render detail of 4 (over it the engine takes 1: a view several times too wide) and a camera zoom of 8
+  (more is cut). So a photo does not simply multiply the player's glyph detail by the scale. It takes
+  the smallest glyph cell within all three limits (`BrowserlandsRenderResolution.cell`, which Resize
+  uses as it is), never larger than the screen's own; the pixels are the scale chosen either way. The
+  render detail is the screen's times how much smaller the cell looks, so the photo frames exactly what
+  the screen shows (the game's own rounding is up to 3 % off). If no glyph size does (rare: zoomed in
+  on a dense screen), or the browser gives a smaller canvas than asked for, the next lower scale is
+  tried and the toast says so.
+- **Etched** (the game's other world style): the same, with 24 million pixels at most instead of 64
+  (it draws into a multisampled target, about 32 bytes a pixel). The game's glyph detail setting,
+  which sizes Etched's strokes, is not touched, so they keep the size they have on screen.
 - Only the canvas is read: the HUD, nameplates, chat, the region label, the camera's corner marks
   and hint and every other page element are HTML over it and never in a photo.
 - **Limits:** the photo's sides are capped by the GPU's largest texture, renderbuffer and viewport,
   and the whole by 64 million pixels; the scale is lowered to fit (the hint says so).
 - **The game's checks:** while a photo is taken `window.__asciiwrapsCameraBusy` is true. This mod's
-  patch `screenshot-camera-checks` (gpu-renderer.js) then feeds the slow-readback guard nothing (no
-  trial starts), sets a running trial aside (no verdict, the mesh pass back on), starts no GPU
+  patches `screenshot-camera-checks` (gpu-renderer.js) and `screenshot-camera-light` (gpu-light.js)
+  then say yes in the game's own `worldThrottled()`, as behind an open menu: the frames count in no
+  speed guard and a running trial of the mesh, glyph or light pass is set aside without a verdict.
+  It also starts no GPU
   terrain misdraw check (again 5 s later) and drops one that was asked for before the photo and
   read after it (`window.__asciiwrapsCameraShots`, photos begun, changed). far-terrain's
   `far-terrain-trial` and `far-terrain-parity` read the same flag; with both mods on either is
   enough. Each patch has its own anchors: neither edits the other's text.
 - Putting the camera down during a photo does not spoil it: the photo is finished and saved (the
-  view goes back to normal at once or when the capture ends, 20 s at most). A watchdog restores
-  everything after 30 s whatever happens. A failure restores and shows an error toast; success
+  view goes back to normal at once or when the capture ends, 20 s at most). F9 waits too, and
+  does nothing while the camera is up over the telescope's view. Whatever happens the photo ends:
+  after 8 s without a frame, 30 s in all, a minute for the encoder. A photo within a second of the last waits its turn. A failure restores and shows an error toast; success
   shows `Photo saved: W x H (n MB), Pictures\Asciilands\<name>`.
 - Turned off in Configure: the hint, toast and encoder go and F7 does nothing (the patch checks the
   off key); the patch itself goes at the next reload. Turned on again: the same camera starts again.
@@ -108,10 +124,10 @@ the other's part only if it is there, so neither mod needs the other:
 
 | Name | Set by | Read by | What |
 |---|---|---|---|
-| `window.__asciiwrapsCameraGlyph` | this mod, only while a dense photo is taken (deleted after) | far-terrain `camGlyph()` | The glyph scale G (2 to 4). far-terrain's stars, shooting stars and far torches are then drawn in glyph cells of G x G cells (the sky shader's `awT.z`, `awTor.z`), so a photo has the screen's sky, sharper, not more and tinier stars. Absent: 1, as in play. |
+| `window.__asciiwrapsCameraGlyph` | this mod, only while a dense photo is taken (deleted after) | far-terrain `camGlyph()` | The glyph scale G (2 to 4; the photo's columns over the screen's, rounded). far-terrain's stars, shooting stars and far torches are then drawn in glyph cells of G x G cells (the sky shader's `awT.z`, `awTor.z`), so a photo has the screen's sky, sharper, not more and tinier stars. Absent: 1, as in play. |
 | `window.__asciiwrapsCameraBusy` | this mod, from raising to putting back | the gpu-renderer patches of both mods | Those frames start no slow-readback trial, count in none, and no misdraw check uses them. |
 | `window.__asciiwrapsCameraShots` | this mod (photos begun) | `screenshot-camera-checks` | A misdraw check that a photo fell in is dropped. |
-| `window.__asciiwrapsFarTerrain.photo` | far-terrain 2.0.0 | this mod (`farLink()`) | `loading()` (`{ done, chunks }` while the far land of this view loads, else null), `begin()` (what is drawn at the photo's start), `ready(b, raised)` (far land and torches at the raised size), `redraw()` (a fresh frame with a still camera). Absent (no far-terrain, far-terrain 1.x, or stopped): nothing to wait for. |
+| `window.__asciiwrapsFarTerrain.photo` | far-terrain | this mod (`farLink()`) | `loading()` (`{ done, chunks }` while the far land of this view loads, else null), `begin()` (what is drawn at the photo's start), `ready(b, raised)` (far land and torches at the raised size), `redraw()` (a fresh frame with a still camera). Absent (no far-terrain, or stopped): nothing to wait for. |
 
 Without far-terrain a photo is the game's own world at the raised density: no far land and the
 game's own sky (the game draws its own sky glyphs at the higher density). Lava lights and
@@ -124,25 +140,22 @@ scale is 1; a camera's scale is honoured; no far-terrain: the camera's link wait
 
 `Pictures\Asciilands\Asciilands_<yyyy-mm-dd>_<hh-mm-ss>.png` (local time, `_2`... if taken; never
 overwritten), through the app channel `asciiwraps:save-photo` (`src/photo-save.js`; see
-`docs/script-mod-format.md`, Photos): PNG bytes only, from the game page only, while this mod's game
-code runs (until far-terrain 2.0.0: while far-terrain's did). Run from source,
+[mod internals](../../docs/app/mod-internals.md)): PNG bytes only, from the game page only, while this
+mod's game code runs. Run from source,
 `ASCIIWRAPS_PHOTO_DIR` names another folder (tests).
 
 ## Evidence
 
-Measured in the world with far-terrain 1.9.0, where this camera was part of far-terrain; the code
-of a photo is the same, with far-terrain's parts now reached through the contract above. As its
-own mod, with or without far-terrain: Not yet measured in the world. (The split is checked
-offline: `scripts/far-terrain-tests.js`, `scripts/builtin-mods-tests.js`.)
+In the world, 22 Dec 2026 (client 46e6e38c2069, Chromium in the app, GPU limit 16384): Terminal and
+Etched, the telescope's view and the free camera, glyph detail 1, 1.5 and 2, 1x to 4x, windows of
+1920 x 1080 and 2048 x 1152 at 1.25: every photo of the chosen size, the frame matching the screen's
+to 1 % (compared picture to picture). 4x at 7680 x 4320: 0.6 to 0.7 s at the raised size, 5 MB. Also
+F9 and Esc in the middle of a photo, the world held, Half resolution and a graphics error left by the
+game: the next photo is good each time.
 
-1.1.0 (F7 toggles, zoom, the keys override, telescope and free camera) and 1.2.0 (F7 held again,
-no zoom in the free camera): checked offline only, by `scripts/far-terrain-tests.js` and a stub-DOM
-run of the patched camera-lab.js of 11 Dec 2026 and of client 4b156bd0c5b3 (public free camera)
-with page.js. Whether `AK_SetPhotoZoomScale` zooms the telescope's mode (it is the free camera's
-zoom) is not in the scripts: Not yet measured in the world.
-
-Measured (11 Dec 2026, far-terrain 1.9.0, guest, 1769 x 1057 canvas at device pixel ratio 1.75,
-GPU limit 16384):
+The timings below are from 11 Dec 2026, when the camera was part of Far terrain (guest, 1769 x 1057
+canvas at device pixel ratio 1.75, GPU limit 16384). The capture code is the same. The cost on its
+own, with or without Far terrain: Not yet measured in the world.
 
 | Scale | Photo | PNG | Time at raised size | Longest frame | Encode (worker) |
 |---|---|---|---|---|---|
@@ -151,10 +164,8 @@ GPU limit 16384):
 | 3x | 5300 x 3170 | 3.2 MB | 445 ms | 217 ms | 227 ms |
 | 4x | 7070 x 4220 | 5.2 MB | 791 to 968 ms | 367 to 409 ms | 476 to 611 ms |
 
-"Time at raised size" is from raising to restoring (the game keeps drawing, slower); the
-read is 10 to 150 ms of it, the restore 8 to 18 ms. Saving took 8 to 38 ms. The first 4x photo
-of a session grows the game's wasm heap once (407 to 488 MB here); it does not shrink again.
-The game's once-a-minute render report could include a photo's slow frames. Canvas size, detail,
-cells and the busy flag were restored every time; HUD and labels were never in the photo; the same
-stars at every scale. `window.__asciiwrapsScreenshotCamera.state().last` has the figures of the last
-photo (until far-terrain 2.0.0: `window.__asciiwrapsFarTerrain.stats.photo`).
+"Time at raised size" is from raising to restoring (the game keeps drawing, slower); the read is 10 to
+150 ms of it, the restore 8 to 18 ms. Saving took 8 to 38 ms. The first 4x photo of a session grows the
+game's wasm heap once (407 to 488 MB here); it does not shrink again. The game's once-a-minute render
+report could include a photo's slow frames. `window.__asciiwrapsScreenshotCamera.state().last` has the
+figures of the last photo.

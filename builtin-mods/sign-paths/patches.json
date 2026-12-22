@@ -1,0 +1,12 @@
+[
+  {
+    "id": "sign-paths",
+    "file": "browserlands/signs.js",
+    "edits": [
+      {
+        "find": "  function clearPath(structures,a,b,slabs=true){\n    for(const row of structures){\n      if(row.x<Math.min(a[0],b[0])-4.25||row.x>Math.max(a[0],b[0])+4.25||row.y<Math.min(a[1],b[1])-4.25||row.y>Math.max(a[1],b[1])+4.25)continue;",
+        "replace": "  // asciiwraps \"sign-paths\": the structures clearPath does not skip (those within 4.25 of\n  // the line's box) are all in this list from the game's grid; null when it cannot be used.\n  const __alSignRows=(structures,a,b)=>{\n    if((globalThis.__asciilandsPerfOff&&(globalThis.__asciilandsPerfOff.all||globalThis.__asciilandsPerfOff.signPaths)))return null;\n    const box=window.akStructuresInBox,all=window.akStructureRows;\n    if(typeof box!=='function'||typeof all!=='function'||all()!==structures)return null;\n    const x0=Math.min(a[0],b[0])-4.25,x1=Math.max(a[0],b[0])+4.25,y0=Math.min(a[1],b[1])-4.25,y1=Math.max(a[1],b[1])+4.25;\n    if(!(Number.isFinite(x0)&&Number.isFinite(x1)&&Number.isFinite(y0)&&Number.isFinite(y1)))return null;\n    const near=box(x0,y0,x1,y1);\n    return near.length<structures.length?near:null;\n  };\n  function clearPath(structures,a,b,slabs=true){\n    {const local=__alSignRows(structures,a,b);if(local)structures=local;}\n    for(const row of structures){\n      if(row.x<Math.min(a[0],b[0])-4.25||row.x>Math.max(a[0],b[0])+4.25||row.y<Math.min(a[1],b[1])-4.25||row.y>Math.max(a[1],b[1])+4.25)continue;"
+      }
+    ]
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "interior-geometry",
+  "name": "Optimization Mod #25",
+  "version": "1.0.0",
+  "author": "asciiwraps",
+  "type": "Game Optimization",
+  "description": "Smoother walking indoors when the outside is blacked out.",
+  "details": "The room's shape is worked out once and kept while the room stays the same, instead of on every frame the view moves. Nothing that is sent to the game's server changes.",
+  "defaultEnabled": true,
+  "offKey": "interiorGeometry",
+  "patches": "patches.json"
+}

@@ -30,7 +30,7 @@
    app ships it (approvedHash follows it), so Configure turns it on and off
    without the approval question.
 
-   Mods from the mod index (mod-index.js, docs/mod-index.md) are put in the
+   Mods from the mod index (mod-index.js, docs/app/mod-index.md) are put in the
    same folder by installFromIndex, and noted in mods.json under "indexed":
      { <id>: { version, hash: <contentHash>, deleted: bool } }
    A bundled mod the index has a newer version of is replaced by it; seed()
@@ -197,7 +197,7 @@ function seed({ bundled, modsDir, keys, state, legacyOff = () => false, removed 
         approve(firstOn());
         state.builtins[id] = { seeded: b.contentHash, deleted: false, modified: false };
         if (fromIndex) delete state.indexed[id];
-        out.push({ id, action: 'current' });
+        out.push({ id, action: 'current', info: installed });   // read already: scriptmods.js does not read it again
       } else if (have && fromIndex && !fromIndex.deleted && have === fromIndex.hash) {
         // The copy the mod index put there (a newer version than the app
         // bundled when it was installed): kept, unless the app now bundles
@@ -233,18 +233,19 @@ function seed({ bundled, modsDir, keys, state, legacyOff = () => false, removed 
 function seedSystem(b, target, state, keys) {
   const { id } = b;
   try {
-    let action = 'current';
+    let action = 'current', info = null;
     if (!isDir(target)) action = 'added';
     else {
       let installed = null;
       try { installed = format.readFolder(target, keys); } catch {}
       if (!installed || installed.manifest.id !== id || contentHash(installed) !== b.contentHash) action = 'restored';
+      else info = installed;
     }
     if (action !== 'current') writeMod(b.info, b.dir, target);
     state.mods[id] = { enabled: true, approvedHash: b.info.hash, approvedSigned: true, approvedSigner: 'official' };
     state.builtins[id] = { seeded: b.contentHash, deleted: false, modified: false };
     delete state.indexed[id];
-    return { id, action };
+    return { id, action, info };
   } catch (err) {
     return { id, action: 'error', error: err.message };
   }
