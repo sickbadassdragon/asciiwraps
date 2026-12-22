@@ -2,7 +2,7 @@
 
 Asciilands Desktop is a Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the
 game from `https://asciilands.io/play/` and applies the patches below, all always on. Measurements
-are logged in [MEASUREMENTS.md](MEASUREMENTS.md). The full reasoning for each patch is in its
+are logged in [docs/measurements.md](docs/measurements.md). The full reasoning for each patch is in its
 `optimizations/<id>/patches.src.js` and `manifest.json`.
 
 ## Ground rules
@@ -49,7 +49,7 @@ Patch ids (the names the console notes as applied) are in quotes.
 ### Retired: now in the game
 
 The game took these in, so they were removed from the app. Their measurements stay in
-[MEASUREMENTS.md](MEASUREMENTS.md), marked retired.
+[docs/measurements.md](docs/measurements.md), marked retired.
 
 As of client build `4b156bd0c5b3` (13 Dec 2026):
 
@@ -196,4 +196,4 @@ Only when the app is started with `--redirect-reports`, one more patch is applie
 (`redirect-reports`, `render-telemetry.js`): the line of the `/fpsreport` chat command that sends the
 report to the game's server hands it to the app instead, which saves it as a text file next to the
 exe, or copies it to the clipboard if no file can be written. Without the flag the game's own line
-runs. See [README.md](README.md).
+runs. See [docs/building.md](docs/building.md).

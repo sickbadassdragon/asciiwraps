@@ -241,7 +241,7 @@ async function run() {
     const yes = [sessionCookie(), sessionCookie('v', { domain: 'api-na.asciilands.io' }), sessionCookie('v', { domain: '.api-ap.asciilands.io', hostOnly: false })];
     for (const c of yes) assert(sa.isAccountCookie(c), JSON.stringify(c));
     const no = [...others(), sessionCookie('v', { domain: 'asciilands.io' }), sessionCookie('v', { domain: 'api.asciilands.io.evil.com' }),
-      sessionCookie('v', { domain: 'evilapi.asciilands.io' }), sessionCookie('v', { domain: 'api-test.asciilands.io' }), sessionCookie('v', { domain: 'api.asciilands.com' }),
+      sessionCookie('v', { domain: 'evilapi.asciilands.io' }), sessionCookie('v', { domain: 'api-other.asciilands.io' }), sessionCookie('v', { domain: 'api.asciilands.com' }),
       sessionCookie('v', { name: 'bad name' }), null, 'x'];
     for (const c of no) assert(!sa.isAccountCookie(c), JSON.stringify(c));
   });

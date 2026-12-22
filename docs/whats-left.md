@@ -1,7 +1,7 @@
 # Developer note: what is left to optimize
 
 Most of the patches that can be made from outside the game, and that have a measurable effect, are
-now in (see [PATCHES.md](PATCHES.md) and [MEASUREMENTS.md](MEASUREMENTS.md)). What remains is mostly
+now in (see [PATCHES.md](../PATCHES.md) and [measurements.md](measurements.md)). What remains is mostly
 inside the game's engine, and that cannot be patched in a way that survives the game's updates.
 
 ## Why the engine is out of reach
@@ -38,13 +38,12 @@ the patches work, and what is left of it is many small pieces.
 ## Async readback, now in the game
 
 The app's `readback-async` patch (it was started with `--async-readback`) read the mesh pass
-into a buffer without waiting and gave the engine the pass before. Measured on the game's test
-server it took about 1.5 to 1.9 ms off each frame while the camera turned. As of client build
+into a buffer without waiting and gave the engine the pass before. It took about 1.5 to 1.9 ms off each frame while the camera turned. As of client build
 `98d0a34ba3ac` (17 Dec 2026) the game does this itself, built on that patch's idea and
 measurements: the **Async readback** setting under Settings > Video, off by default. A late result
 makes the engine draw the pass again, so a view that stops settles on the current frame without
 the patch's camera nudge. The picture of the world is still one frame behind while the view
-moves. The patch was retired (see [PATCHES.md](PATCHES.md)).
+moves. The patch was retired (see [PATCHES.md](../PATCHES.md)).
 The engine could do the same without the late frame, because it knows which frame a result
 belongs to.
 

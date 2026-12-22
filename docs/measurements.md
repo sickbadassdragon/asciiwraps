@@ -1,6 +1,6 @@
 # Asciilands Desktop: measurements
 
-This is a log of the performance measurement for each individual patch (see [PATCHES.md](PATCHES.md)), and the total for all of them together at the end.
+This is a log of the performance measurement for each individual patch (see [PATCHES.md](../PATCHES.md)), and the total for all of them together at the end.
 
 ## How it was measured
 
@@ -84,9 +84,7 @@ Measured on 2026-12-10 in the app itself, in one region with about 7,370 structu
 The game now has its own async readback, the Async readback setting under Settings > Video (off
 by default, client build `98d0a34ba3ac`, 17 Dec 2026), so this patch is no longer in the app. The
 numbers below are kept as a record. The patch was loaded only with `--async-readback` and is not in
-any number above. It was measured
-on 2026-12-10 on the game's test server (same engine and scripts as the live game, version
-`d02a5a24655e`), in a window of 1011x604 CSS pixels (render buffer 356x214 samples) at a spot with
+any number above. It was measured on 2026-12-10 (game version `d02a5a24655e`), in a window of 1011x604 CSS pixels (render buffer 356x214 samples) at a spot with
 about 10,700 terrain triangles and 180 mesh draws in view, no other players.
 
 The timing rows were taken with a test version of the same change, before it was written as this

@@ -158,7 +158,7 @@ const GS_PANEL_CODE = `
             return;
           }
 `.slice(1).replace('__CSS__', () => JSON.stringify(GS_PANEL_CSS));
-// --redirect-reports (README.md): the game's /fpsreport chat command builds a
+// --redirect-reports (docs/building.md): the game's /fpsreport chat command builds a
 // frame-rate report and sends it to the game's server. With the flag, the one
 // line that sends it hands the report to the app instead (a message to
 // preload.js, which passes it on to main.js to save as a text file), and

@@ -1,119 +1,88 @@
-# Asciilands Desktop
+<p align="center"><img src="docs/banner.png" alt="asciiwraps" width="640"></p>
 
-A Windows wrapper for [Asciilands](https://asciilands.io/play/). It loads the game from
-`https://asciilands.io/play/` and applies 24 performance patches as the game's scripts load. All of
-them are always on. Nothing that is sent to the game's server changes (unless you start it with `--redirect-reports`, below), and no patch lowers the
-resolution or detail of the picture.
+Play [Asciilands](https://asciilands.io/play/) in its own Windows app instead of a browser tab, and
+make it run faster or look and sound the way you like.
 
-The optional `readback-async` patch (`--async-readback`) is gone: the game now has it as its own
-setting, **Async readback** under Settings > Video (off by default).
+> [!IMPORTANT]
+> **New here? Start with the [install guide](https://asciiwraps.com/install/).**
+> It shows which download to pick and what to do when Windows warns you.
 
-- What each patch does: [PATCHES.md](PATCHES.md)
-- What each was measured to save: [MEASUREMENTS.md](MEASUREMENTS.md)
-- What is left to optimize, and why most of it is out of reach: [DeveloperNote.md](DeveloperNote.md)
-- How updates work and how to publish one: [docs/updates.md](docs/updates.md)
-- Running it beside the modloader build, and the shared game account: [docs/side-by-side.md](docs/side-by-side.md)
+## Two apps: pick one, or use both
 
-## Download
-
-Each release on the releases page has three ways to get the same app:
-
-- `Asciilands-Desktop-Setup-<version>.exe`: the installer. It installs for your Windows user only
-  (no admin prompt) into `%LOCALAPPDATA%\Programs\Asciilands Desktop`, adds Start menu and desktop
-  shortcuts, and can be removed under Settings > Apps (your settings and logins are kept).
-- `Asciilands-Desktop-<version>-portable.exe`: one exe; save it anywhere and run it.
-- `Asciilands-Desktop-<version>-win-x64.zip`: unzip it anywhere and start `Asciilands Desktop.exe`.
-
-The exes are not code-signed, so Windows SmartScreen may warn the first time: **More info > Run
-anyway**. `SHA256SUMS.txt` has the checksum of each file. The release also has
-`Asciilands-Desktop-<version>-app.asar`: that is the automatic update of the app's code, not
-something to download.
-
-## Updates
-
-At each start the app checks for a newer version (a signed list on GitHub; nothing about you is
-sent). If there is one, a box asks whether to update, at every start until you do. Most updates
-only replace the app's own code (well under 1 MB): **Update** takes a few seconds and the game
-restarts by itself, for every kind of copy (the new code is checked again at every start, and the
-app goes back to its own code if the new one ever fails to start). When a release also changes
-Electron, **Update** downloads it in the background and restarts on the new version (installer and
-portable exe), or opens the download page (zip). Details: [docs/updates.md](docs/updates.md).
-
-## Build
-
-You need Windows (64-bit) and [Node.js](https://nodejs.org/) 22 or newer.
-
-1. Download or clone this repository.
-2. Double-click `build.bat`.
-
-The first run downloads the build tools, which takes a few minutes. The result is in `dist\`: the
-zip (`Asciilands-Desktop-2.2.1-win-x64.zip`), the installer (`Asciilands-Desktop-Setup-2.2.1.exe`)
-and the portable exe (`Asciilands-Desktop-2.2.1-portable.exe`), plus the code update
-(`Asciilands-Desktop-2.2.1-app.asar`), with their checksums in `dist\SHA256SUMS.txt`.
-
-`build.bat --copy-to-documents` also puts a copy of the three files in your Documents folder.
-
-To run it without building:
-
-```
-npm ci
-npm start
-```
-
-## Keeping frame-rate reports on your computer
-
-Typing `/fpsreport` in the game's chat builds a frame-rate report and sends it to the game's server.
-Started with `--redirect-reports`, the app keeps the report instead: nothing of it is sent, and it
-is saved as `fpsreport-<date>_<time>.txt` in the folder the exe is in (the project folder when run
-from source). If no file can be written there, the report is copied to the clipboard. A short line
-on screen says which happened.
-
-```
-"Asciilands Desktop.exe" --redirect-reports
-```
-
-From source: `npm start -- --redirect-reports`.
-
-## Signing in
-
-Press Google or Discord in the game's sign-in window, then **Open sign-in page**. The page opens
-in your own browser; enter the code shown in the app there and sign in. The app picks the session
-up by itself and keeps you signed in between starts.
-
-## Next to the modloader build
-
-This app and the modloader build can be installed and run at the same time. Each has its own
-profile folder (this app: `%APPDATA%\Asciilands Desktop Stable`; the first start after 2.2.1
-copies your settings and logins over from `%APPDATA%\Asciilands Desktop`, the folder
-the two used to share, and leaves that folder as it is). The game account is shared: sign in or out in
-one, and the other follows at its next start. It is kept in `%APPDATA%\Asciiwraps Shared`,
-encrypted so only your Windows user can read it. Start with `--no-shared-account` to keep this app
-out of it. Details, and the contract the other app follows: [docs/side-by-side.md](docs/side-by-side.md).
-
-## How much faster
-
-Measured on one PC (120 Hz screen, 2134x1131, preset medium, GPU renderer on) in a town of about
-7,400 structures, by switching the patches off and on in the same window:
-
-| Situation | Patches off | Patches on |
+| | **Main** | **Modloader** |
 | --- | --- | --- |
-| Walking through the town | 56 fps | 77 fps |
-| Standing still | 120 fps (screen limit) | 120 fps, with 11% less work per frame |
-| Freeze when crossing into the town's region | 0.77 s | 0.53 s |
+| **What it is** | The normal game, made faster | The game with themes, sound packs and mods |
+| **Best for** | Just playing | Changing how the game looks and sounds, or adding features |
+| **Speed fixes** | 24, always on | The same ones, and you can switch each off |
+| **State** | Finished and stable | Experimental: still being worked on |
+| **Version numbers** | Start with **2** | Start with **1** |
+| **Download** | [Latest Main release](https://github.com/sickbadassdragon/asciiwraps/releases/latest) | [Newest 1.x on the releases page](https://github.com/sickbadassdragon/asciiwraps/releases) |
+| **Read more** | This page | [Modloader page](https://github.com/sickbadassdragon/asciiwraps/tree/modloader#readme) |
 
-So expect roughly **a quarter to a third more frames while moving through a busy town**, and
-little visible change where the game already reaches your screen's refresh rate. The game's own
-30-second report gave a smaller figure for the same walk (60 to 74 fps).
+> [!NOTE]
+> The two are separate apps with their own version numbers. Modloader 1.x is **not** an old version
+> of Main 2.x, and neither one updates into the other.
 
-Read these numbers with care:
+You can have both installed. They share your Asciilands sign-in, and nothing else.
 
-- They compare the patches off and on inside this app, not this app against the game in a browser.
-- They are from one fast PC with no other players in view. Slower PCs and crowded places were not
-  measured.
-- Five patches were added after that total was taken and are not in it (`key-handlers`,
-  `room-early`, `sign-paths`, `structure-kinds`, `torch-list`). Measured one by one they save more,
-  mostly while walking outdoors and near signs.
+Both need 64-bit Windows 10 or 11, and both are free.
 
-## Licence
+## Installing Main
 
-See [LICENSE](LICENSE).
+Main shows up on your PC as **Asciilands Desktop**. Get one of these from the
+[latest release](https://github.com/sickbadassdragon/asciiwraps/releases/latest):
+
+- **Installer** (`Asciilands-Desktop-Setup-….exe`), the easiest. It adds Start menu and desktop
+  shortcuts and doesn't need admin rights.
+- **Portable** (`…-portable.exe`): one file that runs from anywhere.
+- **Zip** (`…-win-x64.zip`): extract it, then run `Asciilands Desktop.exe`.
+
+Windows may say it "protected your PC", because the apps aren't code-signed. Choose **More info**,
+then **Run anyway**. Only do that for a copy from this GitHub page.
+
+## Questions
+
+**Is this official?** No. It's fan-made and not affiliated with the Asciilands developers. It opens
+the real game from asciilands.io, and the game belongs to them.
+
+**How do I sign in?** Press Google or Discord in the game, then **Open sign-in page**. It opens in
+your own browser. Enter the code the app shows, and you stay signed in from then on.
+
+**How do I update?** Main checks each time it starts and asks before it changes anything. Most
+updates are under 1 MB and take a few seconds.
+
+**How much faster is it?** On one fast PC, walking through a busy town went from 56 to 77 frames a
+second on 10 December 2026. The game has added some of these fixes itself since then, so expect a
+smaller difference now. If the game already runs as fast as your screen can show, you may not notice
+one. [All measurements](docs/measurements.md)
+
+**Does it change my game or look worse?** No. The fixes never lower the picture's resolution or
+detail, and what the game sends to its server stays the same.
+
+**How do I remove it?** With the installer: **Settings > Apps**. Portable or zip: delete it. Your
+settings stay in `%APPDATA%\Asciilands Desktop Stable`; delete that folder too if you want them gone.
+
+**Something is broken.** [Tell us on GitHub](https://github.com/sickbadassdragon/asciiwraps/issues/new),
+with the version number and what you were doing. The version is at the bottom of the **Help** menu
+(press **Ctrl+Shift+M** in the game).
+
+## Making mods, themes and sound packs
+
+Everything you need is in the Modloader's
+**[mod creator documentation](https://github.com/sickbadassdragon/asciiwraps/blob/modloader/docs/making-mods/README.md)**:
+a first mod step by step, every function a mod can use, themes, sound packs, examples, and how to get
+your mod into the in-app list.
+
+## For developers
+
+This branch, `main`, holds the Main app. The Modloader is on the
+[`modloader`](https://github.com/sickbadassdragon/asciiwraps/tree/modloader) branch, and the website
+is on `gh-pages`.
+
+- [PATCHES.md](PATCHES.md): what each speed fix does
+- [docs/building.md](docs/building.md): build or run it yourself
+- [docs/updates.md](docs/updates.md): how updates work and how to publish one
+- [docs/side-by-side.md](docs/side-by-side.md): how the two apps share a PC and a sign-in
+- [docs/whats-left.md](docs/whats-left.md): what could still be made faster, for the game's developer
+
+The code is public domain ([Unlicense](LICENSE)). Asciilands and its content belong to their developers.

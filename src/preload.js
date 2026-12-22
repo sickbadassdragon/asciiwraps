@@ -7,7 +7,7 @@
    app is told which key; every other key event is left alone and never
    leaves the page.
 
-   With --redirect-reports (README.md) it has a second job: the game's own
+   With --redirect-reports (docs/building.md) it has a second job: the game's own
    frame-rate report, which the patched /fpsreport command posts to the
    window instead of sending to the server, is passed on to the app to be
    saved. Without the flag that listener is not added. */
