@@ -160,15 +160,15 @@ async function run() {
   const NEW_MODS = ['auto-half-resolution', 'combat-calls', 'effect-overlay', 'far-terrain', 'gc-savings',
     'lake-mesh-memo', 'mesh-cache', 'pose-calls', 'preset-density', 'screenshot-camera', ...FROM_MAIN].sort();
   const isNew = id => NEW_MODS.includes(id);
-  // Script mods (22 Dec 2026: waypoint-notebook, a player's mod): no game code, so no off key and nothing ported.
-  const SCRIPT_MODS = ['waypoint-notebook'];
+  // Script mods (players' mods: waypoint-notebook since 22 Dec 2026, alchemy-notebook since 29 Dec 2026): no game code, so no off key and nothing ported.
+  const SCRIPT_MODS = ['alchemy-notebook', 'waypoint-notebook'];
   const isScriptMod = id => SCRIPT_MODS.includes(id);
   test('the Experimental tag: only screenshot-camera', () => {
     const tagged = mods.filter(m => m.info.manifest.experimental).map(m => m.id);
     assert(JSON.stringify(tagged) === JSON.stringify(['screenshot-camera']), 'tagged: ' + tagged.join(','));
   });
   // far-terrain adds to what the telescope shows, screenshot-camera a camera: Interface mods, not optimizations.
-  const NOT_OPTIMIZATIONS = { 'far-terrain': 'Interface', 'screenshot-camera': 'Interface', 'waypoint-notebook': 'Interface' };
+  const NOT_OPTIMIZATIONS = { 'alchemy-notebook': 'Interface', 'far-terrain': 'Interface', 'screenshot-camera': 'Interface', 'waypoint-notebook': 'Interface' };
   test('script mods change no game code', () => {
     for (const id of SCRIPT_MODS) {
       const m = mods.find(x => x.id === id);
@@ -177,7 +177,7 @@ async function run() {
       assert(mf.main && !mf.changesGameCode && !mf.network.length, `${id}: only a script, no game code, no network`);
     }
   });
-  test('bundled manifests: format 2, Game Optimization (far-terrain, screenshot-camera, waypoint-notebook: Interface), on by default unless experimental', () => {
+  test('bundled manifests: format 2, Game Optimization (alchemy-notebook, far-terrain, screenshot-camera, waypoint-notebook: Interface), on by default unless experimental', () => {
     for (const { id, info: { manifest: mf } } of mods) {
       assert(mf.format === 2, `${id}: format ${mf.format}`);
       assert(mf.type === (NOT_OPTIMIZATIONS[id] || (isSystemMod(id) ? 'Utility' : 'Game Optimization')), `${id}: type ${mf.type}`);
@@ -186,19 +186,19 @@ async function run() {
     }
   });
 
-  // The release (scripts/build.js): only the optimizations ship; far-terrain, screenshot-camera and waypoint-notebook come from the
+  // The release (scripts/build.js): only the optimizations ship; alchemy-notebook, far-terrain, screenshot-camera and waypoint-notebook come from the
   // mod index (autoDownload false), and the build fails if one would be bundled or is missing from builtin-mods.
-  test('release: the Interface mods (far-terrain, screenshot-camera, waypoint-notebook) are left out; a build that would bundle one fails', () => {
+  test('release: the Interface mods (alchemy-notebook, far-terrain, screenshot-camera, waypoint-notebook) are left out; a build that would bundle one fails', () => {
     const build = require('./build.js');
     const split = build.releaseBundledMods();
-    assert(JSON.stringify(split.leave) === JSON.stringify(['far-terrain', 'screenshot-camera', 'waypoint-notebook']), 'left out: ' + split.leave.join(','));
-    assert(split.ship.length === mods.length - 3 && split.ship.every(id => !NOT_OPTIMIZATIONS[id]), 'shipped: the optimizations and system mods');
+    assert(JSON.stringify(split.leave) === JSON.stringify(['alchemy-notebook', 'far-terrain', 'screenshot-camera', 'waypoint-notebook']), 'left out: ' + split.leave.join(','));
+    assert(split.ship.length === mods.length - 4 && split.ship.every(id => !NOT_OPTIMIZATIONS[id]), 'shipped: the optimizations and system mods');
     for (const id of SYSTEM_MODS) assert(split.ship.includes(id), `the system mod ${id} is not in the release`);
-    assert(JSON.stringify(build.INDEX_ONLY) === JSON.stringify(['far-terrain', 'screenshot-camera', 'waypoint-notebook']), 'INDEX_ONLY');
+    assert(JSON.stringify(build.INDEX_ONLY) === JSON.stringify(['alchemy-notebook', 'far-terrain', 'screenshot-camera', 'waypoint-notebook']), 'INDEX_ONLY');
     assert(build.releaseProblems(split).length === 0, 'this split is fine: ' + build.releaseProblems(split).join('; '));
-    const shipped = build.releaseProblems({ ship: [...split.ship, 'screenshot-camera'], leave: ['far-terrain', 'waypoint-notebook'] });
+    const shipped = build.releaseProblems({ ship: [...split.ship, 'screenshot-camera'], leave: ['alchemy-notebook', 'far-terrain', 'waypoint-notebook'] });
     assert(shipped.length === 1 && /screenshot-camera must not be bundled/.test(shipped[0]), 'bundling the camera fails: ' + shipped.join('; '));
-    const gone = build.releaseProblems({ ship: split.ship, leave: ['screenshot-camera', 'waypoint-notebook'] });
+    const gone = build.releaseProblems({ ship: split.ship, leave: ['alchemy-notebook', 'screenshot-camera', 'waypoint-notebook'] });
     assert(gone.length === 1 && /far-terrain is not among the bundled mods/.test(gone[0]), 'a missing one fails: ' + gone.join('; '));
     // Arcane is downloaded from Browse themes/soundpacks, never in the release.
     assert(build.INDEX_ONLY_THEMES.includes('arcane') && !build.chooseThemes().has('arcane'), 'arcane would be bundled');

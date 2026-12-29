@@ -99,9 +99,9 @@ function releaseBundledMods() {
   return out;
 }
 // The Interface mods that must never be in the release whatever their manifest says (they come from the mod
-// index only, autoDownload false): far-terrain, screenshot-camera (since far-terrain 2.0.0 moved its camera out) and
+// index only, autoDownload false): alchemy-notebook, far-terrain, screenshot-camera (since far-terrain 2.0.0 moved its camera out) and
 // waypoint-notebook.
-const INDEX_ONLY = ['far-terrain', 'screenshot-camera', 'waypoint-notebook'];
+const INDEX_ONLY = ['alchemy-notebook', 'far-terrain', 'screenshot-camera', 'waypoint-notebook'];
 // What is wrong with a { ship, leave } split for a release: [text] (none: fine). Also tested by
 // scripts/builtin-mods-tests.js.
 function releaseProblems(split) {

@@ -280,8 +280,8 @@ Retired mods are removed from players' mods folders through the signed removal l
 - **[Far terrain](../../builtin-mods/far-terrain/README.md)** and
   **[Screenshot camera](../../builtin-mods/screenshot-camera/CAMERA.md)** add to what is drawn. They
   are downloaded from Browse mods, not bundled.
-- **[Waypoint Notebook](../../builtin-mods/waypoint-notebook/README.md)** is a script mod: it shows
-  things and changes no game code.
+- **[Waypoint Notebook](../../builtin-mods/waypoint-notebook/README.md)** and **Alchemy Notebook** (by
+  iamgooze) are script mods: they show things and change no game code.
 
 ## Script mods
 

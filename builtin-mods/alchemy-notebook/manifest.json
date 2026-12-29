@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "id": "alchemy-notebook",
+  "name": "Alchemy Notebook",
+  "version": "1.0.1",
+  "author": "iamgooze",
+  "homepage": "https://github.com/iamgooze",
+  "type": "Interface",
+  "description": "An alchemy ingredient notebook with up to 5 customizable guide markers on the grind bar.",
+  "details": "Add ingredients in the Alchemy notebook panel (or leave the box blank on the Grind screen to pick up the herb in the mortar). Each ingredient holds up to 5 named, colour-coded zones. Press \"+ Pick zone\" and click on the grind bar to place a vertical guide marker, then click any zone to rename it, recolour it, nudge it, enter an exact X%, or repick it. Click an ingredient to show or hide its guides, or toggle individual zones on and off. Guides stay aligned to the grind bar across window resizes and hide automatically when the menu closes or you leave the Grind step. Drag the panel by its title bar; Alt+A collapses or opens it. Click \"labels\" in the footer to cycle labels above, below or off, and use export and import to keep a JSON backup. All data stays on this PC and nothing sent to the game server changes.",
+  "defaultEnabled": true,
+  "main": "mod.js"
+}

@@ -20,6 +20,7 @@ mods you can switch on and off.
 - **Change the sound.** Sound packs replace the game's sounds and music, and work with any theme.
 - **Add mods** from the list in the app:
   - **Waypoint Notebook**: save as many waypoints as you like and share one with a link.
+  - **Alchemy Notebook** (by iamgooze): mark your best stopping points on the grind bar.
   - **Far terrain**: see distant land, towns and the night sky through the telescope.
   - **Screenshot camera**: take large, sharp pictures without the HUD.
 - **Play more smoothly.** The same speed fixes as Main are included, each with its own switch.

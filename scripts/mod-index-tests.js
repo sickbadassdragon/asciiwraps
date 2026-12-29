@@ -386,7 +386,7 @@ async function tests() {
   // Every mod a release ever bundled or the index offered (add a new one here when it ships): one that is no longer
   // among the mods must be on the removed list, or players who got it keep it for good (22 Dec 2026: four retired on
   // 13 December had been forgotten).
-  const SHIPPED = ['asciiwraps-report', 'auto-half-resolution', 'character-uploads', 'combat-calls', 'discovery-sync', 'effect-overlay', 'far-terrain', 'forge-screen',
+  const SHIPPED = ['alchemy-notebook', 'asciiwraps-report', 'auto-half-resolution', 'character-uploads', 'combat-calls', 'discovery-sync', 'effect-overlay', 'far-terrain', 'forge-screen',
     'game-menu', 'gc-savings', 'ground-wear', 'hud-updates', 'instant-panels', 'interior-view', 'lake-mesh-memo', 'lake-render-cache', 'lazy-state', 'mesh-cache',
     'paint-containment', 'pose-calls', 'preset-density', 'readback-copy', 'region-crossing', 'region-edge-guide', 'screenshot-camera', 'structure-updates', 'waypoint-notebook', 'world-effects'];
   await test('no shipped mod was dropped without the removed list', async () => {

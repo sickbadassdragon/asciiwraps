@@ -37,7 +37,7 @@ from three signed files in this repository's `index/` folder. It fetches them at
 
 - `id` is the mod's manifest id, unique in the list. It is what everything else keys on.
 - `autoDownload` is `true` for the "Game Optimization" mods and `false` for the rest
-  (`far-terrain`, `screenshot-camera`, `waypoint-notebook`). `scripts/build-index.js` sets it from the type.
+  (`alchemy-notebook`, `far-terrain`, `screenshot-camera`, `waypoint-notebook`). `scripts/build-index.js` sets it from the type.
 - `url` must be `https` on `github.com`, `objects.githubusercontent.com`,
   `raw.githubusercontent.com` or `release-assets.githubusercontent.com` (GitHub serves release
   assets from the last one now, by redirect). Redirects are followed by hand and every hop must be
@@ -174,7 +174,7 @@ After the launcher shows, it fetches them in the background:
   folder in `themes\` and `sounds\` that has a version and whose licence does not say "do not
   redistribute" (so Deepwoken and Deepwoken Sounds are left out); bump the version in
   `theme.json` / `pack.json` to publish an update.
-- Mods without `autoDownload` (far-terrain, screenshot-camera, waypoint-notebook) are never downloaded on their own. Configure lists
+- Mods without `autoDownload` (alchemy-notebook, far-terrain, screenshot-camera, waypoint-notebook) are never downloaded on their own. Configure lists
   every index mod that is not installed under **Browse mods** (and its themes and sound packs under
   **Browse themes/soundpacks**), each with **Download**; once
   downloaded it updates like the rest.
@@ -193,7 +193,7 @@ After the launcher shows, it fetches them in the background:
 
 The release download bundles only the "Game Optimization" mods (`scripts/build.js`, which checks
 the built archive), so they are there from the first start without a download. Other mods
-(far-terrain, screenshot-camera, waypoint-notebook: `INDEX_ONLY` in `scripts/build.js`, which also fails the build if
+(alchemy-notebook, far-terrain, screenshot-camera, waypoint-notebook: `INDEX_ONLY` in `scripts/build.js`, which also fails the build if
 any would be bundled) are not in the release; players get them from **Browse mods**. Bundled mods are
 still index mods: a newer version in the index replaces the bundled copy (the app keeps it until
 it bundles a newer version still), and a removed id takes it out. `autoDownload` matters for a
